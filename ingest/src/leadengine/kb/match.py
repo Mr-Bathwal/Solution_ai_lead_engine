@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 from ..ids import parse_cin
-from ..names import IGNORABLE, canonical, is_generic, normalize_name, typo_of, variant_key
+from ..names import IGNORABLE, canonical, has_devanagari, is_generic, normalize_name, skeleton_keys, typo_of, variant_key
 from ..web import company_domain
 from .entities import Startup
 
@@ -141,11 +141,14 @@ class CompanyIndex:
         self.by_clean = defaultdict(list)
         self.by_key = defaultdict(list)
         self.by_variant = defaultdict(list)
+        self.by_skeleton = defaultdict(list)
         for c in companies:
             self.by_exact[(c.clean, c.form)].append(c)
             self.by_clean[c.clean].append(c)
             self.by_key[c.key].append(c)
             self.by_variant[variant_key(c.clean)].append(c)
+            for k in skeleton_keys(c.clean):
+                self.by_skeleton[k].append(c)
 
     @classmethod
     def load(cls, db, extra: list[Company] = ()) -> "CompanyIndex":
@@ -353,6 +356,31 @@ def variant_candidates(s: Startup, index: CompanyIndex) -> list[Candidate]:
                 continue
             seen.add(c.id)
             out.append(Candidate(c.id, 0.5, "variant_name", {"name": c.name, "matched_on": "the same name in another spelling"}))
+    return out
+
+
+# A name the founder wrote in Devanagari is compared with the English names by its consonant skeleton
+# (names.skeleton_keys). A skeleton shared by many companies says too little, so it is not used.
+TRANSLIT_MAX_COMPANIES = 5
+
+
+def transliterated_candidates(s: Startup, index: CompanyIndex) -> list[Candidate]:
+    """Companies whose English name sounds like the founder's Devanagari name ("श्री वैध्रा एग्रो" and
+    "SHRI VAIDHRA AGRO"), with the same legal form or none given. Never linked automatically."""
+    out, seen = [], set()
+    for clean, form, _ in s.name_keys():
+        if not has_devanagari(clean):
+            continue
+        for k in sorted(skeleton_keys(clean)):
+            hits = index.by_skeleton.get(k, [])
+            if len(hits) > TRANSLIT_MAX_COMPANIES:
+                continue
+            for c in hits:
+                if c.id in seen or (form and c.form and form != c.form):
+                    continue
+                seen.add(c.id)
+                out.append(Candidate(c.id, 0.5, "transliterated_name",
+                                     {"name": c.name, "matched_on": "the name written in Devanagari sounds the same"}))
     return out
 
 
@@ -739,7 +767,7 @@ def production_params(startups: dict[str, Startup], index: CompanyIndex, *, labe
 
 # ---- decisions -----------------------------------------------------------------------------------
 
-_METHOD_ORDER = {"exact_name": 0, "same_name": 1, "variant_name": 1}
+_METHOD_ORDER = {"exact_name": 0, "same_name": 1, "variant_name": 1, "transliterated_name": 1}
 
 
 def decide(s: Startup, index: CompanyIndex, exact: list[Candidate], fuzzy: list[Candidate],
@@ -797,6 +825,10 @@ def decide(s: Startup, index: CompanyIndex, exact: list[Candidate], fuzzy: list[
 
     if top.method == "variant_name":
         ev["why_review"] = "the same name in another spelling (Shri and Shree, Lakshmi and Laxmi); confirm it is the same business"
+        return Decision(s.key, "review", None, "review", None, shown, ev)
+
+    if top.method == "transliterated_name":
+        ev["why_review"] = "the founder wrote the name in Devanagari and it sounds like this company's; confirm it is the same business"
         return Decision(s.key, "review", None, "review", None, shown, ev)
 
     if top.company_id in unsure:
@@ -914,7 +946,8 @@ def match_all(startups: dict[str, Startup], index: CompanyIndex, *, reviews: dic
         fuzzy, model = splink_candidates(rest, index, prior=prior if prior is not None else production_prior(startups, index, exact),
                                          labels=labels, label_startups=startups, log=log)
     # spelling variants only feed the review queue; a startup with an exact name does not need them
-    variants = {k: [] if exact[k] else variant_candidates(s, index) for k, s in startups.items()}
+    variants = {k: [] if exact[k] else variant_candidates(s, index) + transliterated_candidates(s, index)
+                for k, s in startups.items()}
     # (ahead of Splink's score for the same pair, so a weak score cannot hide the spelling from a person)
     decisions = {k: decide(s, index, exact[k], variants[k] + fuzzy.get(k, []), reviews.get(k, {})) for k, s in startups.items()}
     own = {k: decide(s, index, exact[k], variants[k] + fuzzy.get(k, []), {}) for k, s in startups.items()}

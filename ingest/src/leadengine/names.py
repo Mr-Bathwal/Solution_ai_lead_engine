@@ -70,6 +70,135 @@ def variant_key(clean: str) -> str:
     return " ".join(out)
 
 
+# ---- names written in Devanagari ----------------------------------------------------------------
+# Founders on the UP portals sometimes type the company's name in Hindi ("श्री वैध्रा एग्रो प्राइवेट
+# लिमिटेड") while MCA holds it in English ("SHRI VAIDHRA AGRO PRIVATE LIMITED"). `romanize` writes the
+# Hindi in Roman letters the way Indian names are usually spelt, and `skeleton` reduces either spelling
+# to its consonants, so the two can be put to a reviewer side by side. Like spelling variants, this is
+# never enough to link: transliteration is many-to-many ("एग्रो" is "egro", the company says "agro").
+
+_DEVA = re.compile(r"[ऀ-ॿ]")
+_VOWELS = {"अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo", "ऋ": "ri", "ए": "e", "ऐ": "ai",
+           "ओ": "o", "औ": "au", "ऑ": "o", "ऍ": "e", "ऎ": "e", "ऒ": "o"}
+_MATRAS = {"ा": "aa", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo", "ृ": "ri", "े": "e", "ै": "ai", "ो": "o",
+           "ौ": "au", "ॉ": "o", "ॅ": "e", "ॆ": "e", "ॊ": "o"}
+_CONSONANTS = {"क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "n", "च": "ch", "छ": "chh", "ज": "j", "झ": "jh",
+               "ञ": "n", "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n", "त": "t", "थ": "th", "द": "d",
+               "ध": "dh", "न": "n", "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m", "य": "y", "र": "r",
+               "ल": "l", "व": "v", "श": "sh", "ष": "sh", "स": "s", "ह": "h", "ळ": "l", "क़": "q", "ख़": "kh",
+               "ग़": "g", "ज़": "z", "ड़": "r", "ढ़": "rh", "फ़": "f", "य़": "y"}
+_NUKTA = {"क": "q", "ख": "kh", "ग": "g", "ज": "z", "ड": "r", "ढ": "rh", "फ": "f", "य": "y"}
+_SIGNS = {"ं": "n", "ँ": "n", "ः": "h"}
+_VIRAMA, _NUKTA_SIGN = "्", "़"
+
+
+def has_devanagari(text: str) -> bool:
+    return bool(_DEVA.search(text or ""))
+
+
+def romanize(text: str) -> str:
+    """Devanagari in Roman letters, word by word; anything else is left as it is.
+    "श्री वैध्रा एग्रो" -> "shree vaidhraa egro"; "राम" -> "ram" (a word's last inherent "a" is dropped)."""
+    text = unicodedata.normalize("NFC", text or "")
+    words = []
+    for word in text.split():
+        out, i, n = [], 0, len(word)
+        while i < n:
+            ch = word[i]
+            if ch in _CONSONANTS:
+                sound = _CONSONANTS[ch]
+                if i + 1 < n and word[i + 1] == _NUKTA_SIGN:
+                    sound, i = _NUKTA.get(ch, sound), i + 1
+                nxt = word[i + 1] if i + 1 < n else ""
+                if nxt == _VIRAMA:
+                    out.append(sound)
+                    i += 2
+                    continue
+                if nxt in _MATRAS:
+                    out.append(sound + _MATRAS[nxt])
+                    i += 2
+                    continue
+                last = i + 1 >= n or not _DEVA.match(word[i + 1]) or word[i + 1] in _SIGNS and i + 2 >= n
+                out.append(sound + ("" if last and out else "a"))
+            elif ch in _VOWELS:
+                out.append(_VOWELS[ch])
+            elif ch in _SIGNS:
+                out.append(_SIGNS[ch])
+            elif "०" <= ch <= "९":
+                out.append(str(ord(ch) - ord("०")))
+            elif ch not in (_VIRAMA, _NUKTA_SIGN):
+                out.append(ch)
+            i += 1
+        words.append("".join(out))
+    return " ".join(words)
+
+
+_SKELETON_STEPS = (("ksh", "ks"), ("x", "ks"), ("chh", "C"), ("ch", "C"), ("ck", "k"), ("c", "k"), ("C", "c"),
+                   ("sh", "s"), ("ph", "f"), ("bh", "b"), ("dh", "d"), ("th", "t"), ("kh", "k"), ("gh", "g"),
+                   ("jh", "j"), ("q", "k"), ("w", "v"), ("z", "j"))
+
+
+def skeleton(word: str) -> str:
+    """A word's consonants in one spelling, for comparing a romanized Hindi word with its English
+    spelling: "vaidhraa" and "vaidhra" -> "vdr"; "lakshmi" and "laxmi" -> "lksm"; "egro" and "agro" -> "gr"."""
+    w = (word or "").lower()
+    for a, b in _SKELETON_STEPS:
+        w = w.replace(a, b)
+    w = re.sub(r"[aeiouh]", "", w)
+    return re.sub(r"(.)\1+", r"\1", w)
+
+
+# Generic words as founders write them in Devanagari, so "टेक्नोलॉजीज" counts as "technologies".
+_DEVA_GENERIC = {
+    "technologies": "टेक्नोलॉजीज टेक्नोलॉजीस टेक्नोलॉजी टेक्नोलोजी टेक्नोलोजीज टेक्नॉलॉजीज",
+    "technology": "टेक्नोलॉजी", "tech": "टेक टैक",
+    "solutions": "सॉल्यूशंस सॉल्यूशन्स सोल्यूशंस सोल्यूशन्स सॉल्यूशन सोल्युशन्स",
+    "services": "सर्विसेज सर्विसेस सर्विस सर्विसिज", "india": "इंडिया इण्डिया",
+    "industries": "इंडस्ट्रीज इंडस्ट्रीस इण्डस्ट्रीज", "enterprises": "एंटरप्राइजेज एंटरप्राइजेस इंटरप्राइजेज एंटरप्राइज",
+    "global": "ग्लोबल", "international": "इंटरनेशनल इन्टरनेशनल", "ventures": "वेंचर्स वेन्चर्स",
+    "innovations": "इनोवेशंस इनोवेशन्स इनोवेशन", "labs": "लैब्स लैब", "group": "ग्रुप",
+    "consultancy": "कंसल्टेंसी कन्सल्टेन्सी", "digital": "डिजिटल", "software": "सॉफ्टवेयर सॉफ्टवेयर्स",
+    "traders": "ट्रेडर्स", "exports": "एक्सपोर्ट्स", "infra": "इंफ्रा इन्फ्रा", "projects": "प्रोजेक्ट्स",
+    "marketing": "मार्केटिंग", "management": "मैनेजमेंट", "holdings": "होल्डिंग्स", "developers": "डेवलपर्स",
+    "infotech": "इन्फोटेक इंफोटेक", "systems": "सिस्टम्स सिस्टम",
+}
+_GENERIC_BY_SKELETON: dict[str, str] = {}
+
+
+def _generic_hindi(tok: str) -> str | None:
+    if not _GENERIC_BY_SKELETON:
+        _GENERIC_BY_SKELETON.update({skeleton(romanize(s)): canonical(eng)
+                                     for eng, spellings in _DEVA_GENERIC.items() for s in spellings.split()})
+    return _GENERIC_BY_SKELETON.get(skeleton(romanize(tok)))
+
+
+def romanized_tokens(clean: str) -> list[str]:
+    """The words of a cleaned name in Roman letters, generic Hindi words replaced by their English word."""
+    out = []
+    for tok in (clean or "").split():
+        if has_devanagari(tok):
+            out.append(_generic_hindi(tok) or romanize(tok))
+        else:
+            out.append(tok)
+    return out
+
+
+def skeleton_keys(clean: str) -> set[str]:
+    """Keys under which a name is filed for transliteration matching: the consonant skeleton of its
+    distinctive words, and of all its words (generic words as their English word, so "technologies"
+    and "टेक्नोलॉजीज" agree). Honorifics (Shri, Sri) are left out; a key with fewer than four distinctive
+    consonants is dropped as too common to mean anything."""
+    toks = [t for t in romanized_tokens(clean) if t not in _HONORIFIC and t not in IGNORABLE]
+    distinctive = [s for s in (skeleton(t) for t in toks if not is_generic(t)) if s]
+    letters = len("".join(distinctive))
+    keys = set()
+    if letters >= 4:                                       # the distinctive words alone
+        keys.add(" ".join(distinctive))
+    if letters >= 3 and len(toks) > len(distinctive):      # with the generic words, three letters will do
+        keys.add(" ".join(("#" + canonical(t)) if is_generic(t) else skeleton(t) for t in toks))
+    return keys
+
+
 def typo_of(a: str, b: str) -> bool:
     """True if one distinctive word is a plausible slip of the other: one edit apart, at least five
     letters, the same first letter, and a letter added at the very end only if it doubles the one
