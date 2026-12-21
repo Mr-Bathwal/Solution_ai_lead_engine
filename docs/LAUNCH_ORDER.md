@@ -1,0 +1,228 @@
+# Launch order: one item at a time (22 December 2026)
+
+The code for this phase is finished and tested: 565 tests pass (270 Node, 295 Python), the evals find
+nothing above Low, and `npm audit` reports no known vulnerabilities. What stands between the engine
+and its first real email is outside the code: seven preflight checks fail, and each one names a
+person, a key or a document.
+
+Take the items in order. Each says who does it, why it is where it is, how to do it, and the command
+or preflight line that shows it is done. Run `node src/cli.js preflight` (in `services/`) after each
+one: the item is done when its line turns to PASS.
+
+**Start the four long waits first, on day one, in parallel:** the mailbox warm-up (item 1, three
+weeks), the CA's review of the rules (item 3), the lawyer's review (item 4) and DLT for voice
+(item 30, weeks). Everything else takes hours, not weeks.
+
+If the mailboxes start warming on 23 December, the earliest day for real emails is **13 January
+2027** (day 22 of the warm-up, 25 emails per mailbox, 30 from 20 January).
+
+---
+
+## Stage A: the things only we can start (no server needed)
+
+### 1. Set up the two outreach mailboxes, and warm them for real
+- **Who:** Gourav. **Time:** 1 hour to set up, then 10 minutes a day for 21 days. **Cost:** the mail plan.
+- **Why first:** it is the longest wait, and the engine cannot tell whether it happened.
+  `config/caps.json` counts the warm-up from **28 October**, so the engine thinks it is over (day 56)
+  and would allow 30 emails a day per mailbox at once. But `ops/warmup_plan.csv` logs no sends, and
+  both mailboxes are still unset (preflight FAIL `mailbox-1`, `mailbox-2`; new WARN `warm-up log`).
+  Brand-new mailboxes at full volume land in spam and damage the domain.
+- **How:**
+  1. Create both mailboxes (Week 3 actions, item 1). Set `MAILBOX_1_ADDRESS`, `_NAME`,
+     `_SMTP_PASSWORD` and the same for mailbox 2. Turn IMAP on in Zoho, so replies can be read.
+  2. Check the domain's DNS: `python ops/check_email_dns.py <domain>` (SPF, DKIM, DMARC, MX).
+  3. If the mailboxes were **not** warmed since 28 October: set `email.warmup_start` in
+     `config/caps.json` to the first real day, and follow `ops/warmup_plan.csv` from there, filling
+     in the `sent` column each day.
+- **Done when:** preflight shows PASS for `mailbox-1`, `mailbox-2` and `reading replies`, and the
+  `warm-up log` warning is gone.
+
+### 2. Download November's MCA incorporation file, and load it
+- **Who:** Gourav. **Time:** 15 minutes. **Cost:** free.
+- **Why:** no company incorporated in November is in the database, so there is no December
+  shortlist (preflight FAIL `MCA file`, WARN `shortlist`). Each month's shortlist is drawn from the
+  companies incorporated the month before.
+- **How:** download MCA's monthly incorporation report for November 2026 from the same MCA page as
+  October's (Week 1 actions, item 9). Upload it on Admin, Data health, MCA file, or run
+  `leadengine ingest mca <file>`. Then `leadengine nightly --month 2026-12`.
+- **Done when:** preflight shows PASS for `MCA file` and `shortlist`. December's file follows in the
+  first week of January; the monitor raises an alert if it is late.
+
+### 3. A partner CA confirms the deadline and scheme rules
+- **Who:** Sujas asks the CA; Gourav sends the two files in `config/rules/`. **Time:** the CA's;
+  about an hour of reading. **Cost:** the CA's fee, if any.
+- **Why:** every email states a filing deadline or a scheme. Until a CA has confirmed the rules,
+  the gate holds every message (preflight FAIL `CA sign-off`).
+- **How:** Week 2 actions, item 3. The CA fills `confirmed_by` and `confirmed_on` in each file.
+- **Done when:** preflight shows PASS for `CA sign-off`. The next nightly applies it.
+
+### 4. One short legal review, covering everything that waits on a lawyer
+- **Who:** Sujas asks a technology lawyer. **Time:** one review. **Cost:** the lawyer's fee.
+- **Why:** one review clears five gates at once: the first-email template and the claim form
+  (Week 3, item 6), the privacy notice (item 5 below), the Hindi pages (item 28), writing to
+  addresses on companies' own websites (item 29) and the call script (item 30).
+- **How:** send the legal review pack (`docs/legal/`, kept out of the public repository).
+- **Done when:** the pack's questions are answered in writing.
+
+### 5. Publish the privacy notice and a contact for withdrawals
+- **Who:** Sujas. **Time:** 1 hour once the lawyer has read it. **Cost:** free.
+- **Why:** the claim form links to the notice and names the contact (preflight FAIL `privacy notice`).
+- **How:** publish it on the company website. Set `PRIVACY_NOTICE_URL` and `PRIVACY_CONTACT`.
+- **Done when:** preflight shows PASS for `privacy notice`.
+
+### 6. The MCA data vendor's key, for registered emails
+- **Who:** Gourav. **Time:** 30 minutes. **Cost:** within `caps.json`, at most 200 paid profiles a
+  month.
+- **Why:** the registered email is the only address the engine writes to. Without the key, no
+  shortlisted company has one (preflight FAIL `registered emails`).
+- **How:** Week 2 actions, item 1. Set `INFYNER_API_KEY`. Try one company with
+  `leadengine enrich probe <CIN>`, then run `leadengine enrich run --month 2026-12`.
+- **Done when:** preflight shows PASS for `registered emails`.
+
+## Stage B: put it on the server (needs Murari's team)
+
+### 7. Server access, and ship the engine
+- **Who:** Gourav, with server access from Murari's team. **Time:** 2 hours. **Cost:** the
+  existing server.
+- **How:** `ops/deploy/README.md`, then `ops/deploy/ship.sh`. While there, install shellcheck
+  (`apt install shellcheck`) and run it on `ops/deploy/*.sh`. It was not available on the laptop;
+  there, the scripts pass `bash -n` only.
+- **Done when:** `node src/cli.js preflight --live` on the server lists only outside items.
+
+### 8. Production secrets, once
+- **Who:** Gourav, with Murari's team. **Time:** 20 minutes.
+- **How:** generate `HOLDOUT_SALT`, `CONTACT_KEY_SECRET`, `PAGE_SECRET` and `ADMIN_SESSION_SECRET`
+  (Week 2 actions, item 2, and `docs/HANDOVER.md`, "Secrets"). Point `LEDGER_ANCHOR_FILE` at
+  append-only storage. Never change `HOLDOUT_SALT` afterwards: it decides who is in the holdout.
+- **Done when:** the CORE section of preflight has no WARN.
+
+### 9. The database user
+- **How:** create `lead_engine_app` as `ops/mongodb-access.md` says, then `npm run migrate`. This
+  applies the current validators, including the two optional fields added on 22 December
+  (`source_state.gone_since`, `ingest_runs.complete`).
+- **Done when:** preflight shows PASS for `database user`.
+
+### 10. The company pages behind the platform's HTTPS proxy
+- **Who:** Murari's team. **How:** Week 3 actions, item 2. Set `PUBLIC_BASE_URL`.
+- **Done when:** `https://<PUBLIC_BASE_URL>/healthz` answers "ok", and preflight shows PASS for
+  `PUBLIC_BASE_URL`.
+
+### 11. Backups off the server, and one restore
+- **Who:** Gourav. **Cost:** under ₹50 a month.
+- **How:** `ops/deploy/README.md`, step 7. Set `BACKUP_S3_URI`. Then restore one backup into a
+  scratch database (`docs/HANDOVER.md`, "The database is lost or damaged").
+- **Done when:** both backup lines in preflight show PASS, and the restore says `"ok": true`.
+
+### 12. The daily summary and the monitor
+- **How:** set `SUMMARY_TO` (the team's addresses). The cron sends the monitor's numbers to
+  CloudWatch (Week 4 actions, item 3).
+- **Done when:** the first summary arrives at 08:00, and `lead-engine monitor` shows in CloudWatch.
+
+### 13. Admin sign-ins for the team
+- **How:** Week 2 actions, item 6.
+- **Done when:** each reviewer can open `/admin`.
+
+### 14. GDELT from the server
+- **Why:** from the laptop's network, GDELT's API host resets every connection (its other hosts
+  answer), so the news step reads only the three feeds. Entrackr's feed moved to `/rss` and is
+  fixed.
+- **How:** run `leadengine ingest news --dry-run` on the server. If GDELT is still unreachable, set
+  `gdelt.enabled` to false in `config/news.json`.
+- **Done when:** the dry run reports every source read.
+
+### 15. The monthly retention
+- **Who:** Gourav, on the 1st of each month. It is not in the cron on purpose: a person reads the
+  dry run first.
+- **How:** run `leadengine privacy retention`, read the dry run, then `--apply`.
+
+## Stage C: rehearse, then send
+
+### 16. One end-to-end run on staging, to our own addresses
+- **Who:** Gourav and one reviewer. **Time:** 2 hours.
+- **How:** `staging:seed`, then `staging:smoke` (Week 4 actions, item 4, and its checklist).
+- **Done when:** the checklist is ticked.
+
+### 17. Label the 190 match pairs
+- **Who:** the reviewers. **Time:** about 2 hours, shared.
+- **Why:** until people have labelled pairs, the matcher's precision is measured only on built
+  test cases. Labels give a figure with its interval, on real data.
+- **How:** Admin, Review, Label pairs.
+- **Done when:** precision on the held-out links shows with its interval, and `leadengine kb eval`
+  agrees.
+
+### 18. An email verification service
+- **Who:** Gourav. **Cost:** free credits, then about ₹0.30 an address, at most 200 a month.
+- **Why:** it catches mailboxes that do not exist before they bounce. Bounces above 2% pause a
+  mailbox.
+- **How:** Week 4 actions, item 22.
+- **Done when:** preflight shows PASS for `address checks`.
+
+### 19. Switch from the outbox to real sending
+- **When:** only when every FAIL above is PASS.
+- **How:** set `OUTREACH_TRANSPORT=smtp`, then restart the worker.
+- **Done when:** preflight says READY.
+
+### 20. The first approved emails
+- **Who:** Gourav and one reviewer, every working day (about 20 minutes).
+- **How:** approve every draft at first (`docs/HANDOVER.md`, "The routine").
+- **Done when:** the approval queue and the inbox are empty each evening.
+
+### 21. Read and label the replies
+- **How:** label each reply as it is dealt with. After 100 replies, run `inbox:export-labels` and
+  `eval:replies --real`. After 100 reviewer decisions, run `approval:agreement`; at 95% or more,
+  decide on sample approval (Week 4 actions, items 10 and 24).
+
+## Stage D: the platform (Murari's team, in parallel with B and C)
+
+22. **Sign-ups, service requests and payments sent to the engine**, so results can be counted:
+    `PLATFORM_EVENTS_SECRET`, and the endpoints built to `docs/platform-openapi.yaml`. Done when
+    `platform:check` passes and a signed test event returns `{"received": 1, "failed": 0}` (Week 4
+    actions, items 2 and 15).
+23. **The Admin pages inside the platform portal:** signed headers from the proxy, or a service
+    token (Week 4 actions, item 17). Done when preflight shows PASS for `Admin sign-in`.
+24. **The onboarding and notification addresses:** `PLATFORM_ONBOARDING_URL` and
+    `PLATFORM_NOTIFY_URL` (`docs/PLATFORM_CONTRACTS.md` 3.1 and 3.2).
+25. **The LLM gateway and the rules engine:** `LLM_GATEWAY_URL` and `_KEY`, and `RULES_ENGINE_URL`.
+    Until they exist, the reviewed templates write every email and the provisional rules decide.
+26. **The MCP tools for Mr. AI** (Week 4 actions, item 9).
+
+## Stage E: more channels, each behind its own gate
+
+27. **A search API key for company websites** (Week 4 actions, item 25). Free tier, at most 1,000
+    searches a month.
+28. **The Hindi company page and claim form**, after the lawyer and a native Hindi reader (Week 4
+    actions, item 20).
+29. **Writing to addresses on companies' own websites**, only if the lawyer says yes (Week 4 actions,
+    item 26).
+30. **Voice:** DLT registration, a 140-series number, the script signed off, then switched on (Week 4
+    actions, items 6 to 8). Start DLT on day one: it takes weeks.
+31. **WhatsApp:** Meta verification, the four templates, and the webhook (Week 3 actions, item 4;
+    Week 4 actions, item 12).
+32. **The first campus campaign**, when an E-Cell or fest is agreed (Week 4 actions, item 23).
+
+## For the engineers, any time
+
+- Run `node evals/run.mjs` after every change to drafting, the quality check or the gate.
+- `pip-audit` for the Python side. It was not installed on the laptop, and installing it means a
+  download; `npm audit` is clean.
+- When the first real names written in Devanagari arrive, look at them in the review queue.
+  Matching them is new, and has only been measured on built test cases.
+
+## What changed on 22 December
+
+- **Names written in Devanagari** are romanized and compared with the English names by their
+  consonants. A match is only ever sent to a reviewer, never linked automatically. The matching
+  eval's one missed same-company pair now reaches a person (34 of 34), with no wrong links.
+- **Startups that left a portal** are retired, but only after two complete crawls in a row miss them,
+  and never more than 5% at once. Nothing is deleted. A retired startup shows as "no longer listed"
+  on the company page and stops counting for matching.
+- **Entrackr's feed** moved to `https://entrackr.com/rss`; the news step reads three feeds again.
+- **The MongoDB driver** moved to 7.9.1, which fixes three published advisories (one critical) in
+  7.7.0.
+- **The Exports page** used the wall clock where the server uses its own clock. The download link
+  vanished in a test once real time passed the test's date; fixed.
+- **A database that cannot be reached** now gives one plain line and exit code 3 on both command
+  lines, not a stack trace. The address is shown without its password.
+- **Preflight warns** when the warm-up is counted as over but nobody logged a send.
+- **New tests:** the year end in IST (the month, the vendor caps, the send window, the email Date
+  header, the January shortlist and the first-year deadlines), transliteration, and retirement.

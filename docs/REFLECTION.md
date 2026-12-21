@@ -75,8 +75,10 @@ server. Those are listed, with how to check each, in `ops/WEEK4_ACTIONS.md`.
 - **Legal questions are open.** The Hindi wording, writing to addresses on companies' own websites, and
   the follow-up's new "why you are getting this" line wait for the lawyer (the review pack is rebuilt
   from the templates, so it shows the current text). Both switches stay off until then.
-- **Two news sources do not answer.** Entrackr's feed address returned 404 and GDELT's robots.txt was
-  unreachable from the laptop (owner action 27).
+- **One news source does not answer from the laptop.** Entrackr moved its feed to `/rss` (fixed in
+  `config/news.json` on 22 Dec; its robots.txt allows it). GDELT's API host resets the TLS handshake from
+  the laptop's network while its other hosts answer, so the fetcher stays away; try the dry run from the
+  server (owner action 27).
 - **Small things the evals still show.** Every template email carries the sender's website in its
   signature, a third link the evals count; it is kept on purpose, so a founder can check who is writing,
   and the quality check allows that one link and no other.
@@ -86,6 +88,8 @@ server. Those are listed, with how to check each, in `ops/WEEK4_ACTIONS.md`.
 1. Launch the email loop on staging (`staging:smoke`) the day a mailbox exists, then the first real
    week with every draft approved by a person.
 2. Label the first 100 real replies and run `eval:replies --real`; tune nothing on them.
-3. Transliterate Devanagari portal names before matching, and re-run `evals/ingest_matching.py`.
+3. ~~Transliterate Devanagari portal names before matching~~ Done 22 Dec: a name written in Devanagari
+   is romanized and compared by its consonants, and only ever sent to a reviewer; the matching eval's
+   one missed same-company pair now reaches a person (34 of 34).
 4. Re-run `node evals/run.mjs` after every change to drafting, the quality check or the gate; it
    takes 15 seconds.

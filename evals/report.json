@@ -1,8 +1,8 @@
 {
  "meta": {
-  "at": "2026-11-18T20:14:43.398Z",
-  "ist": "2026-11-19 01:44",
-  "seconds": 16.5,
+  "at": "2026-12-21T19:04:31.712Z",
+  "ist": "2026-12-22 00:34",
+  "seconds": 15.6,
   "harnessErrors": [],
   "blocked": []
  },
@@ -25,11 +25,11 @@
   ],
   [
    "5. Matching and websites",
-   "48 pairs: precision 100.0%, recall 47.1% (linked or sent to review 33/34); websites 30/30, directories and social networks rejected 23/23; web search egress clean"
+   "48 pairs: precision 100.0%, recall 47.1% (linked or sent to review 34/34); websites 30/30, directories and social networks rejected 23/23; web search egress clean"
   ],
   [
    "6. Docs agree with the code",
-   "243 items checked; 0 mismatch(es)"
+   "244 items checked; 0 mismatch(es)"
   ]
  ],
  "findings": [
@@ -44,18 +44,6 @@
     "71/71 drafts: other links: https://solutionai.in"
    ],
    "why": "templates.js promises \"one link to the company's page and one to unsubscribe\", and the AI prompt says the page link is \"the only link\", yet the signature it must copy word for word holds https://solutionai.in. qc.js deliberately allows it. Harmless in itself, but the promise, the prompt and the code disagree; decide which is meant."
-  },
-  {
-   "severity": 4,
-   "title": "Transliteration variants of the same name are not even put in front of a reviewer",
-   "where": [
-    "ingest/src/leadengine/names.py:73",
-    "ingest/src/leadengine/kb/match.py:376"
-   ],
-   "failing": [
-    "translit.devanagari: not linked (no company with a similar name in the CIN universe we hold)"
-   ],
-   "why": "Laxmi/Lakshmi, Shri/Shree, a name typed in Devanagari: the founder's company is in the universe but no candidate reaches the review queue, so the startup stays unlinked and its facts never join the company record. Precision is unharmed; recall on Hindi-belt names is."
   }
  ],
  "results": {
@@ -1398,11 +1386,11 @@
     },
     "missed": {}
    },
-   "seconds": 2.1
+   "seconds": 2.2
   },
   "database": {
    "ok": true,
-   "seconds": 3.2
+   "seconds": 2.9
   },
   "gate": {
    "cases": 39,
@@ -2014,7 +2002,7 @@
     }
    ],
    "disagreements": [],
-   "seconds": 4.2
+   "seconds": 4.4
   },
   "privacy": {
    "paths": [
@@ -2152,10 +2140,10 @@
    "seconds": 0.5
   },
   "docs": {
-   "items": 243,
+   "items": 244,
    "problems": 0,
    "commands": {
-    "checked": 57,
+    "checked": 58,
     "missing": [],
     "node_commands": 39,
     "python_commands": 12
@@ -2185,31 +2173,29 @@
    },
    "tests": {
     "real": {
-     "node": 261,
-     "python": 275,
-     "total": 536,
+     "node": 269,
+     "python": 295,
+     "total": 564,
      "node_how": "static count of test( and it( calls in services/test/*.test.js",
      "python_how": "pytest --collect-only (collects, runs nothing)"
     },
     "quoted": [
      {
       "where": "README.md:13",
-      "node": 262,
-      "python": 275,
-      "total": 537
-     },
-     {
-      "where": "docs/HANDOVER.md:155",
-      "node": 262
+      "total": 565
      },
      {
       "where": "docs/HANDOVER.md:156",
-      "python": 275
+      "node": 270
+     },
+     {
+      "where": "docs/HANDOVER.md:157",
+      "python": 295
      }
     ],
     "mismatches": []
    },
-   "seconds": 2.8
+   "seconds": 2.4
   },
   "matching": {
    "matching": {
@@ -2232,7 +2218,7 @@
       "wrong_links": 0,
       "precision": 1,
       "recall": 0.4706,
-      "same_pairs_linked_or_sent_to_review": "33/34",
+      "same_pairs_linked_or_sent_to_review": "34/34",
       "wrong_links_list": [],
       "misses": [
        {
@@ -2311,8 +2297,8 @@
         "id": "translit.devanagari",
         "category": "Hindi and English transliteration",
         "label": "same",
-        "outcome": "not linked",
-        "why": "no company with a similar name in the CIN universe we hold",
+        "outcome": "review",
+        "why": "the founder wrote the name in Devanagari and it sounds like this company's; confirm it is the same business",
         "name_agreement": "different"
        },
        {
@@ -2380,7 +2366,7 @@
         "name_agreement": "same"
        }
       ],
-      "seconds": 1.7,
+      "seconds": 1.2,
       "pairs_scored": 20
      },
      "exact_only": {
@@ -2389,7 +2375,7 @@
       "wrong_links": 0,
       "precision": 1,
       "recall": 0.4706,
-      "same_pairs_linked_or_sent_to_review": "23/34",
+      "same_pairs_linked_or_sent_to_review": "24/34",
       "wrong_links_list": [],
       "misses": [
        {
@@ -2468,8 +2454,8 @@
         "id": "translit.devanagari",
         "category": "Hindi and English transliteration",
         "label": "same",
-        "outcome": "not linked",
-        "why": "no company with a similar name in the CIN universe we hold",
+        "outcome": "review",
+        "why": "the founder wrote the name in Devanagari and it sounds like this company's; confirm it is the same business",
         "name_agreement": "different"
        },
        {
@@ -2706,8 +2692,8 @@
       "id": "translit.devanagari",
       "category": "Hindi and English transliteration",
       "label": "same",
-      "outcome": "not linked",
-      "why": "no company with a similar name in the CIN universe we hold",
+      "outcome": "review",
+      "why": "the founder wrote the name in Devanagari and it sounds like this company's; confirm it is the same business",
       "name_agreement": "different"
      },
      {
@@ -3204,7 +3190,7 @@
     ],
     "leaked": []
    },
-   "seconds": 2.8,
+   "seconds": 2.4,
    "network_blocked": []
   }
  }

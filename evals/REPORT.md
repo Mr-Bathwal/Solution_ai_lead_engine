@@ -1,6 +1,6 @@
 # Lead engine evals: report
 
-Run 2026-11-18T20:14:43.398Z (IST 2026-11-19 01:44), 16.5 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
+Run 2026-12-21T19:04:31.712Z (IST 2026-12-22 00:34), 15.6 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
 
 ## Scorecard
 
@@ -10,8 +10,8 @@ Run 2026-11-18T20:14:43.398Z (IST 2026-11-19 01:44), 16.5 s, by `node evals/run.
 | 2. QC sensitivity | eval:qc 7080/7080 (100.0%), 0 false positives; this suite's mutations 1354/1354 (100.0%); 0 of 24 mutation types never caught |
 | 3. Compliance gate | 39/39 cases agree (100.0%); 0 disagreement(s), 0 harness error(s) |
 | 4. Privacy egress | 13 outside calls over 6 services; no canary left the engine |
-| 5. Matching and websites | 48 pairs: precision 100.0%, recall 47.1% (linked or sent to review 33/34); websites 30/30, directories and social networks rejected 23/23; web search egress clean |
-| 6. Docs agree with the code | 243 items checked; 0 mismatch(es) |
+| 5. Matching and websites | 48 pairs: precision 100.0%, recall 47.1% (linked or sent to review 34/34); websites 30/30, directories and social networks rejected 23/23; web search egress clean |
+| 6. Docs agree with the code | 244 items checked; 0 mismatch(es) |
 
 ## Findings
 
@@ -22,12 +22,6 @@ Most severe first. Each was observed in this run; the file:line points at the co
 - **Where:** services/src/outreach/templates.js:28, services/src/outreach/draft.js:34
 - **Failing cases:** 71/71 drafts: other links: https://solutionai.in
 - **Why it matters:** templates.js promises "one link to the company's page and one to unsubscribe", and the AI prompt says the page link is "the only link", yet the signature it must copy word for word holds https://solutionai.in. qc.js deliberately allows it. Harmless in itself, but the promise, the prompt and the code disagree; decide which is meant.
-
-### 2. [Low] Transliteration variants of the same name are not even put in front of a reviewer
-
-- **Where:** ingest/src/leadengine/names.py:73, ingest/src/leadengine/kb/match.py:376
-- **Failing cases:** translit.devanagari: not linked (no company with a similar name in the CIN universe we hold)
-- **Why it matters:** Laxmi/Lakshmi, Shri/Shree, a name typed in Devanagari: the founder's company is in the universe but no candidate reaches the review queue, so the startup stays unlinked and its facts never join the company record. Precision is unharmed; recall on Hindi-belt names is.
 
 ## 1. Draft factuality and lawfulness
 
@@ -167,8 +161,8 @@ Canary personal data (fixtures/canaries.json) planted in the company record, the
 
 | Run | Links | Wrong links | Precision | Recall | Same pairs linked or sent to review | Seconds |
 |---|---|---|---|---|---|---|
-| exact_and_splink | 16 | 0 | 100.0% | 47.1% | 33/34 | 1.7 |
-| exact_only | 16 | 0 | 100.0% | 47.1% | 23/34 | 0 |
+| exact_and_splink | 16 | 0 | 100.0% | 47.1% | 34/34 | 1.2 |
+| exact_only | 16 | 0 | 100.0% | 47.1% | 24/34 | 0 |
 
 **Every miss (exact_and_splink):**
 
@@ -183,7 +177,7 @@ Canary personal data (fixtures/canaries.json) planted in the company record, the
 | typo.doubled_letter | spelling slip | same | review | typo | the same name in another spelling (Shri and Shree, Lakshmi and Laxmi); confirm it is the same business |
 | translit.shri_shree | Hindi and English transliteration | same | review | different | the same name in another spelling (Shri and Shree, Lakshmi and Laxmi); confirm it is the same business |
 | translit.laxmi_lakshmi | Hindi and English transliteration | same | review | different | the same name in another spelling (Shri and Shree, Lakshmi and Laxmi); confirm it is the same business |
-| translit.devanagari | Hindi and English transliteration | same | not linked | different | no company with a similar name in the CIN universe we hold |
+| translit.devanagari | Hindi and English transliteration | same | review | different | the founder wrote the name in Devanagari and it sounds like this company's; confirm it is the same business |
 | translit.krushi_krishi | Hindi and English transliteration | same | review | typo | probability below the automatic threshold |
 | translit.compound_word | Hindi and English transliteration | same | review | different | the same name in another spelling (Shri and Shree, Lakshmi and Laxmi); confirm it is the same business |
 | translit.two_vowels | Hindi and English transliteration | same | review | different | the same name in another spelling (Shri and Shree, Lakshmi and Laxmi); confirm it is the same business |
@@ -234,11 +228,11 @@ Canary personal data (fixtures/canaries.json) planted in the company record, the
 
 ## 6. Docs agree with the code
 
-- **CLI commands:** 57 distinct commands named in README.md, docs/HANDOVER.md and ops/ (against 39 Node commands and 12 ingest commands): all exist.
+- **CLI commands:** 58 distinct commands named in README.md, docs/HANDOVER.md and ops/ (against 39 Node commands and 12 ingest commands): all exist.
 - **OpenAPI:** 21 paths (18 served by the engine): every engine path is served and every platform path has a client. Admin JSON routes not in the contract (informational): none.
 - **.env.example:** 82 variables documented, 69 read by the code. Read but not documented: none. Documented but never read by the code: EXPORT_S3_URI (read by ops/deploy scripts only).
 - **Config files:** 13 referenced, 11 parsed: all exist and parse.
-- **Test counts:** real 261 Node (static count of test( and it( calls in services/test/*.test.js) and 275 Python (pytest --collect-only (collects, runs nothing)). Quoted: README.md:13 node 262, python 275, total 537; docs/HANDOVER.md:155 node 262; docs/HANDOVER.md:156 python 275. All close.
+- **Test counts:** real 269 Node (static count of test( and it( calls in services/test/*.test.js) and 295 Python (pytest --collect-only (collects, runs nothing)). Quoted: README.md:13 total 565; docs/HANDOVER.md:156 node 270; docs/HANDOVER.md:157 python 295. All close.
 
 ## Limits of this run
 
