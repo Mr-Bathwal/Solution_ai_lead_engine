@@ -2,6 +2,7 @@
 from leadengine.pipeline import run_source
 from leadengine.records import Record
 from leadengine.sink import MongoSink
+from test_kb import loaded  # noqa: F401  (the KB fixture: four companies, six portal startups)
 
 QUIET = dict(log=lambda m: None)
 
@@ -103,3 +104,34 @@ def test_sources_that_are_not_listings_never_retire(db, raw):
         run_source(Backfill(keys), sink=MongoSink(db), rawstore=raw, **QUIET)
     assert _gone(db) == []
     assert all(r["complete"] is False for r in db.ingest_runs.find())
+
+
+def test_a_retired_startup_leaves_the_company_but_stays_on_its_page(db, raw, loaded):
+    from leadengine.kb import build
+    vezras, cin = "UPLC_00000001", "U62099UP2026PTC100001"
+    build.build(db, raw, log=lambda m: None, use_splink=False)
+    assert db.companies.find_one({"_id": cin})["ids"]["uplc"] == [vezras]
+
+    db.source_state.update_one({"_id": f"startinup|{vezras}"}, {"$set": {"gone_since": db.source_state.find_one()["last_seen_at"]}})
+    build.build(db, raw, log=lambda m: None, use_splink=False)
+    c = db.companies.find_one({"_id": cin})
+    assert c["ids"]["uplc"] == [] and c["ids"]["uplc_former"] == [vezras], "remembered as a former listing"
+    assert "district" not in c["attrs"] and c["sources"] == ["mca_monthly"], "its portal facts are no longer used"
+    assert db.entity_links.find_one({"_id": f"startup:{vezras}"}) is None
+
+    db.source_state.update_one({"_id": f"startinup|{vezras}"}, {"$set": {"gone_since": None}})     # listed again
+    build.build(db, raw, log=lambda m: None, use_splink=False)
+    c = db.companies.find_one({"_id": cin})
+    assert c["ids"]["uplc"] == [vezras] and c["ids"]["uplc_former"] == []
+
+
+def test_a_reviewers_different_is_not_a_former_listing(db, raw, loaded):
+    from datetime import datetime, timezone
+    from leadengine.kb import build
+    build.build(db, raw, log=lambda m: None, use_splink=False)
+    db.match_reviews.insert_one({"_id": "startup:UPLC_00000001|U62099UP2026PTC100001", "entity_type": "startup",
+                                 "entity_key": "UPLC_00000001", "company_id": "U62099UP2026PTC100001", "decision": "different",
+                                 "decided_by": "reviewer@solutionai.in", "decided_at": datetime.now(timezone.utc), "source": "admin"})
+    build.build(db, raw, log=lambda m: None, use_splink=False)
+    ids = db.companies.find_one({"_id": "U62099UP2026PTC100001"})["ids"]
+    assert ids["uplc"] == [] and not ids.get("uplc_former")

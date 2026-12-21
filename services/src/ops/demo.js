@@ -493,7 +493,7 @@ export async function seedDemo(db, { cfg, log = () => {}, now: realNow = new Dat
   // 10. the monitor's view of it all
   const mon = await runMonitor(db, { caps: cfg.caps, cfg: cfg.monitor, secret: DEMO_SECRET, clock });
   made.alerts = mon.open.length;
-  log(`data side: ingest runs, meters, 3 portal startups to review, 8 links to label; ${mon.open.length} open alert(s)`);
+  log(`data side: ingest runs, meters, 4 portal startups to review (one named in Devanagari), 8 links to label, 1 entry a portal no longer lists; ${mon.open.length} open alert(s)`);
   return made;
 }
 
@@ -532,6 +532,28 @@ async function seedDataSide(db, cos, now) {
       updated_at: now, probability: 0.71 + k * 0.06, evidence: { why_review: k === 0 ? 'the name differs after "Gomti"; same district and year' : 'similar name, no year on the portal to confirm' },
       candidates: [{ company_id: c.cin, name: c.name, probability: 0.71 + k * 0.06, method: 'splink', incorporated: c.incorporated }],
       matcher: { status: 'review', company_id: null, method: 'review', probability: 0.71 + k * 0.06 } });
+  }
+  // a founder who typed the company's name in Devanagari: it sounds like a registered name, so the matcher
+  // puts the pair to a person and never links it (ingest names.romanize, kb/match.transliterated_candidates)
+  const hindi = cos.find((c) => c.name === 'BRAJ TECHNOLOGIES PRIVATE LIMITED');
+  if (hindi) {
+    const uplc = 'UPLC_99000301';
+    await listing(uplc, 0, { legal: 'ब्रज टेक्नोलॉजीज प्राइवेट लिमिटेड', district: hindi.district, year: Number(hindi.incorporated.slice(0, 4)), founder: FOUNDERS[4] });
+    await db.collection('entity_links').insertOne({ _id: `startup:${uplc}`, entity_type: 'startup', entity_key: uplc, status: 'review', method: 'review',
+      probability: null, model_version: 'demo', updated_at: now,
+      evidence: { why_review: "the founder wrote the name in Devanagari and it sounds like this company's; confirm it is the same business" },
+      candidates: [{ company_id: hindi.cin, name: hindi.name, probability: 0.5, method: 'transliterated_name', incorporated: hindi.incorporated }],
+      matcher: { status: 'review', company_id: null, method: 'review', probability: null } });
+  }
+  // one the portal stopped listing: two complete crawls missed it, so it was retired (ingest sink.retire_unlisted).
+  // Its company no longer uses its facts, and keeps it on the page as a former entry.
+  const former = cos[20];
+  if (former) {
+    const uplc = 'UPLC_99000302';
+    await listing(uplc, 0, { legal: former.name, district: former.district, year: Number(former.incorporated.slice(0, 4)), founder: FOUNDERS[5] });
+    await db.collection('source_state').updateOne({ _id: `startinup|${uplc}` },
+      { $set: { last_seen_at: new Date(now.getTime() - 10 * 86_400_000), gone_since: new Date(now.getTime() - 3 * 86_400_000) } });
+    await db.collection('companies').updateOne({ _id: former.cin }, { $set: { 'ids.uplc_former': [uplc] } });
   }
   // eight it linked on its own (the labelling page measures these), two with a near miss beside them
   for (let k = 0; k < 8; k += 1) {

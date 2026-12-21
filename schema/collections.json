@@ -91,6 +91,14 @@
                     "bsonType": "string",
                     "pattern": "^UPLC_[0-9]{8}$"
                   }
+                },
+                "uplc_former": {
+                  "bsonType": "array",
+                  "items": {
+                    "bsonType": "string",
+                    "pattern": "^UPLC_[0-9]{8}$"
+                  },
+                  "description": "portal entries this company was linked to until the portal stopped listing them (kb/apply.py)"
                 }
               }
             },

@@ -180,7 +180,8 @@ export async function startupView(db, uplc, { personal = false } = {}) {
 export async function companyView(db, id, { personal = false } = {}) {
   const company = await db.collection('companies').findOne({ _id: id });
   if (!company) return null;
-  const uplcs = company.ids?.uplc ?? [];
+  // entries the portals no longer list stay on the page, marked (ingest kb/apply.py, ids.uplc_former)
+  const uplcs = [...(company.ids?.uplc ?? []), ...(company.ids?.uplc_former ?? [])];
   const [lead, links, candidateOf, records, enrichment, activities, people, signals] = await Promise.all([
     db.collection('leads').findOne({ company_id: id }),
     db.collection('entity_links').find({ company_id: id }).toArray(),

@@ -3,7 +3,7 @@ import { after, before, describe, test } from 'node:test';
 import { freshDb, startMongo } from './helpers/mongod.js';
 import { Auth, newServiceToken, newUser, parseServiceTokens, parseUsers, platformHeaders } from '../src/admin/auth.js';
 import { createAdminServer } from '../src/admin/server.js';
-import { recordReview, registeredEmailIsPersonal, safeHref, startupView } from '../src/admin/queries.js';
+import { companyView, recordReview, registeredEmailIsPersonal, safeHref, startupView } from '../src/admin/queries.js';
 import { SHARED_MAIL_DOMAINS } from '../src/util/normalize.js';
 import { parseMultipart } from '../src/admin/mca.js';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
@@ -959,5 +959,10 @@ describe('a startup that left the portal', () => {
     const v = await startupView(db, 'UPLC_00000077');
     assert.deepEqual(v.left_portals, [{ source: 'startinup', since }]);
     assert.equal(v.legal_name, 'Some Startup Private Limited', 'the record is still shown');
+    // the nightly drops its link, and the company keeps it as a former entry (ingest kb/apply.py)
+    await db.collection('companies').insertOne(company('U62099UP2026PTC300077', 'FORMERLY LISTED PRIVATE LIMITED', {}));
+    await db.collection('companies').updateOne({ _id: 'U62099UP2026PTC300077' }, { $set: { 'ids.uplc_former': ['UPLC_00000077'] } });
+    const page = await companyView(db, 'U62099UP2026PTC300077');
+    assert.deepEqual(page.startups.map((x) => [x.uplc, x.left_portals?.[0]?.source]), [['UPLC_00000077', 'startinup']]);
   });
 });

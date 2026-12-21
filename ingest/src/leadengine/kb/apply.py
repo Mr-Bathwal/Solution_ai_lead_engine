@@ -56,6 +56,10 @@ def apply_links(db, startups: dict[str, Startup], *, log=print) -> dict:
         if d["entity_key"] in startups:
             links[d["company_id"]].append(d["entity_key"])
     touched = set(links) | {c["_id"] for c in db.companies.find({"sources": {"$in": list(PORTAL_SOURCES)}}, {"_id": 1})}
+    # startups a portal no longer lists (sink.retire_unlisted) and that no portal lists any more: a company
+    # that loses its link to one keeps it in ids.uplc_former, so its page can say it was listed until then
+    gone = {d["natural_key"] for d in db.source_state.find({"source": {"$in": ["startinup", "upsm"]}, "gone_since": {"$ne": None}},
+                                                          {"natural_key": 1})} - set(startups)
     now = datetime.now(timezone.utc)
     ops, stats = [], defaultdict(int)
     projection = {"sources": 1, "ids": 1, **{f"attrs.{a}.source": 1 for a in PORTAL_ATTRS}}
@@ -66,6 +70,10 @@ def apply_links(db, startups: dict[str, Startup], *, log=print) -> dict:
             for attr, val in _attrs_for(startups[k]).items():
                 desired.setdefault(attr, val)
         sets = {"updated_at": now, "ids.uplc": [k for k in keys if k.startswith("UPLC_")]}
+        ids = c.get("ids") or {}
+        former = (set(ids.get("uplc_former") or []) | (set(ids.get("uplc") or []) & gone)) - set(keys)
+        if former or ids.get("uplc_former"):
+            sets["ids.uplc_former"] = sorted(former)
         unset = {}
         current = c.get("attrs") or {}
         for attr in PORTAL_ATTRS:
