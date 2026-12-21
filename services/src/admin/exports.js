@@ -178,7 +178,9 @@ export async function downloadExport(db, { id, user, suppression = null, clock =
 }
 
 export async function exportList(db, { clock = () => new Date() } = {}) {
-  await expireOld(db, clock());
+  const now = clock();
+  await expireOld(db, now);
   const items = await db.collection('exports').find({}).sort({ requested_at: -1 }).limit(50).toArray();
-  return { items, waiting: items.filter((x) => x.status === 'requested').length, columns: EXPORT_COLUMNS, max_rows: EXPORT_MAX_ROWS, stages: STAGES };
+  // `now` is the server's clock, so the page and the download agree on whether the 24 hours are over
+  return { items, now, waiting: items.filter((x) => x.status === 'requested').length, columns: EXPORT_COLUMNS, max_rows: EXPORT_MAX_ROWS, stages: STAGES };
 }

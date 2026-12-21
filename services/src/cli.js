@@ -605,6 +605,11 @@ main().catch((err) => {
     console.error(err.message);
     process.exit(2);
   }
+  if (err?.name === 'MongoServerSelectionError') {
+    // one line an operator can act on; the URI is never printed (it may hold a password)
+    console.error(`lead engine: cannot reach MongoDB (${String(err.message).split('\n')[0]}): is mongod running, and is MONGODB_URI right? Nothing was changed.`);
+    process.exit(3);
+  }
   console.error(err);
   process.exit(1);
 });

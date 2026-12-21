@@ -1,4 +1,4 @@
-import { accessSync, constants, existsSync, readdirSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { hindiState } from '../public/i18n.js';
 import { PROVIDERS, providerFromEnv } from '../outreach/verify.js';
 import * as nodeDns from 'node:dns/promises';
@@ -9,6 +9,7 @@ import { verifySmtp } from '../outreach/smtp.js';
 import { ImapClient } from '../inbound/imap.js';
 import { istMonth } from '../outreach/meter.js';
 import { scriptProblem } from '../voice/calls.js';
+import { ROOT } from '../config.js';
 
 /**
  * The go/no-go check before launch, and after any change on the server (`lead-engine preflight`).
@@ -44,7 +45,7 @@ async function timed(promise, ms = 10_000) {
 }
 
 export async function preflight({ cfg, spec, db, deps, live = false, fetch = globalThis.fetch, clock = () => new Date(), smtpCheck = verifySmtp,
-  imapFactory = (o) => new ImapClient(o), dns = nodeDns }) {
+  imapFactory = (o) => new ImapClient(o), dns = nodeDns, warmupLog = readWarmupLog() }) {
   const env = cfg.env ?? {};
   const out = [];
   const add = (r) => out.push(r);
@@ -121,6 +122,13 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
   const day = budget.warmupDay(now);
   add(day > cfg.caps.email.warmup_days ? ok('email', 'warm-up', `over (day ${day}); ${budget.mailboxCap(now)} emails a day per mailbox`)
     : fail('email', 'warm-up', `day ${day} of ${cfg.caps.email.warmup_days}`, 'wait for the warm-up to end; the gate holds emails until then'));
+  // The warm-up is counted from a date in caps.json, not from what was sent. If the people warming the
+  // mailboxes logged nothing, the engine would start brand-new mailboxes at full volume.
+  const log = warmupLog ? warmupLogged(warmupLog, istDay(now)) : null;
+  if (log && day > cfg.caps.email.warmup_days && log.due && log.logged < log.due / 2) {
+    add(warn('email', 'warm-up log', `caps.json says the warm-up began ${cfg.caps.email.warmup_start}, but ops/warmup_plan.csv logs sends on ${log.logged} of ${log.due} mailbox-days`,
+      'fill the sent column if the mailboxes were warmed; if they were not, set email.warmup_start in config/caps.json to the day the warm-up really begins'));
+  }
   const domains = new Set();
   for (const [id, mb] of Object.entries(deps.mailboxes)) {
     if (!mb.address || !mb.name) {
@@ -277,4 +285,29 @@ export function formatPreflight(results) {
   const warns = results.filter((r) => r.status === 'warn').length;
   lines.push('', fails ? `NOT READY: ${fails} check(s) block real sending, ${warns} warning(s).` : `READY to send${warns ? `, with ${warns} warning(s) that have fallbacks` : ''}.`);
   return lines.join('\n');
+}
+
+/** ops/warmup_plan.csv as text, or null when there is none (a server without the ops folder). */
+function readWarmupLog() {
+  try { return readFileSync(path.join(ROOT, 'ops', 'warmup_plan.csv'), 'utf8'); } catch { return null; }
+}
+
+const istDay = (at) => new Date(at.getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10);
+
+/** Mailbox-days of the warm-up plan up to `today` (YYYY-MM-DD), and how many have a number in `sent`. */
+export function warmupLogged(csv, today) {
+  const [head, ...rows] = String(csv).trim().split(/\r?\n/);
+  const cols = head.split(',').map((c) => c.trim());
+  const iDate = cols.indexOf('date');
+  const iSent = cols.indexOf('sent');
+  if (iDate < 0 || iSent < 0) return null;
+  let due = 0;
+  let logged = 0;
+  for (const row of rows) {
+    const cells = row.split(',');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cells[iDate] ?? '') || cells[iDate] > today) continue;
+    due += 1;
+    if (/^\d+$/.test((cells[iSent] ?? '').trim()) && Number(cells[iSent]) > 0) logged += 1;
+  }
+  return { due, logged };
 }
