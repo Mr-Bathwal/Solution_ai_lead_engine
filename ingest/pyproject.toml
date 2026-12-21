@@ -12,6 +12,10 @@ dependencies = [
   "splink>=5.0,<6",
   "duckdb>=1.1",
   "pyarrow>=17",
+  # not used directly: floors above published advisories (OSV, 22 Dec 2026) in what pymongo and
+  # beautifulsoup4 pull in. dnspython < 2.9.2: GHSA-vvf4-9x63-8xvv; soupsieve < 4.0: GHSA-mmhr-3c5m-f64f
+  "dnspython>=2.9.2",
+  "soupsieve>=4.0",
 ]
 
 [project.optional-dependencies]
