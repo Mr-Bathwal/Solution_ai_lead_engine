@@ -17,6 +17,11 @@ aws ssm get-parameters-by-path --region "$REGION" --path "$PREFIX" --recursive -
 while IFS=$'\t' read -r name value; do
   key="${name##*/}"
   [[ "$key" =~ ^[A-Z0-9_]+$ ]] || { echo "skipping $name: not an environment variable name" >&2; continue; }
+  # systemd (the services) and the engine's own .env reader (the cron jobs) both drop surrounding quotes
+  # and spaces, and systemd also reads backslashes: such a value would mean two things. Name it, never show it.
+  if [[ "$value" =~ ^[[:space:]\"\'] || "$value" =~ [[:space:]\"\']$ || "$value" == *\\* ]]; then
+    echo "warning: $key starts or ends with a quote or space, or holds a backslash; the services and the cron jobs may read it differently" >&2
+  fi
   printf '%s=%s\n' "$key" "$value" >> "$TMP"
 done
 [[ -s "$TMP" ]] || { echo "no parameters under $PREFIX in $REGION"; exit 1; }

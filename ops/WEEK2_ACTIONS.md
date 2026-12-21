@@ -43,6 +43,8 @@ Three values are set **once**, before the first nightly run on the production da
 | `CONTACT_KEY_SECRET` | The key behind every suppression entry and consent record's contact key, so a copy of the database cannot be turned back into phone numbers. Changing it needs a re-keying migration. | `openssl rand -hex 32` |
 | `LEDGER_ANCHOR_FILE` | A file on append-only storage (an object-locked S3 bucket mounted on the server, or a `chattr +a` file) where the daily `ledger:anchor` copies the consent ledger's head. | a path, agreed with Murari's team |
 
+Since 22 December one command makes all of the engine's own secrets at once (these two, and the page, Admin-session, platform and WhatsApp ones), in the right format: `node src/cli.js secrets:new --ssm /leadengine/prod` in `services/` prints one `aws ssm put-parameter` line per secret, without `--overwrite`, so AWS refuses (`ParameterAlreadyExists`) any that is already stored and it keeps its value. Without `--ssm` it prints `.env` lines, only for the secrets not already in `.env`. The values are printed once and saved nowhere. In Git Bash on Windows, put `MSYS_NO_PATHCONV=1` in front, or Git Bash turns `/leadengine/prod` into a Windows path (the command says so and stops).
+
 Without `HOLDOUT_SALT` the need engine refuses to run, and without `CONTACT_KEY_SECRET` the consent ledger and suppression list refuse to start; neither falls back to a default. The development database used development values; production starts clean.
 
 ## 3. CA review of the rules

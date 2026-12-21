@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { appRoleDefinition, atlasCustomRole, ensureAppRole, migrate } from './db/migrate.js';
 import { connect } from './db/client.js';
-import { WA_TEMPLATES_PATH, loadConfig, loadSchema } from './config.js';
+import { WA_TEMPLATES_PATH, loadConfig, loadSchema, readDotEnv } from './config.js';
 import { appendAnchor, readAnchors } from './consent/anchor.js';
 import { ConsentLedger } from './consent/ledger.js';
 import { JobQueue } from './jobs/queue.js';
@@ -35,6 +35,7 @@ import path from 'node:path';
 import { formatPreflight, preflight } from './ops/preflight.js';
 import { platformCheck } from './ops/platform_check.js';
 import { ROOT } from './config.js';
+import { newSecrets } from './ops/secrets.js';
 import { readFileSync } from 'node:fs';
 
 const HELP = `lead-engine <command>
@@ -99,12 +100,15 @@ const HELP = `lead-engine <command>
   admin:user <email> <viewer|reviewer|admin>  make an access token and print its ADMIN_USERS entry
   admin:service <name> <max-role>         a service token for the platform's portal (ADMIN_SERVICE_TOKENS); it names
                                           the person on each call in X-Acting-User
+  secrets:new [--ssm /leadengine/prod] [--region ap-south-1]
+                                          fresh values for the secrets we make ourselves, only those not set yet;
+                                          --ssm prints aws ssm put-parameter lines (without --overwrite)
   admin:platform-headers <email> <role> [--method GET] [--target /api/pipeline]
                                           the signed headers the platform's proxy adds (PLATFORM_SSO_SECRET), as curl
 
 Exit codes: 0 done, 1 failed, 2 wrong usage or a ledger that does not verify, 130 interrupted twice.`;
 
-const COMMANDS = new Set(['migrate', 'status', 'jobs', 'ledger:verify', 'ledger:anchor', 'suppress', 'check', 'worker', 'admin', 'admin:user', 'admin:service', 'admin:platform-headers',
+const COMMANDS = new Set(['migrate', 'status', 'jobs', 'ledger:verify', 'ledger:anchor', 'suppress', 'check', 'worker', 'admin', 'admin:user', 'admin:service', 'admin:platform-headers', 'secrets:new',
   'outreach:plan', 'reminders:plan', 'whatsapp:templates', 'pages', 'inbox:read', 'monitor', 'summary', 'results', 'mcp', 'eval:replies', 'eval:qc', 'inbox:export-labels', 'erase', 'staging:seed', 'staging:clear', 'unsuppress', 'preflight', 'platform:check', 'staging:smoke', 'demo:seed', 'demo:serve', 'backup', 'restore', 'approval:agreement', 'verify:email', 'kb:ai-check']);
 const NEEDS_SECRET = new Set(['verify:email', 'status', 'ledger:verify', 'ledger:anchor', 'suppress', 'check', 'worker', 'outreach:plan', 'reminders:plan', 'pages',
   'inbox:read', 'monitor', 'erase', 'unsuppress', 'preflight']);
@@ -188,6 +192,21 @@ async function main() {
     console.log(`Add this entry to ADMIN_USERS (entries are separated by ";"):
 
   ${entry}`);
+    return;
+  }
+  if (cmd === 'secrets:new') {
+    // no database: the values go to the server's .env or Parameter Store, never into the engine
+    let out;
+    try {
+      out = newSecrets({ ...readDotEnv(), ...process.env }, { ssm: opt('--ssm') ?? null, region: opt('--region') ?? 'ap-south-1' });
+    } catch (err) {
+      throw new UsageError(`usage: lead-engine secrets:new [--ssm /leadengine/prod] [--region ap-south-1] (${err.message})`);
+    }
+    console.log(out.lines.join('\n'));
+    if (out.made.length) {
+      console.error(`\n${out.made.length} new value(s). Store them now; they are not saved anywhere. Share the PLATFORM_* ones with the platform team privately.`
+        + (opt('--ssm') ? '\nA parameter that already exists is refused by AWS (ParameterAlreadyExists) and keeps its value: that is expected.' : ''));
+    }
     return;
   }
   if (cmd === 'admin:service') {

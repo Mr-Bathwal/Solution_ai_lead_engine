@@ -13,7 +13,7 @@ export const VOICE_PATH = path.join(ROOT, 'config', 'voice.json');
 export const MONITOR_PATH = path.join(ROOT, 'config', 'monitor.json');
 
 /** Reads KEY=VALUE lines from the repository's .env, without overriding real environment variables. */
-function readDotEnv(file = path.join(ROOT, '.env')) {
+export function readDotEnv(file = path.join(ROOT, '.env')) {
   if (!existsSync(file)) return {};
   const out = {};
   for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
