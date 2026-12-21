@@ -57,8 +57,16 @@ def run_source(source, *, sink: MongoSink, rawstore, fetcher=None, params: dict 
         written["listed_not_reread"] += sink.touch(src, keys, started, run_id)
     if any(ctx.stats.get(m) for m in PARTIAL_MARKERS):
         status = "partial"
+    complete = status == "ok" and getattr(source, "complete_listing", False) and not ctx.stats.get("truncated")
     stats = {**ctx.stats, **written, **_fetch_stats(fetcher)}
-    sink.finish_run(run_id, status, stats, ctx.notes)
+    sink.finish_run(run_id, status, stats, ctx.notes, complete=complete)
+    if complete:
+        r = sink.retire_unlisted(source.name)
+        stats["retired"] = r["retired"]
+        if r.get("note"):
+            ctx.note(r["note"])
+            log(f"{source.name}: {r['note']}")
+        sink.db.ingest_runs.update_one({"_id": run_id}, {"$set": {"stats.retired": r["retired"], "notes": ctx.notes[-200:]}})
     return RunSummary(run_id, source.name, status, stats, ctx.notes)
 
 

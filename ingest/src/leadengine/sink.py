@@ -33,6 +33,8 @@ from .records import Record
 from .sources import mca
 
 COMPANY_BUILDERS = {"mca_monthly": mca.to_company}
+RETIRE_AFTER_RUNS = 2       # complete crawls in a row that must all miss a startup before it is retired
+RETIRE_MAX_SHARE = 0.05     # more than this share missing at once means the portal is broken, not emptied
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
@@ -80,6 +82,7 @@ def _state_update(r: Record, run_id: str) -> list:
         "content_hash": {"$cond": [newer, _lit(r.content_hash), "$content_hash"]},
         "last_seen_at": {"$cond": [newer, _lit(at), "$last_seen_at"]},
         "last_run_id": {"$cond": [newer, _lit(run_id), "$last_run_id"]},
+        "gone_since": {"$cond": [newer, None, {"$ifNull": ["$gone_since", None]}]},   # listed again
     }}]
 
 
@@ -94,10 +97,39 @@ class MongoSink:
                                         "stats": {}, "notes": [], "started_at": datetime.now(timezone.utc),
                                         "finished_at": None})
 
-    def finish_run(self, run_id: str, status: str, stats: dict, notes: list):
+    def finish_run(self, run_id: str, status: str, stats: dict, notes: list, complete: bool = False):
+        """`complete`: the run read a portal's whole listing (every page, no limit), so a startup it
+        did not see was not listed at that time. Only such runs can retire a startup."""
         self.db.ingest_runs.update_one({"_id": run_id}, {"$set": {
             "status": status, "stats": {k: v for k, v in stats.items()}, "notes": notes[-200:],
-            "finished_at": datetime.now(timezone.utc)}})
+            "finished_at": datetime.now(timezone.utc), "complete": bool(complete)}})
+
+    def retire_unlisted(self, source: str, runs: int = RETIRE_AFTER_RUNS, max_share: float = RETIRE_MAX_SHARE) -> dict:
+        """Marks the startups a portal no longer lists (gone_since), and drops them from matching.
+
+        A key is retired only when the last `runs` complete crawls of the source all missed it: one
+        missed crawl can be a page the portal served short. Nothing is deleted: source_records keeps
+        every version, and a startup listed again is un-retired by the run that sees it. If more than
+        `max_share` of the listed startups would go at once, nothing is retired and the run says why:
+        a portal that lost half its listing overnight is broken or redesigned, not emptied."""
+        done = list(self.db.ingest_runs.find({"source": source, "status": "ok", "complete": True},
+                                             {"started_at": 1}).sort("started_at", -1).limit(runs))
+        if len(done) < runs:
+            return {"retired": 0}
+        cutoff = done[-1]["started_at"]                  # missed by every one of these crawls
+        missing = {"source": source, "last_seen_at": {"$lt": cutoff}, "gone_since": None}
+        n = self.db.source_state.count_documents(missing)
+        if not n:
+            return {"retired": 0}
+        listed = self.db.source_state.count_documents({"source": source, "gone_since": None})
+        if n > max_share * listed:
+            return {"retired": 0, "refused": n,
+                    "note": f"not retiring {n} of {listed} startups missing from the last {runs} complete crawls: "
+                            f"over {max_share:.0%} at once; check the portal, then run `leadengine state retire "
+                            f"--source {source} --force` if they really left"}
+        r = self.db.source_state.update_many(missing, {"$set": {"gone_since": done[0]["started_at"]}})
+        return {"retired": r.modified_count,
+                "note": f"retired {r.modified_count} startups missing from the last {runs} complete crawls"}
 
     def known_keys(self, source: str, where: dict | None = None) -> set:
         """Natural keys stored for a source; `where` narrows it to keys whose CURRENT version matches
@@ -111,7 +143,7 @@ class MongoSink:
     def touch(self, source: str, keys, at: datetime, run_id: str) -> int:
         """Marks keys a run saw but did not re-read (known cards on a weekly run) as still listed."""
         ops = [UpdateOne({"_id": state_id(source, k), "last_seen_at": {"$lt": at}},
-                         {"$set": {"last_seen_at": at, "last_run_id": run_id}}) for k in keys]
+                         {"$set": {"last_seen_at": at, "last_run_id": run_id, "gone_since": None}}) for k in keys]
         n = 0
         for batch in _batches(ops, self.batch_size):
             n += self.db.source_state.bulk_write(batch, ordered=False).modified_count
@@ -228,10 +260,12 @@ class MongoSink:
             created += self.db.source_state.bulk_write(batch, ordered=False).upserted_count
         return created
 
-    def current(self, source: str, where: dict | None = None, projection: dict | None = None):
-        """The current version of every record of a source (joined through source_state)."""
+    def current(self, source: str, where: dict | None = None, projection: dict | None = None,
+                listed_only: bool = False):
+        """The current version of every record of a source (joined through source_state).
+        listed_only: leave out the startups the portal no longer lists (retire_unlisted)."""
         pipeline = [
-            {"$match": {"source": source, **(where or {})}},
+            {"$match": {"source": source, **(where or {}), **({"gone_since": None} if listed_only else {})}},
             {"$lookup": {"from": "source_records", "let": {"s": "$source", "k": "$natural_key", "h": "$content_hash"},
                          "pipeline": [{"$match": {"$expr": {"$and": [
                              {"$eq": ["$source", "$$s"]}, {"$eq": ["$natural_key", "$$k"]},

@@ -496,6 +496,10 @@
                 "date",
                 "null"
               ]
+            },
+            "complete": {
+              "bsonType": "bool",
+              "description": "the run read a portal's whole listing (every page, no limit, status ok); only such runs can retire a startup"
             }
           }
         }
@@ -1141,6 +1145,13 @@
                 "string",
                 "null"
               ]
+            },
+            "gone_since": {
+              "bsonType": [
+                "date",
+                "null"
+              ],
+              "description": "set when the last two complete crawls of the portal missed this startup (ingest sink.retire_unlisted); null again once it is listed"
             }
           }
         }

@@ -108,6 +108,7 @@ def view(payload: dict) -> dict:
 
 class UpsmSource:
     name = SOURCE
+    complete_listing = True     # an "ok" run over every district saw every startup listed (pipeline.retire)
 
     def __init__(self, page_size: int = 50, max_districts: int | None = None):
         self.page_size = page_size
@@ -121,8 +122,11 @@ class UpsmSource:
             ctx.stats["unavailable"] += 1
             return
         ctx.rawstore.put(home.content, source=SOURCE, url=home.url, content_type=home.content_type)
-        districts = district_ids(home.content)[: self.max_districts]
+        every = district_ids(home.content)
+        districts = every[: self.max_districts]
         ctx.stats["districts"] = len(districts)
+        if not districts or len(districts) < len(every):
+            ctx.stats["truncated"] = 1          # not the whole listing: retires nothing
         seen = set()
         for did, dname in districts:
             page, last = 1, None   # `last` is known once one page of the district has been read

@@ -107,6 +107,7 @@ All live in `.env` on the server (from AWS Parameter Store), never in the reposi
 | **A founder replied STOP on WhatsApp** | — | Nothing to do: the engine withdrew the consent and confirmed it. It shows as handled in the Inbox. |
 | **DLT approval is late** | — | Leave voice off. Founders who ask for a call are listed on the Calls page; a person calls them. |
 | **A rule was wrong in a sent email** | — | Fix it in `config/rules`, get the CA's sign-off, and email the affected founders a correction from the same mailbox. `messages` shows exactly what each one was sent. |
+| **"not retiring N of M startups"** in a portal run's notes | more than 5% of a portal's startups were missing from its last two complete crawls | A portal that loses that many overnight is usually broken or redesigned, not emptied: open it in a browser and count. If they really left, `leadengine state retire --source upsm --force` (or `startinup`). Fewer than 5% are retired by the run itself: they stay in the database, show as "no longer listed" on the company page, and stop counting for matching; a startup listed again comes back on its own. |
 | **A backup is stale** | the hourly or nightly backup stopped | `/var/log/leadengine/backup.log`; usually the disk is full or the database password changed. Run `node src/cli.js backup` by hand to see the error. |
 
 ### The database is lost or damaged
@@ -152,8 +153,8 @@ About 45 minutes, with Sujas and Murari's team, on 25 November. Bring the server
 
 ## Tests
 
-- **`services`:** `npm test`, 263 tests against a throwaway MongoDB.
-- **`ingest`:** `.venv/bin/python -m pytest`, 275 tests.
+- **`services`:** `npm test`, 270 tests against a throwaway MongoDB.
+- **`ingest`:** `.venv/bin/python -m pytest`, 295 tests.
 - **On every push:** GitHub Actions runs both suites on Linux with a real mongod (`.github/workflows/ci.yml`).
 - **The four test sets:** `eval:qc`, `eval:replies`, `leadengine eval extraction` and `leadengine kb eval`.
 

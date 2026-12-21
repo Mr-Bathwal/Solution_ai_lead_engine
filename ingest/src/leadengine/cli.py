@@ -2,6 +2,9 @@
 
   leadengine schema                              create/update collections, validators and indexes
   leadengine state rebuild                       rebuild source_state from source_records (after the v2 schema)
+  leadengine state retire --source S [--force]   retire the startups the last two complete crawls of a portal
+                                                 missed (each complete crawl does this itself); --force goes
+                                                 past the 5% guard, after a person has checked the portal
   leadengine ingest mca FILE [FILE ...]          load MCA monthly incorporation reports (UP companies)
   leadengine ingest inbox                        load what waits in the MCA inbox (MCA_INBOX; the Admin upload
                                                  page puts files there); the nightly does this first
@@ -54,13 +57,13 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from pymongo import MongoClient
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import DuplicateKeyError, ServerSelectionTimeoutError
 
 from . import schema
 from .config import load_settings
 from .pipeline import make_fetcher, run_source
 from .rawstore import open_rawstore
-from .sink import MongoSink, new_run_id
+from .sink import RETIRE_MAX_SHARE, MongoSink, new_run_id
 from .util import ist_month
 from .sources.dpiit import DpiitSource
 from .sources.incubators import IncubatorCacheSource, IncubatorSource
@@ -96,7 +99,9 @@ def main(argv=None):
     sub.add_parser("schema")
     sub.add_parser("status")
     st_p = sub.add_parser("state")
-    st_p.add_argument("what", choices=["rebuild"])
+    st_p.add_argument("what", choices=["rebuild", "retire"])
+    st_p.add_argument("--source", choices=["startinup", "upsm"])
+    st_p.add_argument("--force", action="store_true")
     ing = sub.add_parser("ingest")
     isub = ing.add_subparsers(dest="source", required=True)
     m = isub.add_parser("mca")
@@ -192,6 +197,12 @@ def main(argv=None):
             return 0
         if a.cmd == "status":
             return status(db)
+        if a.cmd == "state" and a.what == "retire":
+            if not a.source:
+                ap.error("state retire needs --source startinup or --source upsm")
+            r = MongoSink(db).retire_unlisted(a.source, max_share=1.0 if a.force else RETIRE_MAX_SHARE)
+            print(r.get("note") or f"{a.source}: nothing to retire")
+            return 0
         if a.cmd == "state":
             print(f"source_state: {MongoSink(db).rebuild_state()} keys")
             return 0
@@ -261,8 +272,21 @@ def main(argv=None):
         for s in summaries:
             _print_summary(s)
         return 0 if all(s.status != "failed" for s in summaries) else 1
+    except ServerSelectionTimeoutError:
+        print(f"leadengine: cannot reach MongoDB at {_hosts(st.mongo_uri)} (gave up after 10 s): is mongod running, "
+              "and is MONGODB_URI right? Nothing was changed.", file=sys.stderr)
+        return 3
     finally:
         client.close()
+
+
+def _hosts(uri: str) -> str:
+    """The hosts of a MongoDB URI, never its user name or password."""
+    try:
+        from pymongo.uri_parser import parse_uri
+        return ", ".join(f"{h}:{p}" for h, p in parse_uri(uri, warn=True)["nodelist"]) or "?"
+    except Exception:
+        return "the MONGODB_URI address"
 
 
 def _kb(a, db, st):

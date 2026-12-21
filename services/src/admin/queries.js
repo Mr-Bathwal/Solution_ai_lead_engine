@@ -163,6 +163,7 @@ export async function startupView(db, uplc, { personal = false } = {}) {
     );
     if (!rec) continue;
     const p = rec.payload;
+    if (st.gone_since) (out.left_portals ??= []).push({ source: st.source, since: st.gone_since });   // ingest: retire_unlisted
     if (st.source === 'startinup') {
       const team = Array.isArray(p.team) ? p.team : [];       // personal whether or not the record flags it
       Object.assign(out, { legal_name: p.legal_name, brand: p.brand, entity_type: p.entity_type, year: p.year_established,

@@ -3,7 +3,7 @@ import { after, before, describe, test } from 'node:test';
 import { freshDb, startMongo } from './helpers/mongod.js';
 import { Auth, newServiceToken, newUser, parseServiceTokens, parseUsers, platformHeaders } from '../src/admin/auth.js';
 import { createAdminServer } from '../src/admin/server.js';
-import { recordReview, registeredEmailIsPersonal, safeHref } from '../src/admin/queries.js';
+import { recordReview, registeredEmailIsPersonal, safeHref, startupView } from '../src/admin/queries.js';
 import { SHARED_MAIL_DOMAINS } from '../src/util/normalize.js';
 import { parseMultipart } from '../src/admin/mca.js';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
@@ -947,5 +947,17 @@ describe('funding news for a person to confirm (signals, design 7.4)', () => {
     assert.match(await (await get('/admin/signals', bearer('viewer'))).text(), /another Vezras, in Pune/);
     const audit = await (await get('/admin/audit?action=review_decision', bearer('admin'))).text();
     assert.match(audit, /Decided a news item/);
+  });
+});
+
+describe('a startup that left the portal', () => {
+  test('the company page says so, and when', async () => {
+    await portalStartup('UPLC_00000077', []);
+    assert.equal((await startupView(db, 'UPLC_00000077')).left_portals, undefined, 'listed: no note');
+    const since = new Date('2026-12-20T00:30:00Z');
+    await db.collection('source_state').updateOne({ _id: 'startinup|UPLC_00000077' }, { $set: { gone_since: since } });
+    const v = await startupView(db, 'UPLC_00000077');
+    assert.deepEqual(v.left_portals, [{ source: 'startinup', since }]);
+    assert.equal(v.legal_name, 'Some Startup Private Limited', 'the record is still shown');
   });
 });

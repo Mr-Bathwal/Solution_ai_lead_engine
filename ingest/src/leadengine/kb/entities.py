@@ -97,7 +97,7 @@ def load_startups(sink: MongoSink) -> dict[str, Startup]:
             setattr(s, attr, value)
             s.field_sources[attr] = source
 
-    for rec in sink.current("startinup"):
+    for rec in sink.current("startinup", listed_only=True):
         p, s = rec["payload"], get(rec["natural_key"])
         s.sources["startinup"] = rec["last_seen_at"]
         if p.get("legal_name"):
@@ -115,7 +115,7 @@ def load_startups(sink: MongoSink) -> dict[str, Startup]:
             s.incubators.append({"name": p["incubator"], "host": p.get("incubator_host", "")})
             s.field_sources.setdefault("incubators", "startinup")
 
-    for rec in sink.current("upsm"):
+    for rec in sink.current("upsm", listed_only=True):
         v, s = upsm.view(rec["payload"]), get(rec["natural_key"])
         s.sources["upsm"] = rec["last_seen_at"]
         if v["name"] and v["name"] not in s.names:
@@ -127,7 +127,7 @@ def load_startups(sink: MongoSink) -> dict[str, Startup]:
         if logo and (not s.since or logo < s.since):
             s.since, s.field_sources["since"] = logo, "upsm"
 
-    for rec in sink.current("incubator_portfolio"):
+    for rec in sink.current("incubator_portfolio", listed_only=True):
         p = rec["payload"]
         s = out.get(p.get("uplc"))
         if s is None:

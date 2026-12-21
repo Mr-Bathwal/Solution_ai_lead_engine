@@ -218,6 +218,7 @@ class StartinupSource:
     """details: "new" fetches profiles only for startups we have not stored yet (weekly run),
     "all" re-reads every profile (monthly refresh), "none" reads the directory only."""
     name = SOURCE
+    complete_listing = True     # an "ok" run without max_pages saw every startup listed (pipeline.retire)
 
     def __init__(self, details: str = "new", max_pages: int | None = None):
         assert details in ("new", "all", "none")
@@ -234,8 +235,9 @@ class StartinupSource:
             ctx.stats["unavailable"] += 1
             return
         n_last = last_page(first.text)
-        if self.max_pages:
-            n_last = min(n_last, self.max_pages)
+        if self.max_pages and self.max_pages < n_last:
+            n_last = self.max_pages
+            ctx.stats["truncated"] = 1          # not the whole listing: retires nothing
         ctx.stats["directory_pages"] = n_last
         # Startups whose current record has a parsed profile. "new" re-reads only the others, so a
         # card-only record left by a failed profile fetch is retried next week; and in every mode a
@@ -291,6 +293,7 @@ class StartinupCacheSource(StartinupSource):
     """Offline backfill from the UP Startup Atlas crawl caches (October 2026), so the first load
     does not re-crawl pages we already hold. Each cached page is copied into the raw store with its
     original URL and fetch date."""
+    complete_listing = False    # old pages say nothing about who is listed now
 
     def __init__(self, cache_dirs: list[Path]):
         super().__init__(details="none")
