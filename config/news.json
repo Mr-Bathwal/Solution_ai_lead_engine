@@ -3,7 +3,7 @@
   "feeds": [
     {"name": "Inc42", "url": "https://inc42.com/feed/"},
     {"name": "YourStory", "url": "https://yourstory.com/feed"},
-    {"name": "Entrackr", "url": "https://entrackr.com/feed/"}
+    {"name": "Entrackr", "url": "https://entrackr.com/rss"}
   ],
   "gdelt": {
     "enabled": true,
