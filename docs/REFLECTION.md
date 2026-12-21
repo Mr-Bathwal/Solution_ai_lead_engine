@@ -39,7 +39,7 @@ server. Those are listed, with how to check each, in `ops/WEEK4_ACTIONS.md`.
   | Quality check catches deliberately broken drafts (24 kinds) | 59.6% | 100% |
   | Compliance gate decides 39 hard cases as expected | 36/39 | 39/39 |
   | Planted personal data reaching an outside service | 2 leaks (reply classification) | none |
-  | Matching on 48 hard name pairs: wrong links; same-company pairs a person gets to see | 0; 29 of 34 | 0; 33 of 34 |
+  | Matching on 48 hard name pairs: wrong links; same-company pairs a person gets to see | 0; 29 of 34 | 0; 34 of 34 |
   | Websites confirmed right (30 cases); directories and social networks refused | 27/30; 22/23 | 30/30; 23/23 |
   | Docs agree with the code | 4 mismatches | 0 |
 
@@ -67,9 +67,9 @@ server. Those are listed, with how to check each, in `ops/WEEK4_ACTIONS.md`.
 - **Matching links only what it is sure of.** It never linked two different businesses in the eval,
   and links about half of the deliberately hard pairs on its own; the rest go to a person. Spelling
   variants of the same name (Laxmi and Lakshmi, Shri and Shree, doubled vowels) now reach the review
-  queue, never an automatic link, so 33 of the 34 same-company pairs are either linked or put to a
-  person. The one still missed is a name written in Devanagari against its registered English
-  spelling: that needs a transliteration step, the next improvement here.
+  queue, never an automatic link, and so (since 22 December) does a name written in Devanagari
+  against its registered English spelling: all 34 same-company pairs are either linked or put to a
+  person. The transliteration is a sound-alike comparison, so it only ever proposes; a person decides.
 - **The rules are provisional.** Deadlines and schemes are shown to founders only after the CA confirms
   them; until then nothing about them is sent.
 - **Legal questions are open.** The Hindi wording, writing to addresses on companies' own websites, and

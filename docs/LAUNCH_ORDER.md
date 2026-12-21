@@ -1,6 +1,6 @@
 # Launch order: one item at a time (22 December 2026)
 
-The code for this phase is finished and tested: 565 tests pass (270 Node, 295 Python), the evals find
+The code for this phase is finished and tested: 570 tests pass (273 Node, 297 Python), the evals find
 nothing above Low, and `npm audit` reports no known vulnerabilities. What stands between the engine
 and its first real email is outside the code: seven preflight checks fail, and each one names a
 person, a key or a document.
@@ -33,7 +33,8 @@ If the mailboxes start warming on 23 December, the earliest day for real emails 
   2. Check the domain's DNS: `python ops/check_email_dns.py <domain>` (SPF, DKIM, DMARC, MX).
   3. If the mailboxes were **not** warmed since 28 October: set `email.warmup_start` in
      `config/caps.json` to the first real day, and follow `ops/warmup_plan.csv` from there, filling
-     in the `sent` column each day.
+     in the `sent` column each day. Fill it in the repository and commit it: each ship copies
+     `ops/` and `config/` over the server's, so a log kept only on the server is lost.
 - **Done when:** preflight shows PASS for `mailbox-1`, `mailbox-2` and `reading replies`, and the
   `warm-up log` warning is gone.
 
@@ -86,14 +87,21 @@ If the mailboxes start warming on 23 December, the earliest day for real emails 
   existing server.
 - **How:** `ops/deploy/README.md`, then `ops/deploy/ship.sh`. While there, install shellcheck
   (`apt install shellcheck`) and run it on `ops/deploy/*.sh`. It was not available on the laptop;
-  there, the scripts pass `bash -n` only.
+  there, the scripts pass `bash -n` and were read through by hand (quoting, `set -euo pipefail`,
+  what is copied and what is kept), with nothing found.
 - **Done when:** `node src/cli.js preflight --live` on the server lists only outside items.
 
 ### 8. Production secrets, once
 - **Who:** Gourav, with Murari's team. **Time:** 20 minutes.
-- **How:** generate `HOLDOUT_SALT`, `CONTACT_KEY_SECRET`, `PAGE_SECRET` and `ADMIN_SESSION_SECRET`
-  (Week 2 actions, item 2, and `docs/HANDOVER.md`, "Secrets"). Point `LEDGER_ANCHOR_FILE` at
-  append-only storage. Never change `HOLDOUT_SALT` afterwards: it decides who is in the holdout.
+- **How:** in `services/`, `node src/cli.js secrets:new --ssm /leadengine/prod` prints one
+  `aws ssm put-parameter` command for each of the engine's own secrets (`HOLDOUT_SALT`,
+  `CONTACT_KEY_SECRET`, `PAGE_SECRET`, `ADMIN_SESSION_SECRET`, the two `PLATFORM_*` secrets and
+  `WHATSAPP_VERIFY_TOKEN`). Run them on a machine with the AWS CLI. None uses `--overwrite`, so AWS
+  refuses any parameter already stored (`ParameterAlreadyExists`), and it keeps its value. In Git
+  Bash, put `MSYS_NO_PATHCONV=1` in front of the `node` command. Send the `PLATFORM_*` values to Murari's team privately. Keep a second copy of
+  `CONTACT_KEY_SECRET` (Week 2 actions, item 2, and `docs/HANDOVER.md`, "Secrets"). Point
+  `LEDGER_ANCHOR_FILE` at append-only storage. Never change `HOLDOUT_SALT` afterwards: it decides
+  who is in the holdout.
 - **Done when:** the CORE section of preflight has no WARN.
 
 ### 9. The database user
@@ -203,8 +211,9 @@ If the mailboxes start warming on 23 December, the earliest day for real emails 
 ## For the engineers, any time
 
 - Run `node evals/run.mjs` after every change to drafting, the quality check or the gate.
-- `pip-audit` for the Python side. It was not installed on the laptop, and installing it means a
-  download; `npm audit` is clean.
+- Re-check dependencies before each ship: `npm audit` in `services/`, and the Python side against
+  OSV (on 22 December it found two advisories, in dnspython and soupsieve, both now pinned above
+  in `ingest/pyproject.toml`; 0 remain). `pip-audit` does the same where it can be installed.
 - When the first real names written in Devanagari arrive, look at them in the review queue.
   Matching them is new, and has only been measured on built test cases.
 
@@ -226,3 +235,17 @@ If the mailboxes start warming on 23 December, the earliest day for real emails 
 - **Preflight warns** when the warm-up is counted as over but nobody logged a send.
 - **New tests:** the year end in IST (the month, the vendor caps, the send window, the email Date
   header, the January shortlist and the first-year deadlines), transliteration, and retirement.
+- **Python dependencies** were checked against OSV: dnspython (pulled in by pymongo) and soupsieve
+  (by beautifulsoup4) had published advisories, and are now pinned to fixed versions. The 200-page
+  extraction golden set gives identical results on the new soupsieve.
+- **`secrets:new`** makes the engine's own production secrets in the right format, as Parameter
+  Store commands or `.env` lines, and never replaces one already set (item 8).
+- **`env_from_ssm.sh`** warns, by name only, about a stored value with surrounding quotes or spaces,
+  or a backslash.
+- **A retired portal entry stays on its company's page**, marked "no longer listed", while its
+  facts stop being used; the company keeps it in `ids.uplc_former`. If the portal lists it again,
+  it comes back.
+- **The review queue** names the two spelling-based methods ("the same name in another spelling",
+  "the name written in Devanagari") and hides their placeholder score.
+- **The demo** shows both: a startup named in Devanagari waits in the review queue, and a company
+  page shows an entry the portal no longer lists.

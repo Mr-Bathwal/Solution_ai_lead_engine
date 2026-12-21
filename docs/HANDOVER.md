@@ -90,6 +90,8 @@ All live in `.env` on the server (from AWS Parameter Store), never in the reposi
 
 `.env.example` lists every one with a line on what it is. Losing `CONTACT_KEY_SECRET` means the suppression list can no longer be checked: keep two copies.
 
+To make the engine's own secrets (everything above that is not an outside account's key): `node src/cli.js secrets:new --ssm /leadengine/prod` in `services/`. It prints one `aws ssm put-parameter` command per secret, never with `--overwrite`, so AWS refuses any already stored and it keeps its value; it keeps no copy itself. Without `--ssm` it prints `.env` lines for the ones not already in `.env`. `ops/deploy/env_from_ssm.sh` warns, by name only, about any stored value that starts or ends with a quote or a space, or holds a backslash, since `.env` readers treat those differently.
+
 ## When something goes wrong
 
 | Alert or event | What it means | What to do |
@@ -153,8 +155,8 @@ About 45 minutes, with Sujas and Murari's team, on 25 November. Bring the server
 
 ## Tests
 
-- **`services`:** `npm test`, 270 tests against a throwaway MongoDB.
-- **`ingest`:** `.venv/bin/python -m pytest`, 295 tests.
+- **`services`:** `npm test`, 273 tests against a throwaway MongoDB.
+- **`ingest`:** `.venv/bin/python -m pytest`, 297 tests.
 - **On every push:** GitHub Actions runs both suites on Linux with a real mongod (`.github/workflows/ci.yml`).
 - **The four test sets:** `eval:qc`, `eval:replies`, `leadengine eval extraction` and `leadengine kb eval`.
 
