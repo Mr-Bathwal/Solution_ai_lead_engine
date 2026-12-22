@@ -58,7 +58,7 @@ Only the gate can release a message, whoever asks.
 
 | Decision | Why | The cost |
 |---|---|---|
-| Two languages, one schema file | Python has the data tools, Node serves the platform's stack | Some helpers exist twice; tests hold them to the same answers |
+| Two languages, one schema file | Python has the data tools, Node serves the platform's stack | Some helpers exist twice, the deadline arithmetic among them; tests hold them to the same answers |
 | A job table in MongoDB, no queue service | One thing fewer to run and pay for | Workers poll, so a job can wait up to half a minute; it suits this volume, not a very large one |
 | Facts are data with a source, rules are JSON files | A CA can read and sign them; a correction needs no code | A rule the format cannot express needs a code change |
 | Nothing goes out without a person | A wrong date from us costs a founder money | The team's time limits the volume, which is intended |

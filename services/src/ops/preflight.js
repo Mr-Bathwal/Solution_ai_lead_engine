@@ -1,5 +1,6 @@
 import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { hindiState } from '../public/i18n.js';
+import { calculatorState } from '../public/calculator.js';
 import { PROVIDERS, providerFromEnv } from '../outreach/verify.js';
 import * as nodeDns from 'node:dns/promises';
 import path from 'node:path';
@@ -130,7 +131,7 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
     : warn('data', 'shortlist', `no ${month} shortlist yet`, 'it is made by the nightly batch once the previous month\'s MCA file is in'));
   const confirmed = await db.collection('leads').findOne({ 'needs.rules_confirmed': true }, { projection: { _id: 1 } });
   add(confirmed ? ok('data', 'CA sign-off', 'the rules are confirmed')
-    : fail('data', 'CA sign-off', 'no rule is confirmed by a CA: every message waits at the gate', 'the CA fills confirmed_by in config/rules/*.json; the next nightly applies it'));
+    : fail('data', 'CA sign-off', 'no rule is confirmed by a CA: every message waits at the gate', `the CA answers the questions marked open_for_ca (${calculatorState(cfg.outreach, cfg.deadlineRules).open.length} in deadlines.json), then fills confirmed_by and confirmed_on in config/rules/*.json; the next nightly applies it`));
   const withEmail = await db.collection('leads').aggregate([
     { $match: { 'shortlist.month': { $in: [month, prev] }, holdout: false } },
     { $lookup: { from: 'companies', localField: 'company_id', foreignField: '_id', as: 'c', pipeline: [{ $match: { 'attrs.registered_email.value': { $type: 'string' } } }, { $project: { _id: 1 } }] } },
@@ -239,6 +240,11 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
   const hindi = hindiState(cfg.outreach);
   add(hindi.live ? ok('pages', 'Hindi pages', `approved by ${cfg.outreach.claim.hindi.approved_by} on ${cfg.outreach.claim.hindi.approved_on}`)
     : skip('pages', 'Hindi pages', 'a draft for the lawyer: founders see English only; preview with ?lang=hi&preview=1 on a company page link (ops/WEEK4_ACTIONS.md, item 20)'));
+  const calc = calculatorState(cfg.outreach, cfg.deadlineRules);
+  if (calc.live) add(ok('pages', 'deadline calculator', `open at ${base.replace(/\/+$/, '')}/deadlines, on rules a CA signed on ${cfg.deadlineRules.confirmed_on}`));
+  else if (!calc.enabled) add(skip('pages', 'deadline calculator', 'switched off (config/outreach.json calculator.enabled): switch it on once a CA has signed the rules'));
+  else add(warn('pages', 'deadline calculator', `switched on but closed: ${calc.signed ? `the CA has yet to answer open_for_ca in ${calc.open.join(', ')}` : 'confirmed_by and confirmed_on are not both filled in config/rules/deadlines.json'}`,
+    'docs/LAUNCH_ORDER.md, item 3'));
 
   // ---- platform -----------------------------------------------------------------------------------------
   add(env.PLATFORM_ONBOARDING_URL && env.PLATFORM_API_KEY ? ok('platform', 'onboarding', 'pre-filled sign-up after a claim')

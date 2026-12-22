@@ -281,6 +281,7 @@ export function demoConfig({ mongoUri, dbName, caps, root, now = new Date() }) {
     // it starts a month back because the seed may date itself up to a few days before today (demoStart)
     campaigns: [{ code: DEMO_CAMPAIGN_CODE, name: 'IIT Kanpur E-Cell (fictional demo)', channel: 'campus', active: true,
       from: addDays(today, -30), to: addDays(today, 120) }],
+    calculator: { enabled: true, campaign: DEMO_CAMPAIGN_CODE },
     // on here to show a first email to an address from the company's own website; in production it stays
     // off until the lawyer approves that wording (config/outreach.json recipient._use_website_email)
     recipient: { ...cfg.outreach.recipient, use_website_email: true } };

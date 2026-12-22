@@ -51,13 +51,14 @@ Without `HOLDOUT_SALT` the need engine refuses to run, and without `CONTACT_KEY_
 
 Send these two files to a partner CA, with the Week 2 report's sections on deadlines and schemes:
 
-- `config/rules/deadlines.json`: 18 first-year obligations for private companies, OPCs and LLPs, each with its section of law and its penalty;
+- `config/rules/deadlines.json`: the first-year obligations of private and public companies, OPCs, Section 8 companies, producer companies and LLPs, each with its section of law and its penalty;
 - `config/rules/schemes.json`: eight scheme rules, and why each gives "check required", "not eligible" or "closed".
 
 Ask the CA to correct anything wrong, especially:
 - the OPC dates;
 - directors' KYC, now triennial;
-- the first income-tax year of a company incorporated between January and March.
+- the first income-tax year of a company incorporated between January and March;
+- every question marked `open_for_ca` in `deadlines.json`: correct the rule, then remove the line.
 
 When the CA is satisfied, set `confirmed_by` (the CA's name and membership number) and `confirmed_on` in both files. Until then, the engine computes everything but uses none of it in a message.
 

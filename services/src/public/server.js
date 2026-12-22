@@ -10,10 +10,11 @@ import { tokenId } from '../outreach/tokens.js';
 import { queueCallback } from '../voice/calls.js';
 import { verifyChallenge, verifyMetaSignature } from '../outreach/whatsapp_hooks.js';
 import { normalizeEmail, normalizePhone } from '../util/normalize.js';
-import { campaignPage, checkEmailPage, claimError, claimPage, claimedPage, companyPage, confirmClaimPage, consentOptions, noticeText, notFoundPage, unsubscribePage } from './views.js';
+import { calculatorPage, campaignPage, checkEmailPage, claimError, claimPage, claimedPage, companyPage, confirmClaimPage, consentOptions, noticeText, notFoundPage, unsubscribePage } from './views.js';
 import { TEXT, hindiState, pageLanguage } from './i18n.js';
 import { CONFIRM_HOURS } from './confirm.js';
 import { activeCampaign, campaignKey, findCompanies } from './campaigns.js';
+import { answer, answerFile, calculatorState, readQuestion } from './calculator.js';
 import { databaseReady } from '../util/ready.js';
 
 /**
@@ -31,6 +32,9 @@ import { databaseReady } from '../util/ready.js';
  *   GET  /u/{token}         asks before unsubscribing (link scanners follow GET links)
  *   POST /u/{token}         unsubscribes: the address goes on the suppression list at once; also
  *                           the RFC 8058 one-click POST that mail providers send
+ *   GET  /deadlines         the deadline calculator: type and date in, first-year dates out; once it is
+ *                           switched on and a CA has signed the rules (calculator.js)
+ *   GET  /deadlines.ics     the same dates as a calendar file
  *   POST /hooks/voice/sarvam  the voice provider's report on a call back (Phase 4), checked against
  *                           the HMAC the engine put in the call's metadata (voice/calls.js)
  *   GET|POST /hooks/whatsapp  Meta's webhook: STOP and other replies, delivery reports, template
@@ -38,7 +42,7 @@ import { databaseReady } from '../util/ready.js';
  *
  * A page view is logged as an 'opened' activity at most once a day per link, with no address or
  * cookie. No JavaScript, a strict Content-Security-Policy, no Referer sent (the links are
- * capabilities), and noindex for search engines.
+ * capabilities), and noindex for search engines: all but the empty calculator, which is meant to be found.
  */
 
 const CSP = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
@@ -84,6 +88,7 @@ const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.lengt
 export function createPublicServer({
   db, tokens, ledger, suppression, queue = null, platform, cfg, org, secret, privacyUrl = '', privacyContact = '',
   clock = () => new Date(), log = console, trustProxy = false, voice = null, whatsapp = null, confirm = null,
+  calculator = null,        // { rules, baseUrl, preview }: preview shows an unsigned calculator, marked as a draft (the demonstration)
 }) {
   if (!secret || secret.length < 32) throw new Error('PAGE_SECRET must be at least 32 characters');
   const css = readFileSync(new URL('./public.css', import.meta.url));
@@ -103,6 +108,13 @@ export function createPublicServer({
       'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow',
       'Strict-Transport-Security': 'max-age=31536000', ...extra });
     res.end(String(body));
+  };
+  const calculatorLive = Boolean(calculator) && calculatorState(cfg, calculator.rules).live;
+  const robots = `User-agent: *\n${calculatorLive ? 'Allow: /deadlines$\nAllow: /static/\n' : ''}Disallow: /\n`;
+  /** The platform's sign-up page, told where the visitor came from. */
+  const signupFrom = (ref) => {
+    const url = String(platform?.signupUrl || org.website || '');
+    return url ? `${url}${url.includes('?') ? '&' : '?'}ref=${encodeURIComponent(ref)}` : null;
   };
   const address = (req) => {
     if (trustProxy) {
@@ -159,8 +171,7 @@ export function createPublicServer({
     const now = clock().getTime();
     const allowance = campaign.per_connection_per_hour ?? SEARCHES_PER_HOUR;
     const key = `${who}|${code}`;
-    const signup = String(platform?.signupUrl || org.website || '');
-    const signupUrl = signup ? `${signup}${signup.includes('?') ? '&' : '?'}ref=${encodeURIComponent(code)}` : null;
+    const signupUrl = signupFrom(code);
     const resultSig = (cid) => sign(`campaign:${code}:${cid}`);
     if (!open) {
       if (req.method !== 'GET') return send(res, 405, 'method not allowed', 'text/plain');
@@ -180,6 +191,30 @@ export function createPublicServer({
     const lead = await db.collection('leads').findOne({ company_id: cid }, { projection: { _id: 1 } });
     const token = await tokens.issue({ purpose: 'company_page', companyId: cid, leadId: lead?._id ?? null, campaign: campaignKey(code) });
     return send(res, 303, '', 'text/plain', { Location: `/c/${token}` });
+  }
+
+  /** The deadline calculator and its calendar file. No database, no log: the question is a type and a date. */
+  function handleCalculator(req, res, url, wantsFile) {
+    const draft = !calculatorLive && calculator?.preview === true;
+    if (!calculatorLive && !draft) return send(res, 404, notFoundPage({ org }));
+    if (!['GET', 'HEAD'].includes(req.method)) return send(res, 405, 'method not allowed', 'text/plain');
+    const { rules, baseUrl = '' } = calculator;
+    const now = clock();
+    const today = istDate(now);
+    const question = readQuestion(url.searchParams, { rules, today });
+    const result = question.ok ? answer({ type: question.type, date: question.values.date }, { rules, today }) : null;
+    const file = result && answerFile(result, { org, baseUrl, now });
+    const query = new URLSearchParams(question.values);
+    if (wantsFile) {
+      return file ? send(res, 200, file, 'text/calendar; charset=utf-8', { 'Content-Disposition': 'attachment; filename="filing-dates.ics"' })
+        : send(res, 303, '', 'text/plain', { Location: question.asked ? `/deadlines?${query}` : '/deadlines' });    // the page says what is wrong
+    }
+    const campaign = activeCampaign(cfg, cfg.calculator?.campaign, now)?.code ?? null;
+    const listed = calculatorLive && !question.asked ? { url: baseUrl ? `${baseUrl.replace(/\/+$/, '')}/deadlines` : null,
+      description: 'Free: the first-year filing deadlines of a new company or LLP in India, worked out from its date of incorporation, with the law and a calendar file.' } : null;
+    return send(res, 200, calculatorPage({ question, result, fileUrl: file ? `/deadlines.ics?${query}` : null, today, earliest: rules.covers.incorporated_from,
+      next: { campaign, signupUrl: signupFrom('deadline-calculator') }, checkedOn: calculatorLive ? rules.confirmed_on : null }, { org, draft, listed }),
+    undefined, listed ? { 'X-Robots-Tag': 'index' } : {});
   }
 
   /** Stops what is still queued for a company once its founder has taken over or opted out. */
@@ -461,9 +496,10 @@ export function createPublicServer({
     if (path === '/healthz') return send(res, 200, 'ok', 'text/plain');
     if (path === '/readyz') return (await databaseReady(db)) ? send(res, 200, 'ready', 'text/plain') : send(res, 503, 'database unreachable', 'text/plain');
     if (path === '/static/public.css') return send(res, 200, css, 'text/css; charset=utf-8', { 'Cache-Control': 'max-age=3600' });
-    if (path === '/robots.txt') return send(res, 200, 'User-agent: *\nDisallow: /\n', 'text/plain');
+    if (path === '/robots.txt') return send(res, 200, robots, 'text/plain');
     if (path === '/hooks/voice/sarvam') return handleVoiceHook(req, res);
     if (path === '/hooks/whatsapp') return handleWhatsAppHook(req, res, url);
+    if (path === '/deadlines' || path === '/deadlines.ics') return handleCalculator(req, res, url, path.endsWith('.ics'));
     const j = /^\/j\/([a-z0-9-]{2,41})(\/open)?$/.exec(path);
     if (j) return handleCampaign(req, res, url, j[1], Boolean(j[2]));
     const m = /^\/(c|u|k)\/([A-Za-z0-9_-]{1,64})(\/claim)?$/.exec(path);

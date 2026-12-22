@@ -18,6 +18,11 @@
     {"_comment": "Campus and other campaigns (services/src/public/campaigns.js): the landing page is PUBLIC_BASE_URL/j/<code>; visits, claims, sign-ups and payments from it are counted on Results. code: lower-case letters, digits and -; from and to are IST days (both optional); active false stops it; per_connection_per_hour (optional, default 60) is the searches and opened pages allowed from one connection in an hour: raise it for an event where a whole campus shares one address. This one is an example, switched off.",
      "code": "example-campus", "name": "Example campus campaign", "channel": "campus", "active": false, "from": "2026-11-20", "to": "2027-03-31"}
   ],
+  "calculator": {
+    "_comment": "The public deadline calculator at PUBLIC_BASE_URL/deadlines (services/src/public/calculator.js). enabled true opens it, but only once a CA has signed config/rules/deadlines.json and no rule there still has open_for_ca. campaign (optional): the code of a running campaign above; the answer then leads on to that campaign's page, where the founder finds their own company, and Results counts what comes of it. Without one it leads to the platform's sign-up.",
+    "enabled": false,
+    "campaign": null
+  },
   "verification": {
     "_comment": "Checking an address before the first email (services/src/outreach/verify.js). use: results that may be emailed; hold: kept out of the first wave (accept-all domains, design 7.3) and written to in a second wave second_wave_after_days later, once the first wave's bounces are known; every other result is never used for that address (a different address found later, such as one on the company's website, is checked afresh). A verification service is optional: EMAIL_VERIFY_PROVIDER (zerobounce or millionverifier) and EMAIL_VERIFY_API_KEY; without one, addresses that pass the free checks are 'unverified' and used. A person's address (a founder's own Gmail, say) only ever gets the free checks: it is never sent to the service.",
     "use": ["deliverable", "unknown", "unverified"],

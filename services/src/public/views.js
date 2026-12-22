@@ -6,27 +6,30 @@
  * The company page, the claim form and the thank-you page come in English and Hindi (i18n.js); the
  * Hindi is served only once the lawyer has approved it, and before that only as a marked preview
  * whose form cannot be sent. `alt` is the link to the same page in the other language, if any.
+ * The deadline calculator is in English only, and is the one page a search engine may list.
  */
 import { html, raw } from '../admin/views.js';
 import { safeHref } from '../admin/queries.js';
 import { TEXT } from './i18n.js';
+import { formatDate } from '../outreach/evidence.js';
+import { COMPANY_TYPES, formName } from './calculator.js';
 
 const VERDICT_CLASS = { eligible: 'good', check_required: '' };
 const ROLES = ['Director', 'Founder', 'Partner', 'Employee', 'Other'];
 const SLOTS = ['morning', 'afternoon', 'evening', 'any'];
 
-function layout({ title, body, org, lang = 'en', alt = null, preview = false }) {
+function layout({ title, body, org, lang = 'en', alt = null, preview = false, banner = preview ? TEXT.hi.draft_banner : null, footer = null, listed = null }) {
   const t = TEXT[lang];
   return html`<!doctype html>
 <html lang="${t.html_lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">
+${listed ? html`<meta name="description" content="${listed.description}">${listed.url ? html`<link rel="canonical" href="${listed.url}">` : ''}` : raw('<meta name="robots" content="noindex, nofollow">')}<meta name="referrer" content="no-referrer">
 <title>${title} · ${org.name}</title><link rel="stylesheet" href="/static/public.css"></head>
 <body>
 <a class="skip" href="#main">${t.skip}</a>
 <header class="top"><div class="wrap"><a class="brand" href="${safeHref(org.website) ?? '#main'}" rel="noreferrer"><span class="dot" aria-hidden="true"></span>${org.name}</a>${alt ? html`<a class="lang" href="${alt}" lang="${lang === 'en' ? 'hi' : 'en'}">${t.switch_to}</a>` : ''}</div></header>
-${preview ? html`<p class="draft" role="note">${TEXT.hi.draft_banner}</p>` : ''}
+${banner ? html`<p class="draft" role="note">${banner}</p>` : ''}
 <main class="wrap" id="main">${body}</main>
-<footer class="wrap small muted">${t.footer(org.legal_name ?? org.name)}</footer>
+<footer class="wrap small muted">${footer ?? t.footer(org.legal_name ?? org.name)}</footer>
 </body></html>`;
 }
 
@@ -144,6 +147,60 @@ ${results && results.length ? html`<section class="card" aria-labelledby="found"
 <button>Open its page</button></form></li>`)}</ul></section>` : ''}
 ${results && !results.length ? html`<section class="card"><p>We could not find "${query}". New companies registered in Uttar Pradesh appear here a few days after the Ministry of Corporate Affairs publishes its monthly list.${signupUrl ? html` You can <a href="${safeHref(signupUrl) ?? '#'}" rel="noreferrer">sign up with ${org.name}</a> directly.` : ''}</p></section>` : ''}`;
   return layout({ title: campaign.name, body, org });
+}
+
+const days = (n) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
+
+/** The date of each group of the calculator's answer, in words. */
+const byDate = (d) => `${d.days_left < 0 ? 'was due by' : 'by'} ${formatDate(d.due)}`;
+const WHEN = {
+  ahead: (d) => html`${byDate(d)}<div class="small muted">${days(d.days_left)}</div>`,
+  varies: (d) => (d.due ? `${byDate(d)}, or a year later` : 'no fixed date'),
+  past: byDate,
+  depends: (d) => (d.due ? `${byDate(d)}, if it applies` : 'if it applies'),
+};
+
+/** One date of the calculator's answer: what, by when, and the law and penalty for whoever wants them. */
+function calculatedDate(d, group, link) {
+  const form = formName(d);
+  return html`<li><div><strong>${d.title}</strong>${form ? html` <span class="tag">${form}</span>` : ''}</div>
+${WHEN[group] ? html`<div class="when${group === 'past' ? ' past' : ''}">${WHEN[group](d)}</div>` : ''}
+<div class="more">${d.note ? html`<div class="small">${d.note}</div>` : ''}<details class="small"><summary>The law${d.penalty ? ' and the penalty' : ''}<span class="skip"> for: ${d.title}</span></summary><p>${link(d.source_url, d.law)}</p>${d.penalty ? html`<p>If it is late: ${d.penalty}</p>` : ''}</details></div></li>`;
+}
+
+/**
+ * The deadline calculator (calculator.js). `question` is what the visitor asked, `result` the dates
+ * for it (null until the question is complete), `fileUrl` the calendar file, `next` where to go from
+ * here: { campaign } to find the company's own page, or { signupUrl }.
+ */
+export function calculatorPage({ question, result = null, fileUrl = null, next = {}, earliest, today, checkedOn = null }, { org, draft = false, listed = null }) {
+  const link = linkFor(TEXT.en);
+  const { values, errors } = question;
+  const field = (name) => (errors[name] ? html` aria-invalid="true" aria-describedby="${name}-error"` : '');
+  const error = (name) => (errors[name] ? html`<span class="error" id="${name}-error">${errors[name]}</span>` : '');
+  const group = (id, title, note) => (result[id].length ? html`<section class="card" aria-labelledby="${id}"><h2 id="${id}">${title}</h2>${note ? html`<p class="small muted">${note}</p>` : ''}
+<ul class="dates">${result[id].map((d) => calculatedDate(d, id, link))}</ul></section>` : '');
+  const signup = safeHref(next.signupUrl);
+  const body = html`
+<h1>First-year filing dates for a new company</h1>
+<p>Choose the type of company and the date it was registered. You get its first-year dates, each with the law behind it, and a file that adds them to your calendar. It is free, and asks nothing about you.</p>
+<form class="stack card" method="get" action="/deadlines#answer">
+  <label>Type of company <select name="type" required${field('type')}><option value="">Choose…</option>${COMPANY_TYPES.map((t) => html`<option value="${t.id}"${t.id === values.type ? raw(' selected') : ''}>${t.label}</option>`)}</select>${error('type')}</label>
+  <label>Date of incorporation <span class="hint">On the certificate of incorporation. For an LLP, the date of registration.</span><input type="date" name="date" value="${values.date}" min="${earliest}" max="${today}" required${field('date')}>${error('date')}</label>
+  <button>Show the dates</button>
+</form>
+${result ? html`<h2 class="answer" id="answer">${result.type.label}, ${result.type.kind === 'llp' ? 'registered' : 'incorporated'} ${formatDate(result.date)}</h2>
+${group('ahead', 'Dates ahead', null)}
+${fileUrl ? html`<p><a class="button" href="${fileUrl}">Add these dates to my calendar</a></p><p class="small muted">Opens in Apple Calendar and Outlook. For Google Calendar, import the file on a computer: Settings, then Import. It holds the dates above, not the ones below.</p>` : ''}
+${group('varies', 'Required, on a date that depends on you', null)}
+${group('past', 'Dates that have passed', 'We cannot see what has been filed, so these may already be done.')}
+${group('depends', 'Only if it applies to you', 'These depend on facts we do not know.')}
+${group('advisory', 'Good to know', null)}
+<section class="card"><h2>Let us keep track of them</h2>${next.campaign ? html`<p>${org.name} keeps a page for each new company in Uttar Pradesh, with these dates and the government schemes it may qualify for. Find yours and claim it to get a reminder before each date.</p><p><a class="button" href="/j/${next.campaign}">Find my company</a></p>`
+    : html`<p>${org.name} helps new companies keep up with their filings.</p>${signup ? html`<p><a class="button" href="${signup}" rel="noreferrer">Go to ${org.name}</a></p>` : ''}`}</section>` : ''}`;
+  const footer = html`General information, worked out from the date you gave and the law. ${checkedOn ? `The rules behind it were checked by a chartered accountant on ${formatDate(checkedOn)}. ` : ''}A date can be extended or changed after that, and your company's facts can change what applies: ask your own accountant before you rely on it.`;
+  return layout({ title: result ? `Filing dates: ${result.type.label}, ${formatDate(result.date)}` : 'First-year filing dates for a new company', body, org, footer, listed,
+    banner: draft ? 'Draft: a chartered accountant has not yet confirmed these dates. Do not rely on them.' : null });
 }
 
 export function unsubscribePage({ masked, done = false, csrf = '', action = '' }, { org }) {

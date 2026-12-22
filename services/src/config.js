@@ -12,6 +12,7 @@ export const LLM_PATH = path.join(ROOT, 'config', 'llm.json');
 export const WA_TEMPLATES_PATH = path.join(ROOT, 'config', 'whatsapp_templates.json');
 export const VOICE_PATH = path.join(ROOT, 'config', 'voice.json');
 export const MONITOR_PATH = path.join(ROOT, 'config', 'monitor.json');
+export const DEADLINES_PATH = path.join(ROOT, 'config', 'rules', 'deadlines.json');
 
 /** Reads KEY=VALUE lines from the repository's .env, without overriding real environment variables. */
 export function readDotEnv(file = path.join(ROOT, '.env')) {
@@ -70,6 +71,8 @@ export function loadConfig(env = { ...readDotEnv(), ...process.env }) {
     // ---- Phase 3: outreach, the company pages, reminders -----------------------------------------
     outreach: JSON.parse(readFileSync(OUTREACH_PATH, 'utf8')),
     llm: JSON.parse(readFileSync(LLM_PATH, 'utf8')),
+    // The deadline rules the CA signs: the public calculator reads them (public/calculator.js).
+    deadlineRules: JSON.parse(readFileSync(DEADLINES_PATH, 'utf8')),
     // Where founders reach the company pages and unsubscribe links (https, behind the platform's proxy).
     publicBaseUrl: env.PUBLIC_BASE_URL ?? '',
     publicHost: env.PUBLIC_HOST ?? '127.0.0.1',

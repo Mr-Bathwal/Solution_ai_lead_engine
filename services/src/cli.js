@@ -72,7 +72,8 @@ const HELP = `lead-engine <command>
                                           the WhatsApp templates and Meta's status for each; --submit sends Meta
                                           the ones it does not have (with PUBLIC_BASE_URL in the buttons), --sync
                                           reads Meta's decisions
-  pages                                   serve the company pages, claim form and unsubscribe links (PUBLIC_PORT)
+  pages                                   serve the company pages, claim form, unsubscribe links and, once a CA has
+                                          signed the rules, the deadline calculator (PUBLIC_PORT)
   inbox:read                              read the outreach mailboxes once: replies, bounces, complaints (Phase 4)
   monitor                                 run the alert checks once; prints the open alerts and a CloudWatch metric line
   summary [--send]                        the team's daily summary; --send mails it to SUMMARY_TO (outbox unless smtp)
@@ -437,6 +438,7 @@ async function main() {
         const server = createPublicServer({ db, tokens: o.tokens, ledger: o.ledger, suppression: o.suppression, queue: o.queue, platform: o.platform,
           cfg: o.cfg, org: o.org, secret: cfg.pageSecret, privacyUrl: cfg.privacyUrl, privacyContact: cfg.privacyContact, trustProxy: cfg.publicTrustProxy,
           voice: { cfg: o.voiceCfg, webhook: o.voiceWebhook }, confirm: o.claimConfirm,
+          calculator: { rules: cfg.deadlineRules, baseUrl: cfg.publicBaseUrl },
           whatsapp: { hooks: o.whatsappHooks, appSecret: cfg.env.WHATSAPP_APP_SECRET ?? '', verifyToken: cfg.env.WHATSAPP_VERIFY_TOKEN ?? '' } });
         if (!cfg.env.WHATSAPP_APP_SECRET) console.log('WHATSAPP_APP_SECRET is not set: /hooks/whatsapp refuses every event, so STOP replies are not read');
         await new Promise((resolve) => server.listen(cfg.publicPort, cfg.publicHost, resolve));
@@ -610,6 +612,7 @@ and the checklist in ops/WEEK4_ACTIONS.md, section 4. Afterwards: LEAD_DB=${cfg.
           mcaInbox: path.join(ROOT, 'data', 'demo', 'inbox'), outreach: { queue: o.queue, cfg: o.cfg, org: o.org, suppression: o.suppression, ledger: o.ledger } });
         const pages = createPublicServer({ db: ddb, tokens: o.tokens, ledger: o.ledger, suppression: o.suppression, queue: o.queue, platform: o.platform,
           cfg: o.cfg, org: o.org, secret: DEMO_SECRET, privacyUrl: dcfg.privacyUrl, privacyContact: dcfg.privacyContact, voice: { cfg: o.voiceCfg, webhook: o.voiceWebhook },
+          calculator: { rules: dcfg.deadlineRules, baseUrl: dcfg.publicBaseUrl, preview: true },
           // a campaign claim's confirmation email is printed here instead of sent, so the walkthrough can open it
           confirm: { send: async ({ to, token }) => { console.log(`  (demo) the confirmation email to ${to} carries http://127.0.0.1:${cfg.publicPort}/k/${token}`); return { transport: 'demo' }; } } });
         await new Promise((resolve) => admin.listen(cfg.adminPort, '127.0.0.1', resolve));
@@ -624,6 +627,7 @@ and the checklist in ops/WEEK4_ACTIONS.md, section 4. Afterwards: LEAD_DB=${cfg.
 ${people.map((p) => `    ${p.role.padEnd(15)} ${p.token}`).join('\n')}
   A founder's view of a company page:  http://127.0.0.1:${cfg.publicPort}/c/${pageToken}
   The same page in Hindi (the draft, marked as such until the lawyer approves it):  http://127.0.0.1:${cfg.publicPort}/c/${pageToken}?lang=hi&preview=1
+  The deadline calculator (marked as a draft until a CA signs the rules):  http://127.0.0.1:${cfg.publicPort}/deadlines
 
 Ctrl+C to stop.`);
         await new Promise((resolve) => {

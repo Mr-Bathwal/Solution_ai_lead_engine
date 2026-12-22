@@ -49,7 +49,7 @@ button.quiet { background: transparent; color: var(--accent); border: 1px solid 
 form.stack { display: grid; gap: 14px; }
 label { display: grid; gap: 4px; font-weight: 600; }
 label .hint { font-weight: 400; color: var(--muted); font-size: 0.875rem; }
-input[type=text], input[type=email], input[type=tel], select { font: inherit; padding: 10px 12px; border: 1px solid var(--muted); border-radius: 10px; background: var(--card); color: var(--ink); width: 100%; }
+input[type=text], input[type=search], input[type=email], input[type=tel], input[type=date], select { font: inherit; padding: 10px 12px; border: 1px solid var(--muted); border-radius: 10px; background: var(--card); color: var(--ink); width: 100%; }
 fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 0; }
 legend { font-weight: 600; padding: 0 6px; }
 .check { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; font-weight: 400; padding: 6px 0; }
@@ -70,6 +70,15 @@ footer.wrap { padding-top: 18px; padding-bottom: 32px; }
 header.top .lang { margin-left: auto; font-size: 0.95rem; }
 .draft { margin: 0; padding: 10px 16px; background: var(--warn-bg); color: var(--warn); border-bottom: 1px solid var(--line); font-size: 0.95rem; text-align: center; }
 button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* the deadline calculator */
+h2.answer { font-size: 1.35rem; margin: 32px 0 0; }
+.dates .when .small { font-weight: 400; }
+.dates .more { grid-column: 1 / -1; }
+details { margin-top: 6px; color: var(--muted); }
+details p { margin: 6px 0; }
+summary { cursor: pointer; color: var(--accent); width: fit-content; }
+summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 
 /* a campaign landing page's results */
 ul.found { list-style: none; margin: 0; padding: 0; }

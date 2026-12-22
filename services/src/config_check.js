@@ -5,6 +5,8 @@
  * stops the start with every problem listed at once.
  */
 
+import { isDay } from './util/deadlines.js';
+
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -12,7 +14,7 @@ const isPos = (v) => isNum(v) && v > 0;
 const isPct = (v) => isNum(v) && v >= 0 && v <= 100;
 
 /** Every problem found, as `file: what is wrong` lines; an empty list when the files agree. */
-export function configProblems({ caps, outreach, llm, monitor }) {
+export function configProblems({ caps, outreach, llm, monitor, deadlineRules }) {
   const out = [];
   const need = (ok, file, msg) => { if (!ok) out.push(`${file}: ${msg}`); };
 
@@ -50,6 +52,11 @@ export function configProblems({ caps, outreach, llm, monitor }) {
     need(c?.per_connection_per_hour == null || (Number.isInteger(c.per_connection_per_hour) && c.per_connection_per_hour > 0 && c.per_connection_per_hour <= 5000),
       'outreach.json', `${at}: per_connection_per_hour must be a whole number from 1 to 5000`);
   }
+  need(o.calculator?.enabled === undefined || typeof o.calculator.enabled === 'boolean', 'outreach.json', 'calculator.enabled must be true or false');
+  need(o.calculator?.campaign == null || codes.has(o.calculator.campaign), 'outreach.json', `calculator.campaign names ${o.calculator?.campaign}, which is not one of campaigns`);
+
+  // rules/deadlines.json
+  need(isDay(deadlineRules?.covers?.incorporated_from), 'rules/deadlines.json', 'covers.incorporated_from must be a YYYY-MM-DD date');
 
   // llm.json
   const models = llm?.models ?? {};

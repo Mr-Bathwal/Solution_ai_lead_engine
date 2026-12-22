@@ -123,7 +123,7 @@ UP LLPs are found from the LLP sheet of the MCA files already held. On the real 
 Two tests measure the matcher without labels, and both find 0 wrong links. A misspelling self-test runs 718 misspelt names, then again with the true company removed. A leave-one-out test asks whether 4,000 real company names, each with its own company removed, get linked to a sibling with a similar name. Precision comes first: a changed generic word or an added "India" always goes to a person, because MCA registers such names as different companies.
 
 **The need engine** (`ingest/src/leadengine/need/`):
-- a first-year deadline calendar (18 obligations, each with its law and penalty);
+- a first-year deadline calendar for companies, OPCs, Section 8 and producer companies, and LLPs, each date with its law;
 - scheme verdicts (the platform's rules engine when connected, provisional rules until then);
 - a fit score explained point by point, reusing the UP Startup Atlas classifier;
 - a holdout group drawn by keyed hash;
@@ -169,6 +169,8 @@ It answers send, wait (without using up a retry) or stop.
 **Email**: plain text, one-click unsubscribe headers, and a small SMTP client for the Zoho mailboxes, or the outbox: with it approved emails wait, except on a laptop, the demo and staging, where they are written to files so the whole flow can be rehearsed. An email that expires unsent is drafted afresh later. Sending happens at most once. A refused address is suppressed and counted as a hard bounce at once, and mailboxes pause themselves when bounces or complaints rise.
 
 **The company page** (`services/src/public/`, served by `node src/cli.js pages`): each email links to the company's own page, with its dates and schemes once the rules are confirmed. A founder can claim the page and choose what to hear about; each choice is written to the consent ledger with the exact words shown. They are then handed to the platform's sign-up. Unsubscribing takes one click and stops everything at once.
+
+**The deadline calculator** (`/deadlines` on the same server): anyone can turn a company type and a date of incorporation into the first-year dates and a calendar file. It asks for nothing about a person, and stays closed until a CA has signed the rules it answers from.
 
 **WhatsApp and reminders**: four utility templates ready for Meta, and the Cloud API client, which sends only templates Meta has approved. Reminders go 7 days and 1 day before each confirmed deadline, only to founders who asked, inside 09:00–21:00 IST and the month's cap.
 

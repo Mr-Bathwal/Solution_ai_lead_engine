@@ -54,7 +54,9 @@ If the mailboxes start warming on 23 December, the earliest day for real emails 
   about an hour of reading. **Cost:** the CA's fee, if any.
 - **Why:** every email states a filing deadline or a scheme. Until a CA has confirmed the rules,
   the gate holds every message (preflight FAIL `CA sign-off`).
-- **How:** Week 2 actions, item 3. The CA fills `confirmed_by` and `confirmed_on` in each file.
+- **How:** Week 2 actions, item 3. Our own open questions are in the file itself, marked
+  `open_for_ca`: the CA answers each by correcting the rule, and the line is removed. Then the CA
+  fills `confirmed_by` and `confirmed_on` in each file.
 - **Done when:** preflight shows PASS for `CA sign-off`. The next nightly applies it.
 
 ### 4. One short legal review, covering everything that waits on a lawyer
@@ -206,6 +208,13 @@ If the mailboxes start warming on 23 December, the earliest day for real emails 
 31. **WhatsApp:** Meta verification, the four templates, and the webhook (Week 3 actions, item 4;
     Week 4 actions, item 12).
 32. **The first campus campaign**, when an E-Cell or fest is agreed (Week 4 actions, item 23).
+33. **The public deadline calculator** (`PUBLIC_BASE_URL/deadlines`): a founder picks the company type
+    and date, and gets the first-year dates with a calendar file. It is built and tested, and needs no
+    lead, mailbox or message, so it can open as soon as items 3 and 10 are done. Set
+    `calculator.enabled` to true in `config/outreach.json`, ship, and restart the pages. It stays closed
+    while the rules are unsigned or an `open_for_ca` question is left. To count what it brings, add a
+    campaign for it and name it in `calculator.campaign`. Done when preflight shows PASS for
+    `deadline calculator`. To see it before that, run `demo:serve`.
 
 ## For the engineers, any time
 

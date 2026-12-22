@@ -19,6 +19,10 @@ A review of the whole codebase, start to end. The most important corrections:
 - An address read from a website that proves to be another company's is removed.
 - Startups that left a portal are retired, carefully, and names written in Devanagari reach a reviewer.
 
+**New**
+- A public deadline calculator: company type and date in, first-year dates and a calendar file out. It stays
+  closed until a CA has signed the rules and answered the questions now marked in them (`open_for_ca`).
+
 **Safety and privacy**
 - The Admin pages' forms work in real browsers. They had been refused there, which the tests did not show.
 - The crawler cannot be led to an internal address by a disguised link, and never waits without end.

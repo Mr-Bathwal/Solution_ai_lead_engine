@@ -72,7 +72,7 @@ class Deadline:
     status: str                 # upcoming | due_soon | was_due | conditional | advisory
     days_left: int | None
     law: str
-    penalty: str
+    penalty: str | None         # None while the CA has not said which applies (the rule's open_for_ca)
     service: str
     note: str | None
     source_url: str
