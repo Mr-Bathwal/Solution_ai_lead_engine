@@ -95,7 +95,7 @@ data/                     local raw store, logs and exports (S3 in production; n
 | Startup in UP | recognised startup profiles | UPLC number |
 | UP Startup Mission | the district directory (only allow-listed, company-level fields are stored) | UPLC number |
 | Startup India (DPIIT) | Not crawled: the API's robots.txt forbids all automated access, and the host is on the never-crawl list in `config/caps.json`. Re-enabling it is a deliberate edit there. | — |
-| Incubators | recognised UP incubators, their portfolios, SISFS incubators in UP | name and host |
+| Incubators | recognised UP incubators and their portfolios (the 12 Seed Fund incubators read on 8 Oct 2026 stay stored; the Seed Fund API is on startupindia.gov.in, which is no longer crawled) | name and host |
 
 **Data loaded (development database, after the live refresh of 26 October):**
 

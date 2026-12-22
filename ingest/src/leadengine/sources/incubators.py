@@ -139,7 +139,9 @@ def sisfs_records(body: dict, ref, fetched_at=None):
 class IncubatorSource:
     name = "incubator"
 
-    def __init__(self, portfolios: bool = True, sisfs: bool = True):
+    # sisfs: the Seed Fund API is on startupindia.gov.in, which the engine does not crawl (caps.json
+    # crawl.blocked_hosts refuses it); off by default, and kept only for an owner's deliberate change.
+    def __init__(self, portfolios: bool = True, sisfs: bool = False):
         self.portfolios = portfolios
         self.sisfs = sisfs
 

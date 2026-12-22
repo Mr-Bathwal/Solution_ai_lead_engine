@@ -229,6 +229,21 @@ def test_never_crawl_list_beats_a_permissive_robots_txt():
     assert s.calls == [], "not even robots.txt is fetched"
 
 
+def test_the_shipped_caps_never_crawl_any_startup_india_host():
+    import json
+    from pathlib import Path
+
+    from leadengine.sources.incubators import SISFS_URL, IncubatorSource
+    caps = json.loads((Path(__file__).resolve().parents[2] / "config" / "caps.json").read_text(encoding="utf-8"))
+    s = FakeSession(Resp(200, "User-agent: *\nAllow: /\n"), {})
+    f, _ = make_fetcher(s, min_gap=0, blocked_hosts=frozenset(caps["crawl"]["blocked_hosts"]))
+    for url in (SISFS_URL, "https://api.startupindia.gov.in/x", "https://www.startupindia.gov.in/"):
+        with pytest.raises(Disallowed, match="never-crawl"):
+            f.get(url)
+    assert s.calls == []
+    assert IncubatorSource().sisfs is False, "the weekly incubator run does not even try the Seed Fund API"
+
+
 def test_robots_is_checked_against_the_query_string_from_params():
     s = FakeSession(Resp(200, "User-agent: *\nDisallow: /*?page=\n"), {})
     f, _ = make_fetcher(s, min_gap=0)

@@ -58,10 +58,9 @@
       "startinup": 6000
     },
     "max_response_mb": 25,
-    "blocked_hosts_comment": "Never fetched, whatever their robots.txt says. Startup India's API forbids automated access (robots.txt Disallow: / since October 2026); re-enabling it must be a deliberate change here, not a side effect of the site changing its file.",
+    "blocked_hosts_comment": "Never fetched, whatever their robots.txt says; a host blocks every subdomain under it. Startup India's API forbids automated access (robots.txt Disallow: / since October 2026), and the whole domain is left alone (its Seed Fund API included); re-enabling it must be a deliberate change here, not a side effect of the site changing its file.",
     "blocked_hosts": [
-      "api.startupindia.gov.in",
-      "www.startupindia.gov.in"
+      "startupindia.gov.in"
     ]
   }
 }

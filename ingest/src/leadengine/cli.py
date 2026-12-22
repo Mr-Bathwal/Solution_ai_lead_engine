@@ -11,7 +11,7 @@
   leadengine ingest startinup [--details new|all|none] [--max-pages N]
   leadengine ingest upsm [--max-districts N]
   leadengine ingest dpiit [--counters-only]      not scheduled: the API's robots.txt forbids automated access
-  leadengine ingest incubators [--no-portfolios] [--no-sisfs]
+  leadengine ingest incubators [--no-portfolios]
   leadengine ingest news [--dry-run]             funding news from the feeds in config/news.json and GDELT; a
                                                  headline naming exactly one UP company becomes a proposed signal
                                                  for a person to confirm (--dry-run prints matches, writes nothing)
@@ -116,7 +116,7 @@ def main(argv=None):
     d.add_argument("--counters-only", action="store_true")
     i = isub.add_parser("incubators")
     i.add_argument("--no-portfolios", action="store_true")
-    i.add_argument("--no-sisfs", action="store_true")
+    i.add_argument("--no-sisfs", action="store_true", help="no effect: the Seed Fund API (startupindia.gov.in) is never crawled")
     nw = isub.add_parser("news")
     nw.add_argument("--dry-run", action="store_true", help="print the matches; write no signal and no run record")
     b = sub.add_parser("backfill")
@@ -255,7 +255,7 @@ def main(argv=None):
                     "startinup": lambda: StartinupSource(a.details, a.max_pages),
                     "upsm": lambda: UpsmSource(max_districts=a.max_districts),
                     "dpiit": lambda: DpiitSource(search=not a.counters_only),
-                    "incubators": lambda: IncubatorSource(portfolios=not a.no_portfolios, sisfs=not a.no_sisfs),
+                    "incubators": lambda: IncubatorSource(portfolios=not a.no_portfolios),
                 }[a.source]()
                 summaries.append(run_source(src, sink=sink, rawstore=raw, fetcher=fetcher, params=vars(a) | {"files": None}))
         elif a.cmd == "backfill":

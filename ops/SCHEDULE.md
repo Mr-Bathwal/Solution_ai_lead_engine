@@ -107,7 +107,7 @@ The worker refuses to start with `OUTREACH_TRANSPORT=smtp` until `PUBLIC_BASE_UR
 
 `.venv/bin/python -m leadengine status` shows the counts, the matching results, leads by stage and the latest runs. In the Admin pages, the Pipeline page shows the counts and leads by stage; Data health shows the latest run of every source and job, the caps and the matching.
 
-- A run is `partial` when a source was unavailable or read less than it should (a portal page timed out, a profile failed to load, the SISFS endpoint moved).
+- A run is `partial` when a source was unavailable or read less than it should (a portal page timed out, a profile failed to load).
 - A run is `failed` when a parser broke or the run was interrupted. A failed run is a signal that a portal changed its layout. Records read before the failure are kept.
 - A run still `running` after six hours means its process died; `status` flags it, and the next nightly closes a dead nightly run by itself.
 
