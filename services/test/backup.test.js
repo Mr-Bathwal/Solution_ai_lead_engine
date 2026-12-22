@@ -101,7 +101,12 @@ describe('backups', () => {
     assert.ok(Object.keys(c.collections).every((n) => CRITICAL.includes(n)));
     assert.ok(c.collections.consents && c.collections.suppressions && !c.collections.companies);
     for (let h = 6; h < 10; h += 1) await backupDb(db, { root, critical: true, clock: () => new Date(`2026-11-16T0${h}:00:00Z`) });
-    const r = await pruneBackups(root, { full: 1, critical: 2 });
+    writeFileSync(path.join(root, 'stale.partial'), '');
+    const fresh = path.join(root, 'running.partial');
+    writeFileSync(fresh, '');
+    const r = await pruneBackups(root, { full: 1, critical: 2, now: Date.now() + 7 * 3_600_000 - 1000, staleAfterMs: 7 * 3_600_000 });
+    assert.ok(readdirSync(root).includes('running.partial'), 'a backup still being written is left alone');
+    rmSync(fresh, { force: true });
     assert.equal(r.removed.filter((n) => n.endsWith('-critical')).length, 3);
     const left = readdirSync(root).filter((n) => /-(full|critical)$/.test(n)).sort();
     assert.deepEqual(left, ['20261116T041500Z-full', '20261116T080000Z-critical', '20261116T090000Z-critical']);

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 /**
  * Applies schema/collections.json to the lead engine's database: creates each collection with its
  * validator (or updates the validator with collMod) and creates its indexes. Safe to run any number
@@ -87,7 +88,7 @@ export async function migrate(db, spec, { rebuildIndexes = false, allowUniqueGap
 
   await db.collection('_meta').updateOne(
     { _id: 'schema' },
-    { $set: { version: spec.version, applied_at: new Date() } },
+    { $set: { version: spec.version, spec_hash: specHash(spec), applied_at: new Date() } },
     { upsert: true },
   );
   return report;
@@ -158,4 +159,29 @@ export async function ensureAppRole(db, spec) {
   }
   await db.command({ createRole: APP_ROLE, privileges: def.privileges, roles: [] });
   return 'created';
+}
+
+/**
+ * A fingerprint of the schema file. migrate records it in _meta, and preflight compares it with the file
+ * the code ships with: in production the app user cannot migrate, so a release that changes the schema
+ * shows as a failed check until someone runs migrate with the admin connection string.
+ */
+export function specHash(spec) {
+  return createHash('sha256').update(JSON.stringify(spec)).digest('hex');
+}
+
+/**
+ * Whether the database holds the schema this code ships with, without changing anything; the
+ * application user can run it (it lists only the collections it may read, and reads _meta).
+ * Returns { current, missing: [names], applied: _meta.schema or null, reason }.
+ */
+export async function schemaState(db, spec) {
+  const have = new Set((await db.listCollections({}, { nameOnly: true, authorizedCollections: true }).toArray()).map((c) => c.name));
+  const missing = Object.keys(spec.collections).filter((c) => !have.has(c));
+  const applied = await db.collection('_meta').findOne({ _id: 'schema' }).catch(() => null);
+  let reason = null;
+  if (missing.length) reason = `${missing.length} collection(s) missing: ${missing.slice(0, 5).join(', ')}`;
+  else if (!applied?.spec_hash) reason = 'migrated before the schema fingerprint was recorded';
+  else if (applied.spec_hash !== specHash(spec)) reason = `schema/collections.json changed since the last migrate (${applied.applied_at?.toISOString?.().slice(0, 10) ?? 'date unknown'})`;
+  return { current: !reason, missing, applied, reason };
 }

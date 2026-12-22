@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { appRoleDefinition, atlasCustomRole, ensureAppRole, migrate } from './db/migrate.js';
+import { appRoleDefinition, atlasCustomRole, ensureAppRole, migrate, schemaState } from './db/migrate.js';
 import { connect } from './db/client.js';
 import { WA_TEMPLATES_PATH, loadConfig, loadSchema, readDotEnv } from './config.js';
 import { appendAnchor, readAnchors } from './consent/anchor.js';
@@ -43,7 +43,9 @@ const HELP = `lead-engine <command>
   migrate [--rebuild-indexes [--allow-unique-gap]] [--role]
                                           apply schema/collections.json; --role also creates the app role.
                                           A unique index is only rebuilt with --allow-unique-gap, after
-                                          every worker and writer has been stopped
+                                          every worker and writer has been stopped. Needs the admin login
+  migrate --check                         only say whether the database holds this release's schema
+                                          (exit 3 if not); the app user can run it
   status                                  collection counts, job stats, consent ledger check
   platform:check [--notify-to ADDR] [--llm]  test the platform's endpoints against docs/platform-openapi.yaml
   preflight [--live] [--json]             the go/no-go check: every setting, secret and outside service; --live also
@@ -269,6 +271,13 @@ async function main() {
   try {
     switch (cmd) {
       case 'migrate': {
+        if (flag('--check')) {
+          // read-only: setup.sh asks this as the application user before it (re)starts the services
+          const st = await schemaState(db, spec);
+          console.log(st.current ? `database ${cfg.dbName}: schema is current` : `database ${cfg.dbName}: ${st.reason}`);
+          if (!st.current) process.exitCode = 3;
+          break;
+        }
         const report = await migrate(db, spec, { rebuildIndexes: flag('--rebuild-indexes'), allowUniqueGap: flag('--allow-unique-gap') });
         console.log(`database ${cfg.dbName}: created [${report.created.join(', ')}] updated [${report.updated.join(', ')}]`);
         console.log(`indexes: ${report.indexes.created} created, ${report.indexes.unchanged} unchanged`);

@@ -1022,7 +1022,11 @@ describe('launch tools', () => {
     const anchor = path.join(outbox, 'anchor.log');
     const { cfg, o } = setup({ ...READY_ENV, LEDGER_ANCHOR_FILE: anchor });
     const signedIn = [];
-    const args = { cfg, spec: loadSchema(), db, deps: o, live: true, fetch: healthy, clock, dns: fakeDns,
+    // the October MCA file was loaded (the need engine waits for that run, not for October companies)
+    const loadedAt = new Date('2026-11-03T05:00:00Z');
+    await db.collection('ingest_runs').insertOne({ _id: 'mca_monthly-2026-10', source: 'mca_monthly', status: 'ok', started_at: loadedAt, finished_at: loadedAt,
+      params: { file: '2026-10.xlsx', via: 'inbox', sha256: 'b'.repeat(64) }, stats: {}, notes: ['period 2026-10'] });
+    const args = { cfg, spec: loadSchema(), db, deps: o, live: true, fetch: healthy, clock, dns: fakeDns, warmupLog: null,
       smtpCheck: async (x) => { signedIn.push(x.user); return { code: 235 }; },
       imapFactory: () => ({ connect: async () => {}, examine: async () => ({}), logout: async () => {} }) };
     const results = await preflight(args);
@@ -1033,10 +1037,12 @@ describe('launch tools', () => {
     assert.ok(results.some((r) => r.name === 'SPF outreach.example.in' && r.status === 'pass'));
 
     const { cfg: c2, o: o2 } = setup({ ...READY_ENV, PUBLIC_BASE_URL: '', PRIVACY_CONTACT: '' });
-    const broken = await preflight({ ...args, cfg: c2, deps: o2, smtpCheck: async () => { throw new Error('535 Authentication Failed'); },
+    await db.collection('ingest_runs').deleteOne({ _id: 'mca_monthly-2026-10' });
+    // the shipped warm-up log has no sends: mailboxes that were never warmed must not pass
+    const broken = await preflight({ ...args, warmupLog: undefined, cfg: c2, deps: o2, smtpCheck: async () => { throw new Error('535 Authentication Failed'); },
       dns: { resolveMx: async () => [], resolveTxt: async () => [] } });
     const failed = broken.filter((r) => r.status === 'fail').map((r) => r.name);
-    for (const name of ['PUBLIC_BASE_URL', 'privacy notice', 'mailbox-1 SMTP', 'MX outreach.example.in', 'SPF outreach.example.in', 'DMARC outreach.example.in']) assert.ok(failed.includes(name), name);
+    for (const name of ['PUBLIC_BASE_URL', 'privacy notice', 'mailbox-1 SMTP', 'MX outreach.example.in', 'SPF outreach.example.in', 'DMARC outreach.example.in', 'warm-up log', 'MCA file']) assert.ok(failed.includes(name), name);
     assert.match(formatPreflight(broken), /NOT READY/);
     assert.match(broken.find((r) => r.name === 'mailbox-1 SMTP').detail, /535/);
   });

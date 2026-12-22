@@ -25,7 +25,7 @@ say "packages"
 if command -v apt-get >/dev/null; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y -qq ca-certificates curl git python3 python3-venv python3-pip logrotate cron >/dev/null
+  apt-get install -y -qq ca-certificates curl git python3 python3-venv python3-pip logrotate cron util-linux >/dev/null
   # Ubuntu 22.04 ships Python 3.10; the data side needs 3.11 or newer
   python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || apt-get install -y -qq python3.11 python3.11-venv >/dev/null
   if ! command -v node >/dev/null || [[ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]]; then
@@ -33,11 +33,23 @@ if command -v apt-get >/dev/null; then
     apt-get install -y -qq nodejs >/dev/null
   fi
 elif command -v dnf >/dev/null; then
-  dnf install -y -q ca-certificates curl git python3.11 python3.11-pip logrotate cronie nodejs22 >/dev/null || dnf install -y -q nodejs >/dev/null
+  # one package per line of thought: a missing nodejs22 must not stop Python, cron or logrotate going in
+  dnf install -y -q ca-certificates curl git python3.11 python3.11-pip logrotate cronie util-linux >/dev/null
+  if ! command -v node >/dev/null || [[ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]]; then
+    dnf install -y -q nodejs22 >/dev/null || dnf install -y -q nodejs >/dev/null
+    # AL2023's nodejs22 installs node-22 and npm-22; the units and the cron call plain node and npm
+    for b in node npm npx; do
+      if ! command -v "$b" >/dev/null && command -v "$b-22" >/dev/null; then ln -sf "$(command -v "$b-22")" "/usr/local/bin/$b"; fi
+    done
+  fi
   systemctl enable --now crond >/dev/null
 else
   echo "neither apt-get nor dnf found: install Node.js 22 and Python 3.11+ by hand, then run again"; exit 2
 fi
+command -v node >/dev/null || { echo "Node.js was not installed: install Node.js 22 by hand, then run again"; exit 2; }
+command -v flock >/dev/null || { echo "flock (util-linux) is missing: the schedule needs it"; exit 2; }
+# cron copies backups and exports to S3 with the AWS CLI; it is only needed once BACKUP_S3_URI is set
+command -v aws >/dev/null || echo "note: the AWS CLI is not installed; backups stay on this server until it is (ops/deploy/README.md)"
 PY="$(command -v python3.12 || command -v python3.11 || command -v python3)"
 "$PY" -c 'import sys; assert sys.version_info >= (3, 11), sys.version' || { echo "Python 3.11 or newer is needed"; exit 2; }
 echo "node $(node -v), $($PY --version)"
@@ -53,6 +65,8 @@ if [[ "$SRC" != "$APP" ]]; then
   # copy the code, never the local data, secrets or installed packages
   tar -C "$SRC" --exclude=./data --exclude=./.env --exclude='*/node_modules' --exclude='*/.venv' --exclude='*/__pycache__' -cf - . | tar -C "$APP" -xf -
 fi
+# systemd's append: opens the log files as root; made here first, they stay the service user's
+for f in worker pages admin; do touch "$LOGS/$f.log"; done
 chown -R "$USER_NAME:$USER_NAME" "$APP" "$LOGS"
 if [[ -f "$APP/.env" ]]; then chmod 600 "$APP/.env"; chown "$USER_NAME:$USER_NAME" "$APP/.env"; else echo "no $APP/.env yet: run ops/deploy/env_from_ssm.sh or copy it in (see .env.example)"; fi
 
@@ -74,7 +88,21 @@ install -m 644 "$APP/ops/deploy/logrotate.conf" /etc/logrotate.d/leadengine
 
 if [[ -f "$APP/.env" ]]; then
   say "database"
-  sudo -u "$USER_NAME" bash -c "cd $APP/services && node src/cli.js migrate"
+  # In production .env connects as lead_engine_app, which may not change the schema. So this only
+  # checks it; a release that changes schema/collections.json needs one migrate with the admin login.
+  if sudo -u "$USER_NAME" bash -c "cd $APP/services && node src/cli.js migrate --check"; then
+    :
+  else
+    # a laptop or a fresh server whose .env still holds an admin login can migrate here
+    sudo -u "$USER_NAME" bash -c "cd $APP/services && node src/cli.js migrate" >/dev/null 2>&1 || true
+    if ! sudo -u "$USER_NAME" bash -c "cd $APP/services && node src/cli.js migrate --check" >/dev/null; then
+      echo "The database does not hold this release's schema, and the login in .env may not change it."
+      echo "Run, with the admin connection string (ops/mongodb-access.md):"
+      echo "  cd $APP/services && sudo -u $USER_NAME env MONGODB_URI='<admin uri>' node src/cli.js migrate --role"
+      echo "then run this script again. The services are left as they were."
+      START=0
+    fi
+  fi
   if [[ $START -eq 1 ]]; then
     say "starting"
     systemctl enable --now leadengine-worker leadengine-pages leadengine-admin

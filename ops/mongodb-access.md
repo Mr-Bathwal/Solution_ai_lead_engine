@@ -10,7 +10,7 @@ npm install
 MONGODB_URI="<admin connection string>" npm run migrate
 ```
 
-This creates the 24 collections with their validators and 68 indexes (schema version 2; Phase 4 added `inbound`, `calls` and `alerts`). It is safe to run again: it updates validators, creates missing indexes, and reports any index whose definition changed or that the schema does not name, without dropping anything. A changed index is rebuilt only with `--rebuild-indexes`, and a unique one only with `--allow-unique-gap` as well, after every worker and writer has been stopped; if the rebuild fails, the old index is put back.
+This creates the collections listed in `schema/collections.json` with their validators and indexes (27 collections in schema version 2), and records a fingerprint of the schema in `_meta`. It is safe to run again: it updates validators, creates missing indexes, and reports any index whose definition changed or that the schema does not name, without dropping anything. A changed index is rebuilt only with `--rebuild-indexes`, and a unique one only with `--allow-unique-gap` as well, after every worker and writer has been stopped; if the rebuild fails, the old index is put back.
 
 ## The application role
 
@@ -21,7 +21,7 @@ The application user gets the role `leadEngineApp`:
 - find, insert, update and remove on the working collections (`companies`, `people`, `leads`, `jobs`, `ingest_runs`, `llm_calls`, `source_state`, `entity_links`, `match_reviews`, `enrichment_cache`, `usage`, `revoked_sessions`, from Phase 3 `messages`, `page_tokens` and `channel_templates`, and from Phase 4 `inbound`, `calls` and `alerts`);
 - find only on `_meta`.
 
-The role is built from `schema/collections.json`, so a collection added there is covered the next time the role is applied. After an upgrade, run `npm run migrate -- --role` again (on Atlas, apply the printed JSON again).
+The role is built from `schema/collections.json`, so a collection added there is covered the next time the role is applied. After an upgrade, run `npm run migrate -- --role` again with the admin connection string (on Atlas, apply the printed JSON again). `node src/cli.js migrate --check` tells, without changing anything and as the application user, whether the database holds the schema this release ships with; `setup.sh` asks it before restarting the services, and `preflight` reports it.
 
 **Self-managed MongoDB:** `npm run migrate -- --role` creates the role. Then create the user:
 
@@ -46,7 +46,7 @@ Keep the connection string in AWS Systems Manager Parameter Store, and never in 
 ## Two operations that need an admin, by design
 
 - **Erasure** (`ConsentLedger.redactAddress`) blanks an address inside consent records. The hash chain stays valid. On the suppression list, an erasure request blanks the stored address and note even on an entry that already existed, and keeps only the keyed hash, so the person stays suppressed.
-- **Lifting a suppression** is deliberately not in the code. An admin removes the entry by hand and writes a note in `activities`.
+- **Lifting a suppression** needs an admin login and a written reason: `MONGODB_URI=<admin uri> node src/cli.js unsuppress email <address> --by <admin email> --note "<why>"`. The application role cannot remove suppression entries, so the engine itself never lifts one; every lift is written to the audit log.
 
 ## Checks
 

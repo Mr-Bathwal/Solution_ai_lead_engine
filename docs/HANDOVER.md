@@ -118,11 +118,11 @@ The engine keeps its own backups (`ops/backup.js`): everything every night at 04
 
 1. **Stop sending.** Set `OUTREACH_TRANSPORT=outbox` and stop the worker: `sudo systemctl stop leadengine-worker`.
 2. **Pick the newest good backup.** The newest full one, and the newest critical one after it. If the server is gone: `aws s3 sync <BACKUP_S3_URI>/<folder> data/backups/<folder>`.
-3. **Restore into a new database**, never over the old one:
+3. **Restore into a new database**, never over the old one. Restoring creates collections and writes past the validators, so it needs the admin connection string, not the application user's:
    ```bash
-   node src/cli.js restore data/backups/<full folder> --into solutionai_leads_r1
+   MONGODB_URI='<admin uri>' node src/cli.js restore data/backups/<full folder> --into solutionai_leads_r1
    ```
-   It checks every file against its checksum, then the counts and the consent ledger's hash chain, and says `"ok": true` or refuses.
+   It checks every file against its checksum, then the counts and the consent ledger's hash chain, and says `"ok": true` or refuses. The application role is per database: run `MONGODB_URI='<admin uri>' LEAD_DB=solutionai_leads_r1 node src/cli.js migrate --role` before switching, and grant `lead_engine_app` the role on the new database (`ops/mongodb-access.md`).
 4. **Bring the hourly records forward**, if the critical backup is newer than the full one: restore it into a second new database and copy its collections over the first, or ask Gourav to do it (it is a few commands in `mongosh`).
 5. **Check it:** `LEAD_DB=solutionai_leads_r1 node src/cli.js ledger:verify` (it also checks the ledger against `LEDGER_ANCHOR_FILE`, which lives outside the database), then `preflight`.
 6. **Switch:** set `LEAD_DB=solutionai_leads_r1` in Parameter Store, run `env_from_ssm.sh`, restart the three services.

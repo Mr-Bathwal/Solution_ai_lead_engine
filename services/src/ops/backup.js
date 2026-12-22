@@ -61,8 +61,9 @@ export async function backupDb(db, { root, critical = false, clock = () => new D
   const tmp = `${final}.partial`;
   await rm(tmp, { recursive: true, force: true });
   await mkdir(tmp, { recursive: true, mode: 0o700 });
-  // _meta only says which schema the database was migrated to; a restore migrates afresh
-  const present = (await db.listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name).filter((n) => !n.startsWith('system.') && n !== '_meta');
+  // _meta only says which schema the database was migrated to; a restore migrates afresh.
+  // authorizedCollections: the production user (leadEngineApp) may list only the collections it can read.
+  const present = (await db.listCollections({}, { nameOnly: true, authorizedCollections: true }).toArray()).map((c) => c.name).filter((n) => !n.startsWith('system.') && n !== '_meta');
   const names = (critical ? CRITICAL.filter((n) => present.includes(n)) : present).sort();
   // The ledger's head is read first and only entries up to it are written: a consent recorded while
   // the backup runs (a claim, a WhatsApp STOP) waits for the next backup instead of making the
@@ -81,8 +82,12 @@ export async function backupDb(db, { root, critical = false, clock = () => new D
   return { ...manifest, dir: final };
 }
 
-/** Keeps the newest `full` full backups and `critical` critical ones in `root`; removes older ones and any partial folder. */
-export async function pruneBackups(root, { full = 7, critical = 48 } = {}) {
+/**
+ * Keeps the newest `full` full backups and `critical` critical ones in `root`; removes older ones, and
+ * partial folders left by a backup that died. A partial folder younger than `staleAfterMs` may be a
+ * backup still being written (the 04:15 full one while the hourly one prunes), so it is left alone.
+ */
+export async function pruneBackups(root, { full = 7, critical = 48, now = Date.now(), staleAfterMs = 6 * 3_600_000 } = {}) {
   let names;
   try {
     names = await readdir(root);
@@ -99,6 +104,8 @@ export async function pruneBackups(root, { full = 7, critical = 48 } = {}) {
     }
   }
   for (const n of names.filter((x) => x.endsWith('.partial'))) {
+    const { mtimeMs } = await stat(path.join(root, n)).catch(() => ({ mtimeMs: now }));
+    if (now - mtimeMs < staleAfterMs) continue;
     await rm(path.join(root, n), { recursive: true, force: true });
     removed.push(n);
   }

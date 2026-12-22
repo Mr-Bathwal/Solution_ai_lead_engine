@@ -1,15 +1,29 @@
-import { accessSync, constants, existsSync, readFileSync, readdirSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { hindiState } from '../public/i18n.js';
 import { PROVIDERS, providerFromEnv } from '../outreach/verify.js';
 import * as nodeDns from 'node:dns/promises';
 import path from 'node:path';
 import { ConsentLedger } from '../consent/ledger.js';
+import { readAnchors } from '../consent/anchor.js';
+import { schemaState } from '../db/migrate.js';
 import { ContactBudget } from '../outreach/budget.js';
 import { verifySmtp } from '../outreach/smtp.js';
 import { ImapClient } from '../inbound/imap.js';
 import { istMonth } from '../outreach/meter.js';
 import { scriptProblem } from '../voice/calls.js';
 import { ROOT } from '../config.js';
+
+/** True when `cmd` is an executable file on PATH (the server's `command -v`). */
+function onPath(cmd, pathVar = process.env.PATH ?? '') {
+  return pathVar.split(path.delimiter).filter(Boolean).some((dir) => {
+    try {
+      accessSync(path.join(dir, cmd), constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
 
 /**
  * The go/no-go check before launch, and after any change on the server (`lead-engine preflight`).
@@ -59,10 +73,10 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
     add(fail('core', 'database', err.message, 'check MONGODB_URI and that the server can reach the cluster'));
     return out;                                    // nothing else can be checked
   }
-  const have = new Set((await db.listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name));
-  const missing = Object.keys(spec.collections).filter((c) => !have.has(c));
-  add(missing.length ? fail('core', 'schema', `${missing.length} collection(s) missing: ${missing.slice(0, 5).join(', ')}`, 'npm run migrate')
-    : ok('core', 'schema', `${Object.keys(spec.collections).length} collections with their validators`));
+  const schema = await schemaState(db, spec);
+  const migrateHint = 'run migrate with the admin connection string (ops/mongodb-access.md)';
+  if (schema.current) add(ok('core', 'schema', `${Object.keys(spec.collections).length} collections, migrated ${schema.applied.applied_at?.toISOString?.().slice(0, 10) ?? ''}`.trim()));
+  else add((schema.missing.length || schema.applied?.spec_hash ? fail : warn)('core', 'schema', schema.reason, migrateHint));
   try {
     const status = await db.command({ connectionStatus: 1 });
     const roles = (status.authInfo?.authenticatedUserRoles ?? []).map((r) => r.role);
@@ -87,7 +101,9 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
     add(writable ? ok('core', 'ledger anchor', cfg.ledgerAnchorFile) : fail('core', 'ledger anchor', `${cfg.ledgerAnchorFile} is not writable`, 'point LEDGER_ANCHOR_FILE at an append-only location the engine can write'));
   } else add(warn('core', 'ledger anchor', 'LEDGER_ANCHOR_FILE not set', 'set it so ledger:anchor can keep the chain head outside the database'));
   if (cfg.contactKeySecret?.length >= 32) {
-    const v = await new ConsentLedger(db, { secret: cfg.contactKeySecret, clock }).verify({ maxProblems: 3 });
+    // with the anchors, entries cut off the end of the chain are caught too (as ledger:verify does)
+    const anchors = cfg.ledgerAnchorFile ? readAnchors(cfg.ledgerAnchorFile) : [];
+    const v = await new ConsentLedger(db, { secret: cfg.contactKeySecret, clock }).verify({ anchors, maxProblems: 3 });
     add(v.ok ? ok('core', 'consent ledger', `verifies (${v.checked} entries)`) : fail('core', 'consent ledger', `does not verify at entry ${v.seq}: ${v.reason}`, 'stop sending and investigate (docs/HANDOVER.md)'));
   }
 
@@ -96,9 +112,13 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
   const prev = istMonth(new Date(Date.parse(`${month}-01T00:00:00+05:30`) - DAY));
   const lastMca = await db.collection('ingest_runs').find({ source: 'mca_monthly', status: { $in: ['ok', 'partial'] } }).sort({ started_at: -1 }).limit(1).next();
   const prevCohort = await db.collection('companies').countDocuments({ cohort: prev });
+  // the need engine waits for the run that loaded the file covering the month (need/leads.py,
+  // mca_file_loaded), not for companies of that month: LLPs and vendor look-ups can add those first
+  const fileRun = await db.collection('ingest_runs').findOne({ source: 'mca_monthly', status: { $in: ['ok', 'partial'] },
+    notes: { $regex: `period ${prev}\\b` } }, { projection: { _id: 1 } });
   const dayOfMonth = Number(new Date(now.getTime() + 5.5 * 3_600_000).toISOString().slice(8, 10));
-  if (prevCohort) add(ok('data', 'MCA file', `${prevCohort} companies incorporated in ${prev}`));
-  else add((dayOfMonth > 5 ? fail : warn)('data', 'MCA file', `no companies incorporated in ${prev} yet${lastMca ? `; last file loaded ${lastMca.started_at.toISOString().slice(0, 10)}` : ''}`,
+  if (fileRun && prevCohort) add(ok('data', 'MCA file', `${prevCohort} companies incorporated in ${prev}`));
+  else add((dayOfMonth > 5 ? fail : warn)('data', 'MCA file', `${fileRun ? `the ${prev} file is loaded but holds no UP company` : `no MCA file for ${prev} loaded yet`}${prevCohort && !fileRun ? ` (${prevCohort} companies of ${prev} came from elsewhere; the shortlist waits for the file)` : ''}${lastMca ? `; last file loaded ${lastMca.started_at.toISOString().slice(0, 10)}` : ''}`,
     `download the ${prev} incorporation report from MCA and upload it on Admin, Data health, MCA file (the nightly loads it), or run: leadengine ingest mca <file> (ops/WEEK1_ACTIONS.md, item 9)`));
   const shortlisted = await db.collection('leads').countDocuments({ 'shortlist.month': month, holdout: false });
   add(shortlisted ? ok('data', 'shortlist', `${shortlisted} companies on the ${month} shortlist`)
@@ -126,7 +146,7 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
   // mailboxes logged nothing, the engine would start brand-new mailboxes at full volume.
   const log = warmupLog ? warmupLogged(warmupLog, istDay(now)) : null;
   if (log && day > cfg.caps.email.warmup_days && log.due && log.logged < log.due / 2) {
-    add(warn('email', 'warm-up log', `caps.json says the warm-up began ${cfg.caps.email.warmup_start}, but ops/warmup_plan.csv logs sends on ${log.logged} of ${log.due} mailbox-days`,
+    add(fail('email', 'warm-up log', `caps.json says the warm-up began ${cfg.caps.email.warmup_start}, but ops/warmup_plan.csv logs sends on ${log.logged} of ${log.due} mailbox-days`,
       'fill the sent column if the mailboxes were warmed; if they were not, set email.warmup_start in config/caps.json to the day the warm-up really begins'));
   }
   const domains = new Set();
@@ -260,7 +280,17 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
   if (!fullAt) add(warn('ops', 'backups', `none in ${cfg.backupDir}`, 'node src/cli.js backup (cron does it nightly and hourly on the server, ops/deploy/leadengine.cron)'));
   else if (now.getTime() - fullAt > 30 * 3_600_000) add(warn('ops', 'backups', `the newest full backup is from ${newestFull.slice(0, 8)}`, 'check backup.log and the cron'));
   else add(ok('ops', 'backups', `newest full backup ${newestFull}`));
-  add(env.BACKUP_S3_URI ? ok('ops', 'backups off the server', env.BACKUP_S3_URI) : warn('ops', 'backups off the server', 'BACKUP_S3_URI not set: the backups stay on this server only', 'an encrypted S3 bucket that expires objects after 35 days (ops/deploy/README.md)'));
+  // set is not enough: cron's copy needs the AWS CLI, and touches a marker only after a copy succeeds
+  if (!env.BACKUP_S3_URI) add(warn('ops', 'backups off the server', 'BACKUP_S3_URI not set: the backups stay on this server only', 'an encrypted S3 bucket that expires objects after 35 days (ops/deploy/README.md)'));
+  else {
+    const marker = `${cfg.backupDir}.s3-synced`;
+    let syncedAt = null;
+    try { syncedAt = statSync(marker).mtimeMs; } catch { /* never copied */ }
+    if (live && !onPath('aws', env.PATH)) add(fail('ops', 'backups off the server', 'BACKUP_S3_URI is set but the AWS CLI is not installed: cron cannot copy anything', 'install the AWS CLI v2 (ops/deploy/README.md)'));
+    else if (syncedAt === null) add(warn('ops', 'backups off the server', `no copy to ${env.BACKUP_S3_URI} has succeeded yet`, 'wait for the hourly backup, then check backup.log'));
+    else if (now.getTime() - syncedAt > 3 * 3_600_000) add(warn('ops', 'backups off the server', `the last successful copy was ${new Date(syncedAt).toISOString().slice(0, 16)} UTC`, 'check backup.log: the hourly copy is failing'));
+    else add(ok('ops', 'backups off the server', `copied to ${env.BACKUP_S3_URI} at ${new Date(syncedAt).toISOString().slice(0, 16)} UTC`));
+  }
   add(cfg.summaryTo?.length ? ok('ops', 'daily summary', `to ${cfg.summaryTo.length} address(es)`) : warn('ops', 'daily summary', 'SUMMARY_TO not set', 'the team\'s addresses, comma-separated'));
   const critical = await db.collection('alerts').countDocuments({ status: 'open', severity: 'critical' });
   add(critical ? fail('ops', 'alerts', `${critical} critical alert(s) open`, 'see Data health') : ok('ops', 'alerts', 'no critical alert open'));

@@ -1,9 +1,12 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
 import { MongoClient } from 'mongodb';
 import { TEST_SECRET, freshDb, startAuthMongo, startMongo } from './helpers/mongod.js';
-import { APP_ROLE, appRoleDefinition, atlasCustomRole, ensureAppRole, migrate } from '../src/db/migrate.js';
+import { APP_ROLE, appRoleDefinition, atlasCustomRole, ensureAppRole, migrate, schemaState } from '../src/db/migrate.js';
 import { loadSchema } from '../src/config.js';
 import { ConsentLedger } from '../src/consent/ledger.js';
 import { JobQueue } from '../src/jobs/queue.js';
@@ -157,6 +160,14 @@ describe('the app role on a server with access control', () => {
       await assert.rejects(adb.collection('consents').updateOne({ seq: 1 }, { $set: { action: 'withdraw' } }), refused);
       await assert.rejects(ledger.redactAddress({ channel: 'email', address: 'a@acme.in' }), refused);
       assert.equal(await adb.collection('suppressions').countDocuments(), 1);
+      // the app user may list only the collections it can read: the schema check and backups must still work
+      const st = await schemaState(adb, loadSchema());
+      assert.equal(st.current, true, st.reason);
+      const { backupDb } = await import('../src/ops/backup.js');
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'le-app-backup-'));
+      const m = await backupDb(adb, { root: dir, critical: true });
+      assert.ok(m.collections.consents && m.collections.suppressions, 'the app user can take the hourly backup');
+      rmSync(dir, { recursive: true, force: true });
     } finally {
       await app?.close();
       await root.close();

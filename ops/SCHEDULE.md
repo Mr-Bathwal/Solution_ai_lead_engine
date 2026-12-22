@@ -25,24 +25,9 @@ Times are IST. Runs are at night, at a low request rate, so they fit on a small 
 
 ## crontab (Linux server, user `leadengine`)
 
-```cron
-CRON_TZ=Asia/Kolkata
-TZ=Asia/Kolkata
-30 1 * * 1  cd /opt/ai-lead-engine/ingest && for s in "startinup --details new" upsm incubators; do .venv/bin/python -m leadengine ingest $s; done >> /var/log/leadengine/weekly.log 2>&1
-30 0 1 * *  cd /opt/ai-lead-engine/ingest && .venv/bin/python -m leadengine ingest startinup --details all >> /var/log/leadengine/monthly.log 2>&1
-10 * * * *  cd /opt/ai-lead-engine/services && node src/cli.js backup --critical >> /var/log/leadengine/backup.log 2>&1 && . /opt/ai-lead-engine/.env && aws s3 sync /opt/ai-lead-engine/data/backups "$BACKUP_S3_URI" --sse AES256 --only-show-errors
-15 4 * * *   cd /opt/ai-lead-engine/services && node src/cli.js backup >> /var/log/leadengine/backup.log 2>&1 && . /opt/ai-lead-engine/.env && aws s3 sync /opt/ai-lead-engine/data/backups "$BACKUP_S3_URI" --sse AES256 --only-show-errors
-0 5 * * *   cd /opt/ai-lead-engine/ingest && .venv/bin/python -m leadengine nightly >> /var/log/leadengine/nightly.log 2>&1
-45 5 * * *  cd /opt/ai-lead-engine/services && node src/cli.js kb:ai-check >> /var/log/leadengine/ai-check.log 2>&1
-0 6 * * *   cd /opt/ai-lead-engine/services && node src/cli.js ledger:anchor >> /var/log/leadengine/anchor.log 2>&1
-30 6 * * *  cd /opt/ai-lead-engine/services && node src/cli.js outreach:plan >> /var/log/leadengine/outreach.log 2>&1
-15 7 * * *  cd /opt/ai-lead-engine/ingest && .venv/bin/python -m leadengine ingest news >> /var/log/leadengine/news.log 2>&1
-30 8 * * *  cd /opt/ai-lead-engine/services && node src/cli.js reminders:plan >> /var/log/leadengine/reminders.log 2>&1
-*/10 * * * * cd /opt/ai-lead-engine/services && node src/cli.js inbox:read >> /var/log/leadengine/inbox.log 2>&1
-5 * * * *   cd /opt/ai-lead-engine/services && node src/cli.js monitor >> /var/log/leadengine/monitor.log 2>&1
-0 8 * * *   cd /opt/ai-lead-engine/services && node src/cli.js summary --send >> /var/log/leadengine/summary.log 2>&1
-30 5 * * *  cd /opt/ai-lead-engine/ingest && .venv/bin/python -m leadengine export parquet >> /var/log/leadengine/export.log 2>&1 && . /opt/ai-lead-engine/.env && aws s3 sync /opt/ai-lead-engine/data/exports "$EXPORT_S3_URI" --only-show-errors
-```
+The schedule ships as [`ops/deploy/leadengine.cron`](deploy/leadengine.cron); `setup.sh` installs it as `/etc/cron.d/leadengine`. Edit that file, not a copy, so the server and this page cannot drift apart.
+
+Each job runs under `flock`, so a slow run is never doubled by the next one. The weekly portal read waits for the monthly one when the 1st is a Monday (the portal then sees one crawler, not two). The export and the AI check wait for the nightly batch. The hourly and the full backup never overlap, and a backup's half-written folder is only cleared once it is 6 hours old. The S3 copies read `BACKUP_S3_URI` and `EXPORT_S3_URI` from `.env` with `grep`, never by sourcing it (a value such as the crawler's user agent has brackets a shell would choke on). After each successful copy of the backups, cron touches `data/backups.s3-synced`; `preflight` reports its age.
 
 `CRON_TZ` sets when cron fires; `TZ` sets the time zone the jobs see. The engine counts days and months in IST whatever the server's zone is, so `TZ` only keeps the log timestamps readable. Secrets (`INFYNER_API_KEY`, `HOLDOUT_SALT`, `RULES_ENGINE_URL`/`KEY`, `CONTACT_KEY_SECRET`, `LEDGER_ANCHOR_FILE`) are read from `/opt/ai-lead-engine/.env` by the engine itself, Python and Node alike, so the cron lines need nothing more.
 
