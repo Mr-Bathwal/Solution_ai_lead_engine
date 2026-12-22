@@ -209,6 +209,24 @@ export class JobQueue {
     return r.status === 'cancelled' ? 'cancelled' : 'deferred';
   }
 
+  /**
+   * Gives jobs that failed for good a fresh set of attempts, once what broke them is repaired: one job
+   * by `id`, or every dead job of a `type`. Their handlers check everything afresh, and a step that may
+   * already have sent something does not send it again. Returns how many were revived.
+   */
+  async retryDead({ id = null, type = null }) {
+    if (!id && !type) throw new TypeError('name the job or the type to retry');
+    const now = await this.now();
+    const r = await this.col.updateMany({ status: 'dead', ...(id ? { _id: id } : { type }) },
+      { $set: { status: 'pending', attempts: 0, due_at: now, last_error: null, updated_at: now, finished_at: null } });
+    return r.modifiedCount;
+  }
+
+  /** The newest jobs that failed for good, for the operator. */
+  dead(limit = 20) {
+    return this.col.find({ status: 'dead' }, { projection: { type: 1, last_error: 1, finished_at: 1, attempts: 1 } }).sort({ finished_at: -1 }).limit(limit).toArray();
+  }
+
   backoffMs(attempts) {
     const exp = Math.min(this.backoffBaseMs * 2 ** Math.max(0, attempts - 1), this.backoffMaxMs);
     // ±20% jitter so retries do not bunch up, but never past backoffMaxMs

@@ -1,3 +1,4 @@
+import { callsWaiting } from '../voice/calls.js';
 import { buildEmail } from '../outreach/mime.js';
 import { istDate } from '../outreach/evidence.js';
 import { istMonth } from '../outreach/meter.js';
@@ -27,7 +28,7 @@ export async function buildSummary(db, { caps, monitorCfg, clock = () => new Dat
   const [waitingDrafts, oldestReply, waitingCalls, unknown, labels, alerts, month, waitingExports, waitingReplies] = await Promise.all([
     db.collection('messages').countDocuments({ status: { $in: ['awaiting_approval', 'qc_failed'] } }),
     db.collection('inbound').find({ status: 'needs_person' }).sort({ received_at: 1 }).limit(1).toArray(),
-    db.collection('calls').countDocuments({ $or: [{ status: { $in: ['blocked', 'failed', 'unknown'] } }, { outcome: { $in: ['interested', 'wants_person', 'call_later'] } }], 'handled.at': { $exists: false } }),
+    db.collection('calls').countDocuments(callsWaiting(now)),
     db.collection('messages').countDocuments({ status: 'send_unknown' }),
     db.collection('inbound').aggregate([{ $match: { received_at: { $gte: from, $lt: to }, kind: 'reply' } }, { $group: { _id: '$label', n: { $sum: 1 } } }]).toArray(),
     openAlerts(db),

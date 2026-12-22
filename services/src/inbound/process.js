@@ -2,8 +2,9 @@ import { Long } from 'mongodb';
 import { normalizeEmail } from '../util/normalize.js';
 import { MessageStore } from '../outreach/messages.js';
 import { stopOutreach } from '../outreach/stop.js';
+import { suppressionKey } from '../suppression/list.js';
 import { classifyByRules, classifyReply } from './classify.js';
-import { newText, parseMessage } from './parse.js';
+import { bounceKind, newText, parseMessage, withoutOurText } from './parse.js';
 import { readNew } from './imap.js';
 
 /**
@@ -15,9 +16,10 @@ import { readNew } from './imap.js';
  *   processInbound: parse -> match it to the message it answers (In-Reply-To or References, the
  *   original Message-ID inside a bounce, else the sender's address) -> what it is:
  *
- *     a bounce (delivery report)  a permanent failure (5.x.x) suppresses the address, marks the
- *                                 message bounced and counts against the mailbox; a temporary one
- *                                 (4.x.x) is counted as a soft bounce only
+ *     a bounce (delivery report)  "no such address" suppresses it, marks the message bounced and
+ *                                 counts against the mailbox; a refusal for another reason (our
+ *                                 reputation, their policy, a full mailbox) marks the message only,
+ *                                 and a person looks; a temporary one is counted as a soft bounce
  *     a complaint (abuse report)  suppresses the address and closes the lead
  *     an automatic reply          kept, and nothing else: an out-of-office does not stop a follow-up
  *     a reply                     a 'replied' activity, which ends cold outreach to the company (the
@@ -139,7 +141,7 @@ export async function processInbound(deps, { mailbox, uid, uidvalidity, internal
   const { message, how } = await findMessage(db, parsed, deps.tokens);
   const kind = kindOf(parsed, message);
   const receivedAt = internalDate ?? parsed.date ?? now;
-  const text = kind === 'reply' || kind === 'auto_reply' ? newText(parsed.text).slice(0, 4000) : null;
+  const text = kind === 'reply' || kind === 'auto_reply' ? withoutOurText(newText(parsed.text), message?.draft?.body).slice(0, 4000) : null;
   let classification = null;
   if (kind === 'reply') {
     classification = await classifyReply({ subject: parsed.subject, text }, { llm: deps.llm, aiBelow: ic.ai_below ?? 0.8,
@@ -162,6 +164,15 @@ export async function processInbound(deps, { mailbox, uid, uidvalidity, internal
     text, status: 'new', actions: [], handled: null, received_at: receivedAt, erased_at: null,
     expires_at: new Date(receivedAt.getTime() + (ic.retention_days ?? 400) * DAY), created_at: now, updated_at: now,
   };
+  // an email from before its sender asked to be erased, read again (the mail server renumbered its
+  // folder, or a backup was restored): that it was read is recorded, and nothing in it is kept
+  if (await erasedSince(deps, parsed, receivedAt)) {
+    const blank = { ...fresh, from: null, subject: null, text: null, classification: null, label: null, dsn: null, header_message_id: null, in_reply_to: null, references: [],
+      kind: 'other', status: 'ignored', actions: ['written before its sender asked for erasure: nothing of it is kept'], erased_at: now };
+    const { created_at: _at, ...set } = blank;
+    await db.collection('inbound').updateOne({ idem_key: idem }, { $set: set, $setOnInsert: { created_at: now } }, { upsert: true });
+    return { status: 'ignored', kind: 'other', label: null, actions: blank.actions };
+  }
   let doc = fresh;
   if (existing) {
     // an earlier run stored it and stopped (a crash, a failed write): this run finishes it, from a fresh parse
@@ -183,6 +194,13 @@ export async function processInbound(deps, { mailbox, uid, uidvalidity, internal
   return { status, kind, label: doc.label, actions };
 }
 
+/** Whether the sender (or the person a delivery report names) asked for erasure after this email was received. */
+async function erasedSince({ db, suppression }, parsed, receivedAt) {
+  if (!suppression?.secret) return false;
+  const keys = [parsed.from?.address, ...(parsed.report?.recipients ?? []).map((r) => r.recipient)].map((a) => a && suppressionKey(suppression.secret, 'email', a)).filter(Boolean);
+  return keys.length > 0 && Boolean(await db.collection('suppressions').findOne({ _id: { $in: keys }, reason: 'erasure_request', erased_at: { $gte: receivedAt } }, { projection: { _id: 1 } }));
+}
+
 async function act(deps, { doc, parsed, message, kind, classification, now }) {
   const { db, queue, suppression, cfg, clock = () => new Date() } = deps;
   const ic = cfg.inbound ?? {};
@@ -202,11 +220,11 @@ async function act(deps, { doc, parsed, message, kind, classification, now }) {
     if (/^(delivered|relayed|expanded)$/i.test(rcpt?.action ?? '') || /^2\./.test(rcpt?.status ?? '')) {
       return { actions: [`a delivery notice (${rcpt.action ?? rcpt.status}): nothing failed`], status: 'done' };
     }
-    const hard = !rcpt?.status || rcpt.status.startsWith('5');
+    const what = bounceKind(rcpt);
     // the address the engine wrote to: the report's own may be a forwarding target, or guessed from its text
     const address = message?.recipient?.address ?? normalizeEmail(rcpt?.recipient) ?? null;
     const key = message ? `bounced:${message._id}` : `bounced:${doc.idem_key}`;
-    if (hard) {
+    if (what === 'hard') {
       if (await insertActivity(db, { ...base, type: 'bounced', channel: 'email', idem_key: key,
         data: { mailbox: message?.mailbox ?? doc.mailbox, bounce: 'hard', message_id: message?._id ?? null, status: rcpt?.status ?? null, via: 'dsn', inbound_id: doc._id } })) {
         actions.push('recorded a hard bounce');
@@ -217,11 +235,19 @@ async function act(deps, { doc, parsed, message, kind, classification, now }) {
       }
       if (message && await store.move(message._id, ['sent', 'send_unknown'], 'bounced', { note: `delivery report ${rcpt?.status ?? ''}`.trim() })) actions.push('marked the message bounced');
       await setStage('closed', ['discovered', 'shortlisted', 'contacted']);
-    } else if (await insertActivity(db, { ...base, type: 'bounced', channel: 'email', idem_key: `bounced-soft:${doc.idem_key}`,
-      data: { mailbox: message?.mailbox ?? doc.mailbox, bounce: 'soft', message_id: message?._id ?? null, status: rcpt.status, via: 'dsn', inbound_id: doc._id } })) {
-      actions.push(`recorded a temporary failure (${rcpt.status})`);
+      return { actions, status: 'done' };
     }
-    return { actions, status: 'done' };
+    if (await insertActivity(db, { ...base, type: 'bounced', channel: 'email', idem_key: `bounced-soft:${doc.idem_key}`,
+      data: { mailbox: message?.mailbox ?? doc.mailbox, bounce: 'soft', message_id: message?._id ?? null, status: rcpt?.status ?? null, via: 'dsn', inbound_id: doc._id } })) {
+      actions.push(what === 'soft' ? `recorded a temporary failure (${rcpt?.status ?? 'delayed'})` : `recorded a failed delivery (${rcpt?.status ?? 'no code'})`);
+    }
+    if (what === 'soft') return { actions, status: 'done' };
+    if (what === 'refused') {
+      // it did not arrive, so there is nothing to follow up on; the address itself may be perfectly good
+      if (message && await store.move(message._id, ['sent', 'send_unknown'], 'bounced', { note: `delivery report ${rcpt.status}: refused, but not because of the address` })) actions.push('marked the message bounced');
+      actions.push(rcpt.status === '5.2.2' ? 'their mailbox is full: a person decides whether to try again' : 'their server refused it, not the address: check our domain\'s reputation (SPF, DKIM, blocklists) before sending more');
+    } else actions.push('the report gives no clear reason: read it in the mailbox');
+    return { actions, status: 'needs_person' };
   }
 
   if (kind === 'complaint') {
@@ -367,6 +393,10 @@ export async function readMailboxes(deps, { readNewFn = readNew, log = console }
           actions: ['processing stopped half-way and the email is no longer in the mailbox: check what it needed by hand'] } });
       }
       if (r.more) stats.more = true;
+      if (r.stopped) {           // what was read before the connection was lost is processed; the rest waits for the next read
+        log.error?.(`[inbox] ${id}: ${r.stopped}`);
+        stats.error = r.stopped;
+      }
     } catch (err) {
       log.error?.(`[inbox] ${id}: ${err.message}`);
       stats.error = err.message;

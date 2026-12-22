@@ -21,7 +21,7 @@ import { LlmUnavailable } from '../outreach/llm.js';
  * whatever its label; the label only orders the queue and suggests the next step.
  */
 
-export const CLASSIFIER_VERSION = 'reply-rules-v4';
+export const CLASSIFIER_VERSION = 'reply-rules-v5';      // v5: "Stop!", "STOP please" and a STOP above a signature
 export const LABELS = ['interested', 'question', 'not_now', 'unsubscribe', 'wrong_person', 'unclear'];
 
 const RULES = {
@@ -29,7 +29,7 @@ const RULES = {
     /\bun-?subscribe\b/, /\bopt[\s-]?out\b/, /\bremove (me|us|my|our|this|from)\b/, /\b(didn'?t|did not|never) (ask|asked|sign(ed)? up|subscribe[d]?|opt(ed)? in)\b/, /\btake (me|us) off\b/,
     /\b(stop|quit) (emailing|e-?mailing|sending|writing|contacting|spamming|mailing)\b/, /\bno more (e-?mails?|mails?|messages)\b/,
     /\b(do not|don't|dont|never) (e-?mail|mail|contact|write|message|send)\b/, /\bnot interested\b/, /\bspam(ming)?\b/,
-    /\bblock(ed)? (you|this)\b/, /^\s*stop\.?\s*$/, /\bleave (me|us) alone\b/, /\b(please|pls|plz|kindly) stop( (it|this|these|them|now|all of (it|this)))?\s*[.!]*\s*$/m,
+    /\bblock(ed)? (you|this)\b/, /^\s*((please|pls|plz|kindly|ok|okay|hi|hello)[\s,]+)*stop([\s,]+(it|this|that|these|them|now|all|please|pls|plz|e-?mails?|mails?|messages?|sending|writing|everything|immediately|stop))*[\s.!\p{Extended_Pictographic}\ufe0f]*$/mu, /\bleave (me|us) alone\b/, /\b(please|pls|plz|kindly) stop( (it|this|these|them|now|all of (it|this)))?\s*[.!]*\s*$/m,
     /\b(e-?mail|mail|message|msg|contact|call)\s+(mat|na|nahi)\s+(karo|karein|karen|kijiye|bhejo|bhejiye)\b/,
     /बंद कर/, /मत भेज/, /न भेज/, /(ई-?मेल|मेल) मत/, /हटा द/, /रुचि नहीं/, /दिलचस्पी नहीं/, /अनसब्सक्राइब/,
     /\bmat bhej/, /\bband kar/, /\bhata (do|dein|de)\b/, /\binterest nahi/, /\bnahi chahiye\b/,

@@ -94,6 +94,7 @@ export class LlmGateway {
     let outputTokens = 0;
     let ok = false;
     let billed = false;
+    let unknown = false;          // asked, and never answered: it may have been billed
     try {
       const res = await this.fetch(`${this.url}/chat/completions`, {
         method: 'POST',
@@ -117,10 +118,12 @@ export class LlmGateway {
       return { content, model: body.model ?? name, inputTokens, outputTokens, costInr };
     } catch (err) {
       if (err instanceof LlmUnavailable) throw err;
+      unknown = !['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'].includes(err?.cause?.code ?? err?.code);
       throw new LlmUnavailable(`the LLM gateway call failed: ${err?.message ?? err}`);
     } finally {
       // a cut-off answer is paid for all the same
-      const costInr = billed ? (inputTokens * price.inr_per_mtok_in + outputTokens * price.inr_per_mtok_out) / 1e6 : 0;
+      // (and a call that timed out may be: its reservation stands, so the month's cap can never be passed unseen)
+      const costInr = billed ? (inputTokens * price.inr_per_mtok_in + outputTokens * price.inr_per_mtok_out) / 1e6 : unknown ? reserved / 100 : 0;
       await this.meter.settle({ meter: 'llm_paise', period: month, reserved, actual: Math.ceil(costInr * 100) });
       await this.db.collection('llm_calls').insertOne({
         at: now, task, model: name, prompt_version: t.prompt_version, input_tokens: inputTokens, output_tokens: outputTokens,

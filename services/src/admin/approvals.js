@@ -110,7 +110,7 @@ export async function resolveUnknown(db, { id, wasSent, user, queue, clock = () 
     // when it was handed to the mailbox: follow-ups are timed from it and quote it
     const handedAt = m.send?.at ?? [...(m.history ?? [])].reverse().find((h) => h.status === 'sending')?.at ?? now;
     await db.collection('activities').insertOne({ at: handedAt, type: 'sent', channel: 'email', company_id: m.company_id, lead_id: m.lead_id ?? null,
-      campaign: `outreach:${m.kind}`, holdout: false, idem_key: `sent:${m._id}`, data: { kind: m.kind, mailbox: m.mailbox, message_id: m._id, confirmed_by: user.email } })
+      campaign: `outreach:${m.kind}`, holdout: false, idem_key: `sent:${m._id}`, data: { kind: m.kind, mailbox: m.mailbox, message_id: m._id, address_key: m.address_key ?? null, confirmed_by: user.email } })
       .catch((err) => { if (err?.code !== 11000) throw err; });
     await store.move(m._id, 'send_unknown', 'sent', { by: user.email, note: 'found in the Sent folder',
       set: { send: { ...(m.send ?? {}), at: handedAt, message_id: m.send?.message_id ?? null, confirmed_by: user.email } } });

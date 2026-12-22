@@ -19,7 +19,7 @@ import { formatDate, packFacts } from './evidence.js';
  * has been shown to agree with the reviewers.
  */
 
-export const QC_VERSION = 'qc-rules-v4';   // v4: a company's own name is never read as another company, a link or extra words
+export const QC_VERSION = 'qc-rules-v4';   // v4: a company's own name is never read as another company, a link or extra words, nor the sender's as a director's
 
 /** The body's word limit for a kind and language: config quality.body_max_words.<kind> is a number or { en, hi }. */
 export function maxWordsFor(cfg, kind, language) {
@@ -197,7 +197,12 @@ export function qualityCheck(draft, pack, { kind, language, cfg, org = {}, names
   const companyLower = facts.companyName.toLowerCase();
   const nameParts = [...new Set(names.filter((n) => typeof n === 'string').flatMap((n) => [n.trim(), ...n.trim().split(/\s+/)])
     .filter((n) => n.replace(/[^\p{L}]/gu, '').length >= 4 && !companyLower.includes(n.toLowerCase())))];
-  const named = nameParts.filter((n) => new RegExp(`(?<![\\p{L}])${escapeRx(n)}(?![\\p{L}])`, 'iu').test(text));
+  // read without the text that is ours or the law's: the sender's name, the fixed closing, the titles of
+  // deadlines and schemes ("PM Viksit Bharat Rozgar Yojana" does not name a director called Bharat)
+  const sender = closing?.signature?.split('\n')[0];
+  const ours = [closing?.signature, closing?.why, sender, ...(pack.schemes ?? []).map((x) => x.name), ...(pack.deadlines ?? []).map((x) => x.title)].filter(Boolean).sort((a, b) => b.length - a.length);
+  const aboutThem = ours.reduce((s, x) => s.replaceAll(asciiDigits(x), ' · '), text);
+  const named = nameParts.filter((n) => new RegExp(`(?<![\\p{L}])${escapeRx(n)}(?![\\p{L}])`, 'iu').test(aboutThem));
   add('privacy.no_person_named', !named.length, `names a person at the company: ${named.join(', ')}`);
   add('length.subject', subject.trim().length > 0 && subject.length <= q.subject_max_chars, `the subject must be 1 to ${q.subject_max_chars} characters`);
   const maxWords = maxWordsFor(cfg, kind, language);

@@ -136,7 +136,7 @@ Nothing is used in a message until a CA confirms the rules.
 
 Every call sits under a hard cap and every answer is cached.
 
-**The contact budget** (`services/src/outreach/budget.js`): one first email and one follow-up within 21 days, then only new needs, nothing during mailbox warm-up, only inside the send window, and a mailbox pauses itself if its bounces or complaints rise. A send reserves its place first, so ten senders racing for the last place in a mailbox's day get one place between them, and only one message to a company is ever in progress.
+**The contact budget** (`services/src/outreach/budget.js`): one first email and one follow-up within 21 days, then only new needs, nothing during mailbox warm-up, only inside the send window, and a mailbox pauses itself if its bounces or complaints rise. A company that signed up or bought is never emailed cold again, and one address counts as one person however many companies registered it (a CA's own inbox gets one first email in 30 days). A send reserves its place first, so ten senders racing for the last place in a mailbox's day get one place between them, and only one message to a company is ever in progress.
 
 **Admin pages and API** (`services/src/admin/`): pipeline, shortlist, company view, review queue and data health, with roles, masked personal data and an audit log.
 
@@ -164,7 +164,7 @@ Each draft is written only from the company's **evidence pack**: its next firm d
 
 It answers send, wait (without using up a retry) or stop.
 
-**Email**: plain text, one-click unsubscribe headers, and a small SMTP client for the Zoho mailboxes, or the outbox, which writes files and sends nothing. Sending happens at most once. A refused address is suppressed and counted as a hard bounce at once, and mailboxes pause themselves when bounces or complaints rise.
+**Email**: plain text, one-click unsubscribe headers, and a small SMTP client for the Zoho mailboxes, or the outbox: with it approved emails wait, except on a laptop, the demo and staging, where they are written to files so the whole flow can be rehearsed. An email that expires unsent is drafted afresh later. Sending happens at most once. A refused address is suppressed and counted as a hard bounce at once, and mailboxes pause themselves when bounces or complaints rise.
 
 **The company page** (`services/src/public/`, served by `node src/cli.js pages`): each email links to the company's own page, with its dates and schemes once the rules are confirmed. A founder can claim the page and choose what to hear about; each choice is written to the consent ledger with the exact words shown. They are then handed to the platform's sign-up. Unsubscribing takes one click and stops everything at once.
 

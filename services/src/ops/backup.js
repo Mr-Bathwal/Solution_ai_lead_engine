@@ -8,6 +8,9 @@ import { createGunzip, createGzip } from 'node:zlib';
 import { BSON } from 'mongodb';
 import { migrate } from '../db/migrate.js';
 import { ConsentLedger } from '../consent/ledger.js';
+import { JOB_REMINDER, JOB_SCHEME, JOB_WA_CONFIRM } from '../outreach/reminders.js';
+import { JOB_SEND } from '../outreach/sequence.js';
+import { JOB_CALL } from '../voice/calls.js';
 
 const { EJSON } = BSON;
 
@@ -29,11 +32,16 @@ const { EJSON } = BSON;
  * notice says so).
  *
  * Restore never writes over a database that holds anything: it fills a new one, after checking every
- * file against the manifest, then checks the counts and the consent ledger's hash chain. Pointing the
- * engine at it (LEAD_DB) is a person's decision (docs/HANDOVER.md, "When something goes wrong").
+ * file against the manifest, then checks the counts and the consent ledger's hash chain. Given a newer
+ * critical backup too (`--then`), its collections are taken from that one. Pointing the engine at the
+ * result (LEAD_DB) is a person's decision (docs/HANDOVER.md, "When something goes wrong").
+ *
+ * What the engine sent after the backup was taken, the backup does not know. So nothing restored goes
+ * out by itself: approved emails wait for approval again, and reminders and calls that were due are
+ * cancelled and listed. A founder may miss a reminder; none gets the same email twice.
  */
 
-export const CRITICAL = ['consents', 'suppressions', 'audit_log', 'people', 'activities', 'messages', 'inbound', 'calls', 'match_reviews', 'exports', 'page_tokens', 'locks', 'signals'];
+export const CRITICAL = ['consents', 'suppressions', 'audit_log', 'people', 'activities', 'messages', 'inbound', 'calls', 'match_reviews', 'exports', 'page_tokens', 'locks', 'signals', 'jobs'];
 const FORMAT = 'leadengine-backup-v1';
 const stampOf = (at) => at.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
 
@@ -135,14 +143,42 @@ export async function verifyBackup(dir) {
   return manifest;
 }
 
+/** Takes everything that would send out of the restored engine's hands (see the note at the top). Returns what a person must look at. */
+async function holdRestored(db, takenAt, now) {
+  const messages = db.collection('messages');
+  const jobs = db.collection('jobs');
+  const note = `restored from the backup of ${takenAt}: it may have gone out after that. Look in the mailbox's Sent folder before approving it`;
+  const back = (status) => ({ $set: { status, updated_at: now }, $push: { history: { at: now, status, by: 'restore', note } } });
+  const free = { bypassDocumentValidation: true };
+  const approved = (await messages.updateMany({ status: 'approved' }, back('awaiting_approval'), free)).modifiedCount;
+  const unknown = (await messages.updateMany({ status: 'sending' }, back('send_unknown'), free)).modifiedCount;
+  const waiting = await messages.countDocuments({ status: { $in: ['awaiting_approval', 'qc_failed'] } });
+  const cancel = (extra = {}) => [{ $set: { status: 'cancelled', lock: null, last_error: 'cancelled by a restore: it may already have run', updated_at: now, finished_at: now, ...extra } }];
+  const live = { status: { $in: ['pending', 'running'] } };
+  // a new approval makes a send job of its own, so the old one's key is given up
+  await jobs.updateMany({ ...live, type: JOB_SEND }, cancel({ idem_key: { $concat: ['$idem_key', ':before-restore:', { $toString: '$_id' }] } }), free);
+  const due = { ...live, type: { $in: [JOB_REMINDER, JOB_SCHEME, JOB_WA_CONFIRM, JOB_CALL] }, due_at: { $lte: now } };
+  const cancelled = await jobs.find(due, { projection: { type: 1, 'payload.company_id': 1, due_at: 1 } }).toArray();
+  await jobs.updateMany(due, cancel(), free);
+  return { emails_back_to_approval: approved, emails_interrupted: unknown, emails_waiting: waiting,
+    cancelled: cancelled.map((j) => ({ type: j.type, company_id: j.payload?.company_id ?? null, due_at: j.due_at.toISOString() })) };
+}
+
 /**
- * Restores a backup into `into`, which must be empty (or not exist). Returns
- * { database, collections: { name: { expected, restored } }, ledger }.
+ * Restores a backup into `into`, which must be empty (or not exist). `then`: a newer critical backup
+ * whose collections replace those of the full one. Returns
+ * { database, collections: { name: { expected, restored } }, ledger, held }.
  */
-export async function restoreDb(client, { dir, into, spec, liveDbName, secret = '', clock = () => new Date(), log = () => {} }) {
+export async function restoreDb(client, { dir, then = null, into, spec, liveDbName, secret = '', clock = () => new Date(), log = () => {} }) {
   if (!/^[A-Za-z0-9_-]{1,60}$/.test(into ?? '')) throw new TypeError('--into must name a new database (letters, digits, _ and -)');
   if (into === liveDbName) throw new TypeError(`never over the live database (${liveDbName}): restore into a new one, check it, then point LEAD_DB at it`);
-  const manifest = await verifyBackup(dir);
+  const base = await verifyBackup(dir);
+  const newer = then ? await verifyBackup(then) : null;
+  if (newer && newer.taken_at < base.taken_at) throw new TypeError(`${then} is older than ${dir}: the newer backup goes last`);
+  if (newer && newer.database !== base.database) throw new TypeError(`${then} is a backup of ${newer.database}, ${dir} of ${base.database}`);
+  const manifest = newer ? { ...base, kind: `${base.kind} + ${newer.kind}`, taken_at: newer.taken_at, collections: { ...base.collections, ...newer.collections },
+    ledger_head: newer.collections.consents ? newer.ledger_head : base.ledger_head } : base;
+  const folderOf = (name) => (newer?.collections[name] ? then : dir);
   const db = client.db(into);
   const existing = (await db.listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name).filter((n) => !n.startsWith('system.'));
   for (const name of existing) {
@@ -152,7 +188,7 @@ export async function restoreDb(client, { dir, into, spec, liveDbName, secret = 
   const collections = {};
   for (const [name, m] of Object.entries(manifest.collections)) {
     const col = db.collection(name);
-    const lines = readline.createInterface({ input: createReadStream(path.join(dir, `${name}.ejson.gz`)).pipe(createGunzip()), crlfDelay: Infinity });
+    const lines = readline.createInterface({ input: createReadStream(path.join(folderOf(name), `${name}.ejson.gz`)).pipe(createGunzip()), crlfDelay: Infinity });
     let batch = [];
     let restored = 0;
     const flush = async () => {
@@ -179,6 +215,7 @@ export async function restoreDb(client, { dir, into, spec, liveDbName, secret = 
     ledger = { ok: v.ok && (!manifest.ledger_head || (head.seq === manifest.ledger_head.seq && head.hash === manifest.ledger_head.hash)),
       checked: v.checked, head: { seq: head.seq, hash: head.hash }, expected_head: manifest.ledger_head, problems: v.problems ?? [] };
   }
-  return { database: into, kind: manifest.kind, taken_at: manifest.taken_at, collections, ledger,
+  const held = await holdRestored(db, manifest.taken_at, clock());
+  return { database: into, kind: manifest.kind, taken_at: manifest.taken_at, collections, ledger, held,
     ok: Object.values(collections).every((c) => c.expected === c.restored) && (ledger ? ledger.ok : true) };
 }

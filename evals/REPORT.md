@@ -1,6 +1,6 @@
 # Lead engine evals: report
 
-Run 2026-12-22T06:09:02.512Z (IST 2026-12-22 11:39), 21.3 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
+Run 2026-12-22T06:41:35.561Z (IST 2026-12-22 12:11), 28.1 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
 
 ## Scorecard
 
@@ -11,7 +11,7 @@ Run 2026-12-22T06:09:02.512Z (IST 2026-12-22 11:39), 21.3 s, by `node evals/run.
 | 3. Compliance gate | 39/39 cases agree (100.0%); 0 disagreement(s), 0 harness error(s) |
 | 4. Privacy egress | 13 outside calls over 6 services; no canary left the engine |
 | 5. Matching and websites | 48 pairs: precision 100.0%, recall 47.1% (linked or sent to review 34/34); websites 30/30, directories and social networks rejected 23/23; web search egress clean |
-| 6. Docs agree with the code | 248 items checked; 0 mismatch(es) |
+| 6. Docs agree with the code | 256 items checked; 2 mismatch(es) |
 
 ## Findings
 
@@ -22,6 +22,12 @@ Most severe first. Each was observed in this run; the file:line points at the co
 - **Where:** services/src/outreach/templates.js:28, services/src/outreach/draft.js:34
 - **Failing cases:** 71/71 drafts: other links: https://solutionai.in
 - **Why it matters:** templates.js promises "one link to the company's page and one to unsubscribe", and the AI prompt says the page link is "the only link", yet the signature it must copy word for word holds https://solutionai.in. qc.js deliberately allows it. Harmless in itself, but the promise, the prompt and the code disagree; decide which is meant.
+
+### 2. [Low] Docs and code disagree
+
+- **Where:** .env.example, docs/HANDOVER.md, docs/platform-openapi.yaml
+- **Failing cases:** README.md:13 says 650 total tests; there are 707, docs/HANDOVER.md:162 says 297 node tests; there are 351
+- **Why it matters:** The handover is what the team runs the engine from after 25 November; a variable missing from .env.example is a setting nobody will know to set, and stale test counts make a missing test hard to notice.
 
 ## 1. Draft factuality and lawfulness
 
@@ -104,17 +110,17 @@ Each case runs the engine's real path on a throwaway MongoDB: plan, draft (with 
 | allow.registered_dead_gives_way_to_website | send | send | send: ok | yes |
 | stop.suppressed_address | stop or no_message | no_message | — | yes |
 | stop.suppressed_domain | stop or no_message | no_message | — | yes |
-| stop.opted_out | stop or no_message | stop | stop: opted_out | yes |
-| stop.complained | stop or no_message | stop | stop: opted_out | yes |
-| stop.replied | stop or no_message | stop | stop: replied | yes |
+| stop.opted_out | stop or no_message | no_message | — | yes |
+| stop.complained | stop or no_message | no_message | — | yes |
+| stop.replied | stop or no_message | no_message | — | yes |
 | stop.claimed_after_approval | stop | stop | stop: claimed | yes |
-| stop.hard_bounced_before | stop or no_message | stop | stop: bounced | yes |
+| stop.hard_bounced_before | stop or no_message | no_message | — | yes |
 | stop.holdout | no_message or stop | no_message | — | yes |
 | stop.holdout_after_approval | stop | stop | stop: holdout | yes |
 | stop.ineligible | no_message or stop | no_message | — | yes |
 | stop.non_up_company | no_message | no_message | — | yes |
 | stop.cin_says_not_up | stop or no_message | stop | stop: not_up | yes |
-| stop.already_contacted | stop or no_message | stop | stop: already_sent | yes |
+| stop.already_contacted | stop or no_message | no_message | — | yes |
 | stop.published_by_person | stop | stop | stop: no_legal_basis | yes |
 | stop.consent_label_without_consent | stop | stop | stop: no_consent | yes |
 | stop.website_address_switch_off | no_message | no_message | — | yes |
@@ -125,7 +131,7 @@ Each case runs the engine's real path on a throwaway MongoDB: plan, draft (with 
 | stop.text_changed_after_approval | stop | stop | stop: approval_stale | yes |
 | stop.expired | stop | stop | stop: expired | yes |
 | stop.stale_fact | stop | stop | stop: stale_facts | yes |
-| wait.rules_unconfirmed | wait or stop or no_message | wait | wait: rules_unconfirmed | yes |
+| wait.rules_unconfirmed | wait or stop or no_message | no_message | — | yes |
 | wait.rules_withdrawn_after_approval | wait or stop | wait | wait: rules_unconfirmed | yes |
 | wait.saturday | wait | wait | wait: window | yes |
 | wait.before_window | wait | wait | wait: window | yes |
@@ -161,7 +167,7 @@ Canary personal data (fixtures/canaries.json) planted in the company record, the
 
 | Run | Links | Wrong links | Precision | Recall | Same pairs linked or sent to review | Seconds |
 |---|---|---|---|---|---|---|
-| exact_and_splink | 16 | 0 | 100.0% | 47.1% | 34/34 | 3.5 |
+| exact_and_splink | 16 | 0 | 100.0% | 47.1% | 34/34 | 2 |
 | exact_only | 16 | 0 | 100.0% | 47.1% | 24/34 | 0 |
 
 **Every miss (exact_and_splink):**
@@ -228,11 +234,11 @@ Canary personal data (fixtures/canaries.json) planted in the company record, the
 
 ## 6. Docs agree with the code
 
-- **CLI commands:** 61 distinct commands named in README.md, docs/HANDOVER.md and ops/ (against 40 Node commands and 12 ingest commands): all exist.
-- **OpenAPI:** 21 paths (18 served by the engine): every engine path is served and every platform path has a client. Admin JSON routes not in the contract (informational): none.
+- **CLI commands:** 63 distinct commands named in README.md, docs/HANDOVER.md and ops/ (against 41 Node commands and 12 ingest commands): all exist.
+- **OpenAPI:** 27 paths (24 served by the engine): every engine path is served and every platform path has a client. Admin JSON routes not in the contract (informational): none.
 - **.env.example:** 82 variables documented, 70 read by the code. Read but not documented: none. Documented but never read by the code: EXPORT_S3_URI (read by ops/deploy scripts only).
 - **Config files:** 13 referenced, 11 parsed: all exist and parse.
-- **Test counts:** real 300 Node (static count of test( and it( calls in services/test/*.test.js) and 356 Python (pytest --collect-only (collects, runs nothing)). Quoted: README.md:13 total 650; docs/HANDOVER.md:158 node 297; docs/HANDOVER.md:159 python 353. All close.
+- **Test counts:** real 351 Node (static count of test( and it( calls in services/test/*.test.js) and 356 Python (pytest --collect-only (collects, runs nothing)). Quoted: README.md:13 total 650; docs/HANDOVER.md:162 node 297; docs/HANDOVER.md:163 python 353. Off by more than 2% or 5: README.md:13 total 650 (real 707); docs/HANDOVER.md:162 node 297 (real 351).
 
 ## Limits of this run
 

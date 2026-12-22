@@ -94,10 +94,16 @@ export function nextCallWindow(now, cfg, slot = 'any') {
   throw new Error('no calling day in the next two weeks: check call_days_ist');
 }
 
-/** Queues the first attempt of a call back. Returns the enqueue result. */
-export function queueCallback(queue, { companyId, leadId = null, personId, slot = 'any', language = 'hi', cfg, clock = () => new Date() }) {
-  return queue.enqueue({ type: JOB_CALL, idemKey: `call:${companyId}:${personId}:1`, leadId, step: 'call', dueAt: nextCallWindow(clock(), cfg, slot),
-    payload: { company_id: companyId, person_id: String(personId), slot, language, attempt: 1 } });
+/**
+ * Queues the first attempt of a call back. Asking again on another day is a new request with calls of its
+ * own (`series`), unless a call for this person is still on its way. Returns the enqueue result.
+ */
+export async function queueCallback(queue, { companyId, leadId = null, personId, slot = 'any', language = 'hi', cfg, clock = () => new Date() }) {
+  const waiting = await queue.col.findOne({ type: JOB_CALL, status: { $in: ['pending', 'running'] }, 'payload.company_id': companyId, 'payload.person_id': String(personId) }, { projection: { _id: 1 } });
+  if (waiting) return { created: false, id: waiting._id };
+  const series = `call:${companyId}:${personId}:${istDate(clock())}`;
+  return queue.enqueue({ type: JOB_CALL, idemKey: `${series}:1`, leadId, step: 'call', dueAt: nextCallWindow(clock(), cfg, slot),
+    payload: { company_id: companyId, person_id: String(personId), slot, language, attempt: 1, series } });
 }
 
 const sign = (secret, callId) => createHmac('sha256', secret).update(`voice-call:${callId}`).digest('hex');
@@ -136,7 +142,7 @@ export function voiceHandlers(deps) {
     const now = clock();
     const person = await db.collection('people').findOne({ _id: new ObjectId(pid) });
     const contact = (person?.contacts ?? []).find((c) => c.channel === 'voice' && c.legal_basis === 'consent');
-    const idem = `call:${cid}:${pid}:${attempt}`;
+    const idem = `${job.payload.series ?? `call:${cid}:${pid}`}:${attempt}`;
     const base = { idem_key: idem, company_id: cid, lead_id: job.lead_id ?? null, person_id: new ObjectId(pid), purpose: 'callback',
       to: contact?.address ?? null, contact_key: contact ? contactKey(ledger.secret, 'voice', contact.address) : null, language, slot, attempt,
       provider: cfg.provider, provider_attempt_id: null, script_version: cfg.script?.version ?? null, agent_variables: null, gate: null, placed_at: null,
@@ -216,6 +222,35 @@ export function voiceHandlers(deps) {
   }
 
   /**
+   * What follows from a finished call. Every step may be repeated safely, and the provider resends a
+   * report we did not acknowledge, so a database error half-way loses nothing: above all not a "stop".
+   */
+  async function consequences(call) {
+    if (!['connected', 'no_answer', 'busy', 'failed'].includes(call.status)) return;
+    if (call.outcome === 'stop' && call.to) {
+      const held = await ledger.statusForAddress({ channel: 'voice', address: call.to, purpose: 'callback' });
+      if (held.granted && !(held.entry?.recorded_at > call.ended_at)) {      // agreed again since: a repeated report changes nothing
+        await ledger.withdraw({ subject: { type: 'person', id: String(call.person_id) }, channel: 'voice', purpose: 'callback', address: call.to,
+          wording: 'Asked on the call not to be called again.', wordingVersion: call.script_version ?? cfg.script.version, capturedVia: 'call',
+          proof: { call_id: String(call._id), attempt_id: call.provider_attempt_id }, recordedBy: 'voice_agent' });
+      }
+    }
+    try {
+      await db.collection('activities').insertOne({ at: call.ended_at ?? clock(), type: 'call_completed', channel: 'voice', company_id: call.company_id, lead_id: call.lead_id ?? null,
+        campaign: 'callback', template_version: call.script_version, model_version: null, holdout: false, idem_key: `call_completed:${call._id}`,
+        data: { call_id: call._id, status: call.status, duration_s: call.duration_s, outcome: call.outcome, attempt: call.attempt, cost_paise: call.cost_paise } });
+    } catch (err) {
+      if (err?.code !== 11000) throw err;
+    }
+    if (['no_answer', 'busy'].includes(call.status) && call.attempt < cfg.max_attempts) {
+      const series = call.idem_key.replace(/:\d+$/, '');
+      await deps.queue.enqueue({ type: JOB_CALL, idemKey: `${series}:${call.attempt + 1}`, leadId: call.lead_id ?? null, step: 'call',
+        dueAt: nextCallWindow(new Date((call.ended_at ?? clock()).getTime() + cfg.retry_after_hours * HOUR), cfg, call.slot ?? 'any'),
+        payload: { company_id: call.company_id, person_id: String(call.person_id), slot: call.slot ?? 'any', language: call.language, attempt: call.attempt + 1, series } });
+    }
+  }
+
+  /**
    * The provider's report on one attempt. Returns { status: 200 | 400 | 403 | 404, body }. Idempotent:
    * a report for a call that already has its outcome is acknowledged and changes nothing.
    */
@@ -232,7 +267,11 @@ export function voiceHandlers(deps) {
     const attempt = typeof payload.attempt_id === 'string' && payload.attempt_id ? payload.attempt_id : null;
     const late = call?.status === 'unknown' && !call.provider_attempt_id && attempt;
     if (!call || !(late || (call.provider_attempt_id && call.provider_attempt_id === attempt))) return { status: 404, body: { error: 'no such call' } };
-    if (FINAL.has(call.status) && !late) return { status: 200, body: { ok: true, already: call.status } };
+    if (FINAL.has(call.status) && !late) {
+      // a repeat of a report we have: whatever a database error kept from being recorded the first time is recorded now
+      await consequences(call);
+      return { status: 200, body: { ok: true, already: call.status } };
+    }
     const status = ['connected', 'no_answer', 'busy', 'failed'].includes(payload.status) ? payload.status : 'failed';
     const now = clock();
     const duration = Number.isFinite(Number(payload.duration)) && Number(payload.duration) >= 0 ? Math.round(Number(payload.duration)) : 0;
@@ -245,39 +284,32 @@ export function voiceHandlers(deps) {
       ? payload.interaction_transcript.slice(0, 200).map((t) => ({ role: t?.role === 'agent' ? 'agent' : 'user', text: String(t?.en_text ?? '').slice(0, 1000) }))
       : null;
     const costPaise = billed * cfg.price_paise_per_minute;
+    const last = ['no_answer', 'busy'].includes(status) && call.attempt >= cfg.max_attempts;
     const updated = await calls.findOneAndUpdate({ _id: call._id, status: { $in: late ? ['unknown'] : ['placed', 'placing'] } }, {
-      $set: { status, ended_at: now, duration_s: duration, outcome, transcript, provider_attempt_id: attempt, failure_reason: payload.failure_reason ? String(payload.failure_reason).slice(0, 300) : null,
+      $set: { status, ended_at: now, duration_s: duration, outcome, transcript: call.erased_at ? null : transcript, unreached: last, provider_attempt_id: attempt, failure_reason: payload.failure_reason ? String(payload.failure_reason).slice(0, 300) : null,
         cost_paise: costPaise, updated_at: now },
       $push: { history: { at: now, status, note: outcome ? `outcome: ${outcome}` : null } },
     }, { returnDocument: 'after' });
     if (!updated) return { status: 200, body: { ok: true, already: true } };
     // spending is capped by the minutes above; this meter only records it, for the cost page
     await meter.take({ meter: 'voice_paise', period: month, amount: costPaise, cap: 1_000_000_000 });
-    try {
-      await db.collection('activities').insertOne({ at: now, type: 'call_completed', channel: 'voice', company_id: call.company_id, lead_id: call.lead_id ?? null,
-        campaign: 'callback', template_version: call.script_version, model_version: null, holdout: false, idem_key: `call_completed:${call._id}`,
-        data: { call_id: call._id, status, duration_s: duration, outcome, attempt: call.attempt, cost_paise: costPaise } });
-    } catch (err) {
-      if (err?.code !== 11000) throw err;
-    }
-    if (outcome === 'stop') {
-      await ledger.withdraw({ subject: { type: 'person', id: String(call.person_id) }, channel: 'voice', purpose: 'callback', address: call.to,
-        wording: 'Asked on the call not to be called again.', wordingVersion: cfg.script.version, capturedVia: 'call',
-        proof: { call_id: String(call._id), attempt_id: payload.attempt_id }, recordedBy: 'voice_agent' });
-    }
-    if (['no_answer', 'busy'].includes(status) && call.attempt < cfg.max_attempts) {
-      await deps.queue.enqueue({ type: JOB_CALL, idemKey: `call:${call.company_id}:${call.person_id}:${call.attempt + 1}`, leadId: call.lead_id ?? null, step: 'call',
-        dueAt: nextCallWindow(new Date(now.getTime() + cfg.retry_after_hours * HOUR), cfg, call.slot ?? 'any'),
-        payload: { company_id: call.company_id, person_id: String(call.person_id), slot: call.slot ?? 'any', language: call.language, attempt: call.attempt + 1 } });
-    }
+    await consequences(updated);
     return { status: 200, body: { ok: true } };
   }
 
   return { handlers: { [JOB_CALL]: callStep }, webhook };
 }
 
-/** What a person needs to act on: calls for a person to make, outcomes asking for a person, and calls in doubt. */
-export function callsNeedingPerson(db, { limit = 50 } = {}) {
-  return db.collection('calls').find({ $or: [{ status: { $in: ['blocked', 'failed', 'unknown'] } }, { outcome: { $in: ['interested', 'wants_person', 'call_later'] } }],
-    'handled.at': { $exists: false } }).sort({ updated_at: -1 }).limit(limit).toArray();
-}
+/** A report on a placed call comes within minutes; after a day without one, a person looks. */
+const REPORT_OVERDUE_MS = DAY;
+
+/**
+ * The calls a person must act on, as a query and as a test on one call: calls for a person to make,
+ * calls in doubt, founders the agent could not reach in any attempt, calls no report came back for, and
+ * outcomes that ask for a person. The page promised each of these founders a call.
+ */
+export const callsWaiting = (now) => ({ 'handled.at': { $exists: false }, $or: [
+  { status: { $in: ['blocked', 'failed', 'unknown'] } }, { unreached: true }, { status: { $in: ['placed', 'placing'] }, updated_at: { $lt: new Date(now.getTime() - REPORT_OVERDUE_MS) } },
+  { outcome: { $in: ['interested', 'wants_person', 'call_later'] } }] });
+export const callNeedsPerson = (c, now) => !c.handled?.at && (['blocked', 'failed', 'unknown'].includes(c.status) || c.unreached === true
+  || (['placed', 'placing'].includes(c.status) && now - c.updated_at > REPORT_OVERDUE_MS) || ['interested', 'wants_person', 'call_later'].includes(c.outcome));

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { suppressionKey } from '../suppression/list.js';
 
 /**
  * The contact budget (design 7.4): how often a company may hear from us, decided in code before any
@@ -11,6 +12,10 @@ import { randomUUID } from 'node:crypto';
  *     per need, and not within 30 days of the last one;
  *   - once a founder replies, opts out, complains, claims the company page or an email hard-bounces,
  *     cold outreach stops (a founder who claimed gets only what they agreed to, through reminders);
+ *   - a company that signed up, bought something or is already in someone's hands hears nothing cold;
+ *   - one address counts as one person, however many companies registered it (a CA's own inbox, a
+ *     serial founder's): one first email in 30 days, the same monthly limit, and none at all once
+ *     that person has answered an email about any of them;
  *   - each mailbox sends nothing until its warm-up is over, then follows the ramp in caps.json, only
  *     inside the IST send window, and pauses when its bounce or complaint rate passes the limits.
  *
@@ -37,7 +42,9 @@ const HEALTH_MIN_SAMPLE = 50;
 const DEFAULT_FOLLOW_UP_WITHIN_DAYS = 21;
 
 /** Refusals that can pass later without anyone doing anything; every other code is final for this message. */
-export const WAIT_CODES = new Set(['warmup', 'window', 'daily_cap', 'busy', 'mailbox_paused', 'mailbox_login', 'too_soon']);
+export const WAIT_CODES = new Set(['warmup', 'window', 'daily_cap', 'busy', 'address_busy', 'mailbox_paused', 'mailbox_login', 'too_soon']);
+/** Stages at which a company is already in someone's hands: nothing automatic and cold from then on. */
+const NOT_COLD = ['engaged', 'claimed', 'customer', 'closed'];
 /** After the mail server refuses a mailbox's login, the mailbox waits this long before one more try. */
 export const LOGIN_PAUSE_MS = 60 * 60_000;
 
@@ -123,14 +130,23 @@ export function validateCaps(caps) {
 }
 
 export class ContactBudget {
-  /** `holdMs`: how long reserve() keeps a company to itself if release() is never called (a crashed sender). */
-  constructor(db, caps, { clock = () => new Date(), holdMs = 10 * 60_000 } = {}) {
+  /**
+   * `holdMs`: how long reserve() keeps a company to itself if release() is never called (a crashed sender).
+   * `secret` (CONTACT_KEY_SECRET) keys the limit per address; without it only the company's own limits apply.
+   */
+  constructor(db, caps, { clock = () => new Date(), holdMs = 10 * 60_000, secret = null } = {}) {
+    this.secret = secret;
     this.activities = db.collection('activities');
     this.usage = db.collection('usage');
     this.locks = db.collection('locks');
     this.caps = validateCaps(caps);
     this.clock = clock;
     this.holdMs = holdMs;
+  }
+
+  /** The keyed hash of the mailbox an address reaches (Gmail's spellings are one), or null. Never the address. */
+  addressKey(address) {
+    return this.secret && address ? suppressionKey(this.secret, 'email', address) : null;
   }
 
   /** Pauses a mailbox whose login the mail server refused (outreach/sequence.js); `why` is the server's answer, no secret. */
@@ -185,9 +201,10 @@ export class ContactBudget {
    * kind: 'first_touch' | 'follow_up' | 'new_need' | 'reply' (a person answering the founder is never budgeted)
    * stage: 'send' (the default) checks everything; 'draft' leaves out the send window and today's
    * count, which only matter at the moment of sending.
+   * address: who it would go to, for the limits per address.
    * Only reads: use reserve() at the moment of sending.
    */
-  async check({ lead, kind, channel = 'email', mailbox = null, needId = null, stage = 'send' }) {
+  async check({ lead, kind, channel = 'email', mailbox = null, needId = null, address = null, stage = 'send' }) {
     const now = this.clock();
     const no = (reason, code) => ({ allowed: false, reason, code });
     if (!lead) return no('no lead', 'no_lead');
@@ -208,7 +225,7 @@ export class ContactBudget {
     if (lead.company_id) who.push({ company_id: lead.company_id });
     if (lead._id) who.push({ lead_id: lead._id });
     const history = await this.activities
-      .find({ $or: who, type: { $in: ['sent', 'replied', 'unsubscribed', 'complained', 'bounced', 'claimed'] } })
+      .find({ $or: who, type: { $in: ['sent', 'replied', 'unsubscribed', 'complained', 'bounced', 'claimed', 'signed_up', 'service_request', 'paid'] } })
       .sort({ at: 1 })
       .toArray();
     const sent = history.filter((a) => a.type === 'sent');
@@ -220,6 +237,8 @@ export class ContactBudget {
     if (history.some((a) => a.type === 'replied')) return no('the founder replied: a person takes over', 'replied');
     if (history.some((a) => a.type === 'claimed')) return no('the founder claimed the company page: only what they agreed to from now on', 'claimed');
     if (history.some((a) => a.type === 'bounced' && a.data?.bounce !== 'soft')) return no('an email to this company hard-bounced: find a working address first', 'bounced');
+    if (history.some((a) => ['signed_up', 'service_request', 'paid'].includes(a.type))) return no('the company already signed up or bought on the platform', 'customer');
+    if (NOT_COLD.includes(lead.stage)) return no(`the company is already ${lead.stage}: no cold email from now on`, 'not_cold');
     const cb = this.caps.contact_budget;
     const recent = sent.filter((a) => now - a.at < 30 * DAY).length;
     if (recent >= cb.max_touches_per_30_days) return no(`already ${recent} messages in the last 30 days`, 'touch_limit');
@@ -239,6 +258,9 @@ export class ContactBudget {
       if (sent.some((a) => a.data?.need_id === needId)) return no('this need has already been mentioned', 'already_sent');
       if (last && now - last.at < cb.new_need_min_gap_days * DAY) return no(`less than ${cb.new_need_min_gap_days} days since the last message`, 'too_soon');
     }
+
+    const shared = await this.#addressLimit({ address, lead, kind, now, max: cb.max_touches_per_30_days });
+    if (shared) return { allowed: false, ...shared };
 
     // the mail server refused this mailbox's login (a wrong or expired password): every message waits
     // for one more try after the pause, rather than each failing on its own and locking the account
@@ -268,6 +290,24 @@ export class ContactBudget {
     return { allowed: true, reason: kind === 'first_touch' ? 'first email' : kind.replace('_', ' ') };
   }
 
+  /** The limits per address (see the note at the top): null when it may be used, else { reason, code, until? }. */
+  async #addressLimit({ address, lead, kind, now, max }) {
+    const key = this.addressKey(address);
+    if (!key) return null;
+    const sent = await this.activities.find({ 'data.address_key': key, type: 'sent' }).sort({ at: 1 }).project({ at: 1, company_id: 1 }).toArray();
+    const others = sent.filter((a) => a.company_id !== lead.company_id);
+    if (!others.length) return null;
+    const answered = await this.activities.findOne({ company_id: { $in: [...new Set(others.map((a) => a.company_id))] }, channel: 'email', type: { $in: ['replied', 'unsubscribed', 'complained'] } });
+    if (answered) return { reason: 'the person at this address already answered an email about another company: a person takes over', code: 'address_answered' };
+    const since = now.getTime() - 30 * DAY;
+    const recent = sent.filter((a) => a.at.getTime() > since);
+    const wait = (from) => ({ code: 'address_busy', until: new Date(from.at.getTime() + 30 * DAY) });
+    const last = others.at(-1);
+    if (kind === 'first_touch' && last.at.getTime() > since) return { reason: 'this address had an email about another company in the last 30 days', ...wait(last) };
+    if (recent.length >= max) return { reason: `this address already had ${recent.length} messages in the last 30 days`, ...wait(recent[0]) };
+    return null;
+  }
+
   /**
    * The send-time gate. Holds the company (one message to it at a time, across all workers), runs
    * check(), and takes one unit of the mailbox's daily cap atomically, so two workers can never
@@ -279,7 +319,7 @@ export class ContactBudget {
    * { sent: false }) gives the unit back. A sender that dies holding a reservation blocks the company
    * for holdMs; its unit stays used, which errs on the side of sending less.
    */
-  async reserve({ lead, kind, channel = 'email', mailbox = null, needId = null }) {
+  async reserve({ lead, kind, channel = 'email', mailbox = null, needId = null, address = null }) {
     const no = (reason, code) => ({ allowed: false, reason, code, reservation: null });
     if (kind === 'reply') return { ...(await this.check({ lead, kind, channel, mailbox, needId })), reservation: null };
     if (!lead?.company_id) return no(lead ? 'the lead has no company_id' : 'no lead', 'no_lead');
@@ -287,22 +327,32 @@ export class ContactBudget {
     const lock = `lead:${lead.company_id}`;
     const holder = randomUUID();
     if (!(await this.#hold(lock, holder, now))) return no('another message to this company is being prepared or sent', 'busy');
+    const key = this.addressKey(address);
+    const addressLock = key ? `address:${key}` : null;
+    const letGo = async () => {
+      if (addressLock) await this.#unhold(addressLock, holder);
+      await this.#unhold(lock, holder);
+    };
     try {
-      const decision = await this.check({ lead, kind, channel, mailbox, needId });
-      if (!decision.allowed) {
+      if (addressLock && !(await this.#hold(addressLock, holder, now))) {
         await this.#unhold(lock, holder);
+        return no('another message to this address is being prepared or sent', 'busy');
+      }
+      const decision = await this.check({ lead, kind, channel, mailbox, needId, address });
+      if (!decision.allowed) {
+        await letGo();
         return { ...decision, reservation: null };
       }
       const cap = this.mailboxCap(now, mailbox);
       const used = await this.mailboxSentToday(mailbox, now);
       const unit = await this.#takeUnit(mailbox, istDay(now), cap, used, now);
       if (!unit) {
-        await this.#unhold(lock, holder);
+        await letGo();
         return no(`${mailbox} has sent its ${cap} emails for today`, 'daily_cap');
       }
-      return { allowed: true, reason: decision.reason, reservation: { lock, holder, unit } };
+      return { allowed: true, reason: decision.reason, reservation: { lock, addressLock, holder, unit } };
     } catch (err) {
-      await this.#unhold(lock, holder).catch(() => {});
+      await letGo().catch(() => {});
       throw err;
     }
   }
@@ -314,6 +364,7 @@ export class ContactBudget {
     if (!sent && reservation.unit) {
       await this.usage.updateOne({ _id: reservation.unit, count: { $gt: 0 } }, { $inc: { count: -1 }, $set: { updated_at: this.clock() } });
     }
+    if (reservation.addressLock) await this.#unhold(reservation.addressLock, reservation.holder);
     await this.#unhold(reservation.lock, reservation.holder);
   }
 

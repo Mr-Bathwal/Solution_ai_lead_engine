@@ -36,6 +36,7 @@ export function configProblems({ caps, outreach, llm, monitor }) {
   need(Array.isArray(o.languages) && o.languages.includes(o.default_language), 'outreach.json', `default_language ${o.default_language} must be one of languages`);
   const kinds = Array.isArray(o.kinds) ? o.kinds : [];
   for (const k of o.approval?.sample_kinds ?? []) need(kinds.includes(k), 'outreach.json', `approval.sample_kinds names ${k}, which is not one of kinds`);
+  need(o.shortlist_carry_months === undefined || (Number.isInteger(o.shortlist_carry_months) && o.shortlist_carry_months >= 0 && o.shortlist_carry_months <= 12), 'outreach.json', 'shortlist_carry_months must be a whole number from 0 to 12');
   need(['all', 'sample'].includes(o.approval?.mode), 'outreach.json', 'approval.mode must be "all" or "sample"');
   need(isPct(o.approval?.sample_pct), 'outreach.json', 'approval.sample_pct must be a percentage');
   const codes = new Set();

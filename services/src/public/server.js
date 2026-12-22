@@ -356,7 +356,7 @@ export function createPublicServer({
     if (phone && chosen.some((o) => o.channel === 'voice')) {
       try {
         await db.collection('activities').insertOne({ at, type: 'call_requested', channel: 'page', company_id: cid, lead_id: page.lead_id ?? null, holdout,
-          idem_key: `call_requested:${cid}:${personId}`, data: { person_id: personId, slot: claim.call_slot, language: claim.call_language } });
+          idem_key: `call_requested:${cid}:${personId}:${istDate(at)}`, data: { person_id: personId, slot: claim.call_slot, language: claim.call_language } });
       } catch (err) {
         if (err?.code !== 11000) throw err;
       }

@@ -60,7 +60,7 @@ const leadDoc = (id = CID, over = {}) => ({
 
 function setup(envOver = {}, { voice = {}, fetch } = {}) {
   const cfg = loadConfig({
-    CONTACT_KEY_SECRET: TEST_SECRET, PUBLIC_BASE_URL: 'https://pages.example.in', PAGE_SECRET: 'p'.repeat(40), OUTBOX_DIR: outbox,
+    CONTACT_KEY_SECRET: TEST_SECRET, LEADENGINE_ENV: 'test', PUBLIC_BASE_URL: 'https://pages.example.in', PAGE_SECRET: 'p'.repeat(40), OUTBOX_DIR: outbox,
     MAILBOX_1_ADDRESS: 'gourav@outreach.example.in', MAILBOX_1_NAME: 'Gourav B', MAILBOX_2_ADDRESS: 'sujas@outreach.example.in', MAILBOX_2_NAME: 'Sujas C',
     PLATFORM_EVENTS_SECRET: EVENTS_SECRET, ...envOver,
   });

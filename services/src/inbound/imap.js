@@ -194,6 +194,11 @@ export class ImapClient {
     return null;
   }
 
+  /** Drops the connection without a word: for one that already failed or hangs. */
+  destroy() {
+    this.socket?.destroy();
+  }
+
   async logout() {
     try {
       await this.command('LOGOUT', 'logout');
@@ -206,19 +211,22 @@ export class ImapClient {
   }
 }
 
-/**
- * Reads the new messages of one folder: those after `afterUid` when the folder's UIDVALIDITY is still
- * `uidvalidity`, otherwise those received since `since`. Returns { uidvalidity, messages }, at most
- * `limit` of them, oldest first.
- */
+/** How many times one read reconnects after a message that broke the connection. */
+const MAX_RECONNECTS = 3;
+
 /**
  * The emails after `afterUid` (or, the first time or after a UIDVALIDITY change, since `since`), at
- * most `limit`, plus `retryUids` (stored but never finished) fetched again first. Returns
+ * most `limit`, oldest first, plus `retryUids` (stored but never finished) fetched again first. Returns
  * { uidvalidity, messages, more, refused: [{ uid, error }] the server would not give, gone: retry
- * UIDs no longer in the folder }.
+ * UIDs no longer in the folder, stopped: why the read ended early, or null }.
+ *
+ * One message never holds up the mailbox: when the server refuses it, hangs or drops the connection
+ * over it, the read reconnects and carries on after it. Only when the server cannot be reached again
+ * does it stop; what was fetched is still handed over, and that message is not blamed.
  */
 export async function readNew(opts, { folder = 'INBOX', uidvalidity = null, afterUid = null, since, limit = 200, maxBytes, retryUids = [] } = {}) {
-  const client = new ImapClient(opts);
+  let client = new ImapClient(opts);
+  let alive = true;
   await client.connect();
   try {
     const box = await client.examine(folder);
@@ -228,20 +236,43 @@ export async function readNew(opts, { folder = 'INBOX', uidvalidity = null, afte
     const messages = [];
     const refused = [];
     const gone = [];
+    let stopped = null;
+    let reconnects = 0;
     for (const uid of [...again, ...uids.slice(0, limit)]) {
       let m;
       try {
         m = await client.fetch(uid, { maxBytes });
       } catch (err) {
-        if (err?.status !== 'NO') throw err;
-        refused.push({ uid, error: err.message });     // the server refused this one message: reported, the rest still read
+        if (!['NO', 'BAD'].includes(err?.status)) {      // not an answer: the connection closed or went silent over this message
+          client.destroy();
+          alive = false;
+          if (reconnects >= MAX_RECONNECTS) {
+            stopped = `the connection was lost ${reconnects + 1} times: ${err.message}`;
+            break;
+          }
+          reconnects += 1;
+          try {
+            client = new ImapClient(opts);
+            await client.connect();
+            alive = true;
+            if ((await client.examine(folder)).uidvalidity !== box.uidvalidity) {
+              stopped = 'the folder was renumbered during the read';
+              break;
+            }
+          } catch (again_) {
+            stopped = `${err.message}; and connecting again failed: ${again_.message}`;
+            break;
+          }
+        }
+        refused.push({ uid, error: err.message });     // this one message is reported, the rest still read
         continue;
       }
       if (m) messages.push(m);
       else if (again.includes(uid)) gone.push(uid);
     }
-    return { uidvalidity: box.uidvalidity, messages, more: uids.length > limit, refused, gone };
+    return { uidvalidity: box.uidvalidity, messages, more: uids.length > limit, refused, gone, stopped };
   } finally {
-    await client.logout();
+    if (alive) await client.logout();
+    else client.destroy();
   }
 }

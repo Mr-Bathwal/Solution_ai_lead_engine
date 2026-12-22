@@ -1,3 +1,4 @@
+import { callsWaiting } from '../voice/calls.js';
 import { readdir } from 'node:fs/promises';
 import { ConsentLedger } from '../consent/ledger.js';
 import { samplingState } from '../outreach/sampling.js';
@@ -54,8 +55,7 @@ export async function checks(db, { caps, cfg, secret, clock = () => new Date(), 
   const [oldestDraft, oldestReply, oldestCall, unknown, unfinished] = await Promise.all([
     db.collection('messages').find({ status: { $in: ['awaiting_approval', 'qc_failed'] } }).sort({ created_at: 1 }).limit(1).next(),
     db.collection('inbound').find({ status: 'needs_person' }).sort({ received_at: 1 }).limit(1).next(),
-    db.collection('calls').find({ $or: [{ status: { $in: ['blocked', 'failed', 'unknown'] } }, { outcome: { $in: ['interested', 'wants_person', 'call_later'] } }],
-      'handled.at': { $exists: false } }).sort({ updated_at: 1 }).limit(1).next(),
+    db.collection('calls').find(callsWaiting(now)).sort({ updated_at: 1 }).limit(1).next(),
     db.collection('messages').countDocuments({ status: 'send_unknown' }),
     // stored by the mailbox reader (or the WhatsApp webhook) and never finished: each read retries them
     db.collection('inbound').countDocuments({ status: 'new', created_at: { $lt: new Date(now.getTime() - 3_600_000) } }),
@@ -64,6 +64,13 @@ export async function checks(db, { caps, cfg, secret, clock = () => new Date(), 
   if (age(oldestDraft?.created_at, now) > q.approval_oldest_hours_warn) add('queue.approvals', 'queues', 'warn', `a draft has waited ${Math.floor(age(oldestDraft.created_at, now))} hours for approval`, Math.floor(age(oldestDraft.created_at, now)), q.approval_oldest_hours_warn);
   if (age(oldestReply?.received_at, now) > q.inbox_oldest_hours_warn) add('queue.inbox', 'queues', 'warn', `a reply has waited ${Math.floor(age(oldestReply.received_at, now))} hours for a person`, Math.floor(age(oldestReply.received_at, now)), q.inbox_oldest_hours_warn);
   if (age(oldestCall?.updated_at, now) > q.calls_oldest_hours_warn) add('queue.calls', 'queues', 'warn', `a call back has waited ${Math.floor(age(oldestCall.updated_at, now))} hours for a person`, Math.floor(age(oldestCall.updated_at, now)), q.calls_oldest_hours_warn);
+  // an approved email with no job to send it: outreach:plan queues it again every morning, so one that stays means the plan is not running
+  const stuck = await db.collection('messages').aggregate([
+    { $match: { status: 'approved', updated_at: { $lt: new Date(now.getTime() - 26 * 3_600_000) } } },
+    { $lookup: { from: 'jobs', let: { id: { $toString: '$_id' } }, as: 'job', pipeline: [
+      { $match: { type: 'outreach.send', status: { $in: ['pending', 'running'] }, $expr: { $eq: ['$payload.message_id', '$$id'] } } }, { $limit: 1 }, { $project: { _id: 1 } }] } },
+    { $match: { job: { $size: 0 } } }, { $count: 'n' }]).toArray();
+  if (stuck.length) add('email.no_send_job', 'email', 'warn', `${stuck[0].n} approved email(s) have no job to send them: is outreach:plan running every morning?`, stuck[0].n, 0);
   if (unfinished) add('inbox.unfinished', 'queues', 'warn', `${unfinished} email(s) or WhatsApp message(s) stopped half-way more than an hour ago and are being retried: see inbox.log`, unfinished, 0);
   if (unknown) add('email.send_unknown', 'email', 'warn', `${unknown} email(s) had their send interrupted: check the Sent folder and settle them on the message's page`, unknown, 0);
 

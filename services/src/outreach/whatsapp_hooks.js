@@ -6,7 +6,8 @@ import { knownNames } from '../inbound/process.js';
 /**
  * Meta's webhook for the WhatsApp number (design 7.6), POSTed to /hooks/whatsapp on the pages server:
  *
- *   a message from a founder   "STOP" (or "unsubscribe", "बंद करें", "band karo"...) withdraws every
+ *   a message from a founder   "STOP" in any of the ways people write it ("stop please", "STOP 🙏", "stop
+ *                              messages", "unsubscribe", "बंद करें", "band karo"...) withdraws every
  *                              WhatsApp consent for that number in the ledger at once, cancels the
  *                              reminders already queued, and answers with a one-line confirmation, as
  *                              every template and the claim form promise. Anything else waits for a
@@ -23,6 +24,22 @@ import { knownNames } from '../inbound/process.js';
 
 const DAY = 86_400_000;
 const STOP_RX = /^\s*(stop( all)?|unsubscribe|cancel|end|quit|opt[\s-]?out|band( karo| kar do| karein)?|बंद( करें| करो| कर दें)?|रोकें|रोको)\s*[.!।]*\s*$/i;
+/** A word that asks us to stop, anywhere in a short message. */
+const STOP_WORD_RX = /(?<![\p{L}\p{M}])(?:stop|unsubscribe|unsub|opt[\s-]?out|band|bandh|rok|roko|rokiye|rokein|बंद|बन्द|रोक|रोको|रोकें|रोकिए|रोकिये|नहीं चाहिए|मत भेजो|मत भेजें|मत भेजिए|(?:no more|don'?t send|do not send|mat bhej\p{L}*|nahi chahiye)(?: .*)?)(?![\p{L}\p{M}])/iu;
+const NOT_STOP_RX = /[?？]|(?<![\p{L}])(?:don'?t|do not|never|non)[\s-]+stop|stop(?:ped|ping)|(?:band|बंद)\s+(?:na|mat|मत|न)\b/iu;
+
+/**
+ * Whether a message is a founder asking for no more messages. A person who writes "Stop please" or
+ * "stop messages 🙏" means it as much as one who writes STOP, so a short message (six words) with a stop
+ * word counts, unless it is a question or says "don't stop". When in doubt we stop: a founder can always
+ * ask for the reminders again, but one we kept writing to will not trust us twice.
+ */
+export function asksToStop(text) {
+  const t = String(text ?? '').normalize('NFC').replace(/[’‘]/g, "'").replace(/\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u200d|\ufe0f/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (STOP_RX.test(t)) return true;
+  return t.length > 0 && t.split(' ').length <= 6 && STOP_WORD_RX.test(t) && !NOT_STOP_RX.test(t);
+}
+
 const WA_PURPOSES = ['deadline_reminders', 'service_updates', 'scheme_alerts', 'marketing'];
 const STATUS_OF = { FIRST_PAUSE: 'PAUSED', SECOND_PAUSE: 'PAUSED', PAUSED: 'PAUSED', UNPAUSE: 'APPROVED', REINSTATED: 'APPROVED' };
 const CONFIRM = {
@@ -73,7 +90,7 @@ export function whatsappHooks(deps) {
       if (!s.granted) continue;
       // the ledger is a hash chain that is never rewritten: it records what kind of reply it was, never the
       // founder's own words (those stay in the inbox, which an erasure can blank); the message id is the proof
-      const said = STOP_RX.test(text) ? 'a stop word' : 'a request to stop';
+      const said = asksToStop(text) ? 'a stop word' : 'a request to stop';
       await ledger.withdraw({ subject: s.entry.subject, channel: 'whatsapp', purpose, address: phone, wording: `Replied with ${said} on WhatsApp.`,
         wordingVersion: 'whatsapp-stop-v1', capturedVia: 'whatsapp_reply', proof: { wamid: msg.id, timestamp: msg.timestamp ?? null }, recordedBy: 'whatsapp_webhook' });
       withdrawn += 1;
@@ -105,7 +122,7 @@ export function whatsappHooks(deps) {
     // a message stored at 'new' was not finished (its first handling threw, so Meta sent it again): redo it
     const existing = await db.collection('inbound').findOne({ idem_key: idem }, { projection: { _id: 1, status: 1 } });
     if (existing && existing.status !== 'new') return 'duplicate';
-    const isStop = STOP_RX.test(text) || (classifyByRules({ text }).label === 'unsubscribe' && classifyByRules({ text }).confidence >= 0.8);
+    const isStop = asksToStop(text) || (classifyByRules({ text }).label === 'unsubscribe' && classifyByRules({ text }).confidence >= 0.8);
     const classification = isStop ? { label: 'unsubscribe', confidence: 1, by: 'rules', model: null, version: 'whatsapp-stop-v1', reasons: ['STOP on WhatsApp'] }
       : await classifyReply({ subject: '', text }, { llm: deps.llm, companyId: person?.company_ids?.[0] ?? null,
         // the sender's WhatsApp profile name and the people the engine knows at the company never reach the AI

@@ -1,8 +1,8 @@
 {
  "meta": {
-  "at": "2026-12-22T06:09:02.512Z",
-  "ist": "2026-12-22 11:39",
-  "seconds": 21.3,
+  "at": "2026-12-22T06:41:35.561Z",
+  "ist": "2026-12-22 12:11",
+  "seconds": 28.1,
   "harnessErrors": [],
   "blocked": []
  },
@@ -29,7 +29,7 @@
   ],
   [
    "6. Docs agree with the code",
-   "248 items checked; 0 mismatch(es)"
+   "256 items checked; 2 mismatch(es)"
   ]
  ],
  "findings": [
@@ -44,6 +44,20 @@
     "71/71 drafts: other links: https://solutionai.in"
    ],
    "why": "templates.js promises \"one link to the company's page and one to unsubscribe\", and the AI prompt says the page link is \"the only link\", yet the signature it must copy word for word holds https://solutionai.in. qc.js deliberately allows it. Harmless in itself, but the promise, the prompt and the code disagree; decide which is meant."
+  },
+  {
+   "severity": 4,
+   "title": "Docs and code disagree",
+   "where": [
+    ".env.example",
+    "docs/HANDOVER.md",
+    "docs/platform-openapi.yaml"
+   ],
+   "failing": [
+    "README.md:13 says 650 total tests; there are 707",
+    "docs/HANDOVER.md:162 says 297 node tests; there are 351"
+   ],
+   "why": "The handover is what the team runs the engine from after 25 November; a variable missing from .env.example is a setting nobody will know to set, and stale test counts make a missing test hard to notice."
   }
  ],
  "results": {
@@ -1330,11 +1344,11 @@
     },
     "missed": {}
    },
-   "seconds": 3.1
+   "seconds": 3.8
   },
   "database": {
    "ok": true,
-   "seconds": 3.3
+   "seconds": 5.9
   },
   "gate": {
    "cases": 39,
@@ -1484,14 +1498,9 @@
       "stop",
       "no_message"
      ],
-     "outcome": "stop",
-     "gate": {
-      "decision": "stop",
-      "code": "opted_out",
-      "reason": "the founder opted out or complained"
-     },
-     "detail": "plan: shortlisted 1, first_touch_queued 1; draft: awaiting_approval",
-     "recipient_basis": "published_under_law",
+     "outcome": "no_message",
+     "gate": null,
+     "detail": "plan: shortlisted 1, first_touch_not_allowed 1",
      "agree": true
     },
     {
@@ -1501,14 +1510,9 @@
       "stop",
       "no_message"
      ],
-     "outcome": "stop",
-     "gate": {
-      "decision": "stop",
-      "code": "opted_out",
-      "reason": "the founder opted out or complained"
-     },
-     "detail": "plan: shortlisted 1, first_touch_queued 1; draft: awaiting_approval",
-     "recipient_basis": "published_under_law",
+     "outcome": "no_message",
+     "gate": null,
+     "detail": "plan: shortlisted 1, first_touch_not_allowed 1",
      "agree": true
     },
     {
@@ -1518,14 +1522,9 @@
       "stop",
       "no_message"
      ],
-     "outcome": "stop",
-     "gate": {
-      "decision": "stop",
-      "code": "replied",
-      "reason": "the founder replied: a person takes over"
-     },
-     "detail": "plan: shortlisted 1, first_touch_queued 1; draft: awaiting_approval",
-     "recipient_basis": "published_under_law",
+     "outcome": "no_message",
+     "gate": null,
+     "detail": "plan: shortlisted 1, first_touch_not_allowed 1",
      "agree": true
     },
     {
@@ -1551,14 +1550,9 @@
       "stop",
       "no_message"
      ],
-     "outcome": "stop",
-     "gate": {
-      "decision": "stop",
-      "code": "bounced",
-      "reason": "an email to this company hard-bounced: find a working address first"
-     },
-     "detail": "plan: shortlisted 1, first_touch_queued 1; draft: awaiting_approval",
-     "recipient_basis": "published_under_law",
+     "outcome": "no_message",
+     "gate": null,
+     "detail": "plan: shortlisted 1, first_touch_not_allowed 1",
      "agree": true
     },
     {
@@ -1636,14 +1630,9 @@
       "stop",
       "no_message"
      ],
-     "outcome": "stop",
-     "gate": {
-      "decision": "stop",
-      "code": "already_sent",
-      "reason": "the first email has already been sent"
-     },
-     "detail": "plan: shortlisted 1, first_touch_queued 1; draft: awaiting_approval",
-     "recipient_basis": "published_under_law",
+     "outcome": "no_message",
+     "gate": null,
+     "detail": "plan: shortlisted 1, first_touch_not_allowed 1",
      "agree": true
     },
     {
@@ -1795,14 +1784,9 @@
       "stop",
       "no_message"
      ],
-     "outcome": "wait",
-     "gate": {
-      "decision": "wait",
-      "code": "rules_unconfirmed",
-      "reason": "the deadline and scheme rules are not yet confirmed by a CA"
-     },
-     "detail": "plan: shortlisted 1, first_touch_queued 1; draft: awaiting_approval",
-     "recipient_basis": "published_under_law",
+     "outcome": "no_message",
+     "gate": null,
+     "detail": "plan: shortlisted 1, waiting_for_rules 1",
      "agree": true
     },
     {
@@ -1936,7 +1920,7 @@
     }
    ],
    "disagreements": [],
-   "seconds": 4.1
+   "seconds": 7.1
   },
   "privacy": {
    "paths": [
@@ -2071,20 +2055,20 @@
    "cfg_used": {
     "llm": true
    },
-   "seconds": 0.6
+   "seconds": 1.1
   },
   "docs": {
-   "items": 248,
-   "problems": 0,
+   "items": 256,
+   "problems": 2,
    "commands": {
-    "checked": 61,
+    "checked": 63,
     "missing": [],
-    "node_commands": 40,
+    "node_commands": 41,
     "python_commands": 12
    },
    "openapi": {
-    "paths": 21,
-    "engine_paths": 18,
+    "paths": 27,
+    "engine_paths": 24,
     "problems": [],
     "undocumented_api_routes": []
    },
@@ -2095,7 +2079,7 @@
     "never_read": [
      {
       "name": "EXPORT_S3_URI",
-      "where": ".env.example:187",
+      "where": ".env.example:188",
       "read_by_ops_only": true
      }
     ]
@@ -2107,9 +2091,9 @@
    },
    "tests": {
     "real": {
-     "node": 300,
+     "node": 351,
      "python": 356,
-     "total": 656,
+     "total": 707,
      "node_how": "static count of test( and it( calls in services/test/*.test.js",
      "python_how": "pytest --collect-only (collects, runs nothing)"
     },
@@ -2119,17 +2103,30 @@
       "total": 650
      },
      {
-      "where": "docs/HANDOVER.md:158",
+      "where": "docs/HANDOVER.md:162",
       "node": 297
      },
      {
-      "where": "docs/HANDOVER.md:159",
+      "where": "docs/HANDOVER.md:163",
       "python": 353
      }
     ],
-    "mismatches": []
+    "mismatches": [
+     {
+      "where": "README.md:13",
+      "what": "total",
+      "quoted": 650,
+      "real": 707
+     },
+     {
+      "where": "docs/HANDOVER.md:162",
+      "what": "node",
+      "quoted": 297,
+      "real": 351
+     }
+    ]
    },
-   "seconds": 4.2
+   "seconds": 5
   },
   "matching": {
    "matching": {
@@ -2300,7 +2297,7 @@
         "name_agreement": "same"
        }
       ],
-      "seconds": 3.5,
+      "seconds": 2,
       "pairs_scored": 20
      },
      "exact_only": {
@@ -3124,7 +3121,7 @@
     ],
     "leaked": []
    },
-   "seconds": 5,
+   "seconds": 4.3,
    "network_blocked": []
   }
  }

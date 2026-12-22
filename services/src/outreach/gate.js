@@ -12,7 +12,8 @@ import { approvedHash } from './messages.js';
  *   5. the sending mailbox is configured, and today is a sending day;
  *   6. the address, its domain and parent domains are not on the suppression list (which fails
  *      closed: an address it cannot read counts as suppressed);
- *   7. the contact budget reserves the company and a unit of the mailbox's daily cap: not a holdout,
+ *   7. for a follow-up or a new need, the mailbox's replies were read in the last 24 hours;
+ *   8. the contact budget reserves the company, the address and a unit of the mailbox's daily cap: not a holdout,
  *      not ineligible, no reply or opt-out, warm-up over, inside the send window, under the caps,
  *      mailbox not paused for bounces or complaints.
  *
@@ -50,7 +51,7 @@ export function nextWindowOpen(now, caps, sendDays) {
 }
 
 /** When to look again after a budget refusal that passes with time. */
-function waitUntil(code, now, caps, sendDays, budget) {
+function waitUntil(code, now, caps, sendDays, budget, mailbox = null) {
   const nextDay = () => nextWindowOpen(new Date(atIst(istParts(new Date(now.getTime() + DAY)).day, '00:00').getTime()), caps, sendDays);
   switch (code) {
     case 'window': return nextWindowOpen(now, caps, sendDays);
@@ -58,7 +59,7 @@ function waitUntil(code, now, caps, sendDays, budget) {
     case 'mailbox_paused':
     case 'too_soon': return nextDay();
     case 'warmup': {
-      const start = atIst(caps.email.warmup_start, '00:00');
+      const start = atIst(budget.warmupStart(mailbox), '00:00');       // the mailbox's own, when it has one
       return nextWindowOpen(new Date(Math.max(now.getTime() + 60_000, start.getTime() + caps.email.warmup_days * DAY)), caps, sendDays);
     }
     case 'busy': return new Date(now.getTime() + Math.min(budget.holdMs, 5 * 60_000));
@@ -67,7 +68,9 @@ function waitUntil(code, now, caps, sendDays, budget) {
 }
 
 export class ComplianceGate {
-  constructor({ cfg, caps, budget, suppression, mailboxes, ledger = null, clock = () => new Date() }) {
+  /** `inboxRead`: async (mailbox) => whether its replies were read lately; null where no real email goes out. */
+  constructor({ cfg, caps, budget, suppression, mailboxes, ledger = null, inboxRead = null, clock = () => new Date() }) {
+    this.inboxRead = inboxRead;
     this.cfg = cfg;
     this.ledger = ledger;
     this.caps = caps;
@@ -118,9 +121,13 @@ export class ComplianceGate {
     const hits = await this.suppression.check({ email: r.address });
     if (hits.length) return stop('suppressed', `the address is on the suppression list (${hits.map((h) => h.reason).join(', ')})`);
 
-    const res = await this.budget.reserve({ lead, kind: message.kind, mailbox: message.mailbox, needId: message.need_id ?? null });
+    // a second message is only polite if we would know about an answer to the first: a "no thanks" may be sitting unread
+    if (message.kind !== 'first_touch' && this.inboxRead && !(await this.inboxRead(message.mailbox))) {
+      return wait('inbox_unread', `${message.mailbox} has not been read in the last 24 hours, so a reply or an opt-out could be missed`, new Date(now.getTime() + 3_600_000));
+    }
+    const res = await this.budget.reserve({ lead, kind: message.kind, mailbox: message.mailbox, needId: message.need_id ?? null, address: r.address });
     if (res.allowed) return { decision: 'send', code: 'ok', reasons: [res.reason], reservation: res.reservation };
-    if (WAIT_CODES.has(res.code)) return wait(res.code, res.reason, res.until ?? waitUntil(res.code, now, this.caps, sendDays, this.budget));
+    if (WAIT_CODES.has(res.code)) return wait(res.code, res.reason, res.until ?? waitUntil(res.code, now, this.caps, sendDays, this.budget, message.mailbox));
     return stop(res.code ?? 'budget', res.reason);
   }
 }

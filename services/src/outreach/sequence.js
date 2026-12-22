@@ -1,3 +1,4 @@
+import { WAIT_CODES } from './budget.js';
 import { SAMPLE_USER, pickForPerson, samplingState } from './sampling.js';
 import { createHash } from 'node:crypto';
 import { DeferError, PermanentError } from '../jobs/worker.js';
@@ -52,21 +53,87 @@ async function firstRecipient(db, company, recipientCfg) {
 const firstTouchKey = (cid, recipient) => (recipient.source === 'company_website' ? `draft:${cid}:first_touch:website` : `draft:${cid}:first_touch`);
 
 /**
+ * A first email that was never sent and never will be, for a reason that has nothing to do with the
+ * company: nobody approved it in time, or its facts went out of date while it waited (the warm-up, the
+ * CA's sign-off). It does not use up the company's one first email: a fresh one may be drafted.
+ */
+export const redraftable = (m) => m.kind === 'first_touch' && (m.status === 'expired' || (m.status === 'blocked' && ['expired', 'stale_facts'].includes(m.gate?.code)));
+
+/** `month` and the `carry` months before it, as 'YYYY-MM'. */
+function monthsBack(month, carry) {
+  const [y, m] = month.split('-').map(Number);
+  return Array.from({ length: carry + 1 }, (_, i) => new Date(Date.UTC(y, m - 1 - i, 1)).toISOString().slice(0, 7));
+}
+
+/**
+ * Queues a draft job. A finished job under the same key does not stand in the way: the draft it made or
+ * skipped is judged by the planner afresh each day, so a company skipped for a passing reason ("no firm
+ * deadline in the window") gets its email once the reason has passed. A job still waiting does.
+ */
+async function queueDraft(queue, live, today, { idemKey, ...job }) {
+  if (live.has(idemKey)) return false;
+  const first = await queue.enqueue({ type: JOB_DRAFT, step: 'draft', idemKey, ...job });
+  const created = first.created || (await queue.enqueue({ type: JOB_DRAFT, step: 'draft', idemKey: `${idemKey}:${today}`, ...job })).created;
+  if (created) live.add(idemKey);
+  return created;
+}
+
+/**
+ * Approved messages that no send job is waiting for: the database failed between the approval and the
+ * queue, the job used up its attempts, or a restored backup did not hold it. Each is queued again; the
+ * gate checks everything afresh, and only one job can move a message to 'sending'.
+ */
+async function requeueApproved({ db, queue, clock }) {
+  const now = clock();
+  let n = 0;
+  const approved = await db.collection('messages').find({ status: 'approved', expires_at: { $gt: now }, updated_at: { $lt: new Date(now.getTime() - 10 * 60_000) } },
+    { projection: { lead_id: 1 } }).toArray();
+  for (const m of approved) {
+    const waiting = await db.collection('jobs').findOne({ type: JOB_SEND, status: { $in: ['pending', 'running'] }, 'payload.message_id': String(m._id) }, { projection: { _id: 1 } });
+    if (waiting) continue;
+    const r = await queue.enqueue({ type: JOB_SEND, idemKey: `send:${m._id}:again:${istDate(now)}`, leadId: m.lead_id ?? null, step: 'send', payload: { message_id: String(m._id) } });
+    if (r.created) n += 1;
+  }
+  return n;
+}
+
+/**
  * Finds what needs drafting today and queues it: a first email for every company on the month's
- * shortlist that can be contacted and has an address, and a follow-up where the first email went
- * out long enough ago. Also expires stale drafts. Returns counts.
+ * shortlist (or an earlier one, shortlist_carry_months back) that can be contacted, has an address and
+ * has not been written to, and a follow-up where the first email went out long enough ago. Nothing is
+ * drafted that could only expire: first emails wait until the CA has confirmed the rules and the
+ * mailbox's warm-up ends within the life of a draft. Companies that share one address (their CA's, say)
+ * take turns. Also expires stale drafts and queues approved emails that lost their send job. Returns counts.
  */
 export async function planOutreach(deps, { month }) {
-  const { db, queue, caps, budget, clock } = deps;
+  const { db, queue, caps, cfg, budget, clock } = deps;
   const store = new MessageStore(db, { clock });
-  const stats = { shortlisted: 0, no_address: 0, suppressed: 0, already_drafted: 0, first_touch_queued: 0, follow_up_queued: 0, follow_up_not_due: 0,
-    new_need_queued: 0, new_need_not_allowed: 0, expired: 0 };
+  const stats = { shortlisted: 0, no_address: 0, suppressed: 0, already_drafted: 0, waiting_for_rules: 0, waiting_for_warmup: 0, address_shared: 0, first_touch_not_allowed: 0,
+    first_touch_queued: 0, follow_up_queued: 0, follow_up_not_due: 0, new_need_queued: 0, new_need_not_allowed: 0, expired: 0, requeued: 0 };
   stats.expired = await store.expireOld();
-  const leads = await leadsCol(db).find({ 'shortlist.month': month, holdout: false, eligible: true, stage: 'shortlisted' }).toArray();
+  stats.requeued = await requeueApproved(deps);
+  const today = istDate(clock());
+  const live = new Set((await db.collection('jobs').find({ type: JOB_DRAFT, status: { $in: ['pending', 'running'] } }, { projection: { idem_key: 1 } }).toArray())
+    .map((j) => j.idem_key.replace(/:\d{4}-\d{2}-\d{2}$/, '')));
+  // an email written in outbox mode reached no one: once real email is on, nothing may follow up on it
+  const really = deps.transport?.kind === 'smtp' ? { 'send.transport': { $ne: 'outbox' } } : {};
+  // the addresses of first emails on their way, so that a second company at one of them waits its turn
+  const inUse = new Map();
+  for (const m of await db.collection('messages').find({ kind: 'first_touch', status: { $in: ['qc_failed', 'awaiting_approval', 'approved', 'sending', 'send_unknown'] }, 'recipient.address': { $type: 'string' } },
+    { projection: { company_id: 1, 'recipient.address': 1 } }).toArray()) inUse.set(budget.addressKey(m.recipient.address), m.company_id);
+  // a draft made today must be able to go out before it expires, with two working days to approve it
+  const usableUntil = new Date(clock().getTime() + Math.max(0, cfg.message_expiry_days - 3) * DAY);
+  const leads = await leadsCol(db).find({ 'shortlist.month': { $in: monthsBack(month, cfg.shortlist_carry_months ?? 0) }, holdout: false, eligible: true, stage: 'shortlisted' })
+    .sort({ 'shortlist.month': -1, 'shortlist.rank': 1 }).toArray();
   for (const lead of leads) {
     stats.shortlisted += 1;
-    if (await db.collection('messages').findOne({ idem_key: MessageStore.idemKey(lead.company_id, 'first_touch') }, { projection: { _id: 1 } })) {
+    const existing = await db.collection('messages').findOne({ idem_key: MessageStore.idemKey(lead.company_id, 'first_touch') }, { projection: { kind: 1, status: 1, 'gate.code': 1 } });
+    if (existing && !redraftable(existing)) {
       stats.already_drafted += 1;
+      continue;
+    }
+    if (lead.needs?.rules_confirmed !== true) {
+      stats.waiting_for_rules += 1;
       continue;
     }
     const company = await db.collection('companies').findOne({ _id: lead.company_id }, { projection: { 'attrs.registered_email': 1, 'attrs.website_email': 1 } });
@@ -80,12 +147,31 @@ export async function planOutreach(deps, { month }) {
       stats.suppressed += 1;
       continue;
     }
-    const r = await queue.enqueue({ type: JOB_DRAFT, idemKey: firstTouchKey(lead.company_id, recipient), leadId: lead._id, step: 'draft',
-      payload: { company_id: lead.company_id, kind: 'first_touch' } });
-    if (r.created) stats.first_touch_queued += 1;
+    const mailbox = mailboxFor(lead.company_id, caps.email.mailbox_ids);
+    if (budget.mailboxCap(usableUntil, mailbox) === 0) {
+      stats.waiting_for_warmup += 1;
+      continue;
+    }
+    const key = budget.addressKey(recipient.address);
+    if ((inUse.get(key) ?? lead.company_id) !== lead.company_id) {
+      stats.address_shared += 1;
+      continue;
+    }
+    const ok = await budget.check({ lead, kind: 'first_touch', mailbox, address: recipient.address, stage: 'draft' });
+    if (ok.code === 'address_busy') {
+      stats.address_shared += 1;
+      continue;
+    }
+    if (!ok.allowed && !WAIT_CODES.has(ok.code)) {        // a passing reason (a paused mailbox, today's cap) is the gate's to wait out
+      stats.first_touch_not_allowed += 1;
+      continue;
+    }
+    inUse.set(key, lead.company_id);
+    if (await queueDraft(queue, live, today, { idemKey: firstTouchKey(lead.company_id, recipient), leadId: lead._id,
+      payload: { company_id: lead.company_id, kind: 'first_touch' } })) stats.first_touch_queued += 1;
   }
   const now = clock();
-  const firsts = await db.collection('messages').find({ kind: 'first_touch', status: 'sent',
+  const firsts = await db.collection('messages').find({ kind: 'first_touch', status: 'sent', ...really,
     'send.at': { $lte: new Date(now.getTime() - caps.contact_budget.follow_up_after_days * DAY) } }).toArray();
   for (const first of firsts) {
     if (await db.collection('messages').findOne({ idem_key: MessageStore.idemKey(first.company_id, 'follow_up') }, { projection: { _id: 1 } })) continue;
@@ -95,14 +181,13 @@ export async function planOutreach(deps, { month }) {
       stats.follow_up_not_due += 1;
       continue;
     }
-    const r = await queue.enqueue({ type: JOB_DRAFT, idemKey: `draft:${first.company_id}:follow_up`, leadId: lead?._id ?? null, step: 'draft',
-      payload: { company_id: first.company_id, kind: 'follow_up' } });
-    if (r.created) stats.follow_up_queued += 1;
+    if (await queueDraft(queue, live, today, { idemKey: `draft:${first.company_id}:follow_up`, leadId: lead?._id ?? null,
+      payload: { company_id: first.company_id, kind: 'follow_up' } })) stats.follow_up_queued += 1;
   }
   // new needs: companies contacted before, whose confirmed needs now include one no message has mentioned
   const contacted = await leadsCol(db).find({ stage: 'contacted', holdout: false, eligible: true, 'needs.rules_confirmed': true }).toArray();
   for (const lead of contacted) {
-    const first = await db.collection('messages').findOne({ idem_key: MessageStore.idemKey(lead.company_id, 'first_touch'), status: 'sent' });
+    const first = await db.collection('messages').findOne({ idem_key: MessageStore.idemKey(lead.company_id, 'first_touch'), status: 'sent', ...really });
     if (!first) continue;
     const need = await newNeedFor(db, lead, deps.cfg, clock());
     if (!need) continue;
@@ -111,9 +196,8 @@ export async function planOutreach(deps, { month }) {
       stats.new_need_not_allowed += 1;
       continue;
     }
-    const r = await queue.enqueue({ type: JOB_DRAFT, idemKey: `draft:${lead.company_id}:new_need:${need.id}`, leadId: lead._id, step: 'draft',
-      payload: { company_id: lead.company_id, kind: 'new_need', need_id: need.id } });
-    if (r.created) stats.new_need_queued += 1;
+    if (await queueDraft(queue, live, today, { idemKey: `draft:${lead.company_id}:new_need:${need.id}`, leadId: lead._id,
+      payload: { company_id: lead.company_id, kind: 'new_need', need_id: need.id } })) stats.new_need_queued += 1;
   }
   return stats;
 }
@@ -161,7 +245,8 @@ export function outreachHandlers(deps) {
   async function draftStep(job) {
     const { company_id: cid, kind } = job.payload;
     const idem = MessageStore.idemKey(cid, kind, kind === 'new_need' ? job.payload.need_id : null);
-    if (await db.collection('messages').findOne({ idem_key: idem }, { projection: { _id: 1 } })) return { skipped: 'already drafted' };
+    const old = await db.collection('messages').findOne({ idem_key: idem });
+    if (old && !redraftable(old)) return { skipped: 'already drafted' };
     const [company, lead] = await Promise.all([db.collection('companies').findOne({ _id: cid }), leadsCol(db).findOne({ company_id: cid })]);
     if (!company || !lead) return { skipped: 'no company or lead' };
     if (lead.holdout || lead.eligible === false) return { skipped: 'holdout or not eligible' };
@@ -219,6 +304,7 @@ export function outreachHandlers(deps) {
       kind, language, sender: { name: mb.name ?? deps.org.name, title: mb.title ?? null }, companyId: cid, leadId: lead._id, names: await knownNames(db, cid),
       firstSubject: first?.draft?.subject ?? null, firstSentOn: first?.send?.at ? istDate(first.send.at) : null,
     });
+    if (old && !(await store.retire(old))) return { skipped: 'already drafted' };
     const r = await store.create({
       companyId: cid, leadId: lead._id, kind, language, recipient, mailbox,
       evidence: { version: pack.version, hash, pack }, draft, needId: kind === 'new_need' ? job.payload.need_id : null,
@@ -256,6 +342,16 @@ export function outreachHandlers(deps) {
       return { status: 'send_unknown' };
     }
     if (msg.status !== 'approved') return { skipped: `message is ${msg.status}` };
+    // outside a laptop, a demonstration and staging, "outbox" means sending is switched off: an approved
+    // email waits. Writing it to a file and calling it sent would use up the company's one first email.
+    if (deps.holdOutbox) throw new DeferError('real sending is switched off (OUTREACH_TRANSPORT=outbox): the approved email waits', new Date(clock().getTime() + 3_600_000));
+    if (msg.kind !== 'first_touch' && deps.transport.kind === 'smtp') {
+      const first = await db.collection('messages').findOne({ idem_key: MessageStore.idemKey(msg.company_id, 'first_touch') }, { projection: { 'send.transport': 1 } });
+      if (first?.send?.transport === 'outbox') {
+        await store.move(msg._id, 'approved', 'blocked', { note: 'the first email was only written to the outbox: there is nothing to follow up on' });
+        return { status: 'blocked', code: 'first_not_sent' };
+      }
+    }
     const lead = await leadsCol(db).findOne({ company_id: msg.company_id });
     const verdict = await deps.gate.check({ message: msg, lead });
     const gateDoc = { at: clock(), decision: verdict.decision, code: verdict.code, reasons: verdict.reasons, until: verdict.until ?? null };
@@ -271,7 +367,8 @@ export function outreachHandlers(deps) {
     let handedOver = false;
     try {
       if (signal?.aborted) throw signal.reason;
-      const sending = await store.move(msg._id, 'approved', 'sending', { set: { gate: gateDoc } });
+      const addressKey = deps.budget.addressKey(msg.recipient.address);
+      const sending = await store.move(msg._id, 'approved', 'sending', { set: { gate: gateDoc, address_key: addressKey } });
       if (!sending) {
         await deps.budget.release(reservation, { sent: false });
         return { skipped: 'the message changed while the gate ran' };
@@ -302,7 +399,7 @@ export function outreachHandlers(deps) {
       await db.collection('activities').insertOne({
         at: now, type: 'sent', channel: 'email', company_id: msg.company_id, lead_id: msg.lead_id, campaign: `outreach:${msg.kind}`,
         template_version: msg.draft.prompt_version ?? null, model_version: msg.draft.model ?? null, holdout: false, idem_key: `sent:${msg._id}`,
-        data: { kind: msg.kind, mailbox: msg.mailbox, message_id: msg._id, email_message_id: email.messageId, transport: result.transport,
+        data: { kind: msg.kind, mailbox: msg.mailbox, message_id: msg._id, email_message_id: email.messageId, transport: result.transport, address_key: addressKey,
           ...(msg.need_id ? { need_id: msg.need_id } : {}) },
       });
       await store.move(msg._id, 'sending', 'sent', { set: { send: { at: now, message_id: email.messageId, transport: result.transport, response: result.response } } });

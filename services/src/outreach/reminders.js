@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { ObjectId } from 'mongodb';
+import { contactKey } from '../consent/ledger.js';
 import { DeferError } from '../jobs/worker.js';
 import { formatDate, displayName, istDate } from './evidence.js';
 import { Meter, istMonth } from './meter.js';
@@ -26,8 +28,14 @@ import { templateApproved } from './whatsapp.js';
  * Each job sends at most once, however often it is run (a worker that dies after sending, a lost
  * lock, a failed write): a job whose 'sent' activity exists is done; the job is marked
  * send_started_at just before the send, and a run that finds the mark without the activity (an
- * earlier run stopped between sending and recording) does not send again. A send that fails clears
- * the mark, so the retry may send. The platform's notify call carries the job's idempotency key too.
+ * earlier run stopped between sending and recording) does not send again. A send that certainly did not
+ * go out (Meta refused it, no connection was made) clears the mark, so the retry may send; one that may
+ * have gone out (a timeout) is noted on the timeline and never repeated. The platform's notify call
+ * carries the job's idempotency key, so repeating that one is safe.
+ *
+ * A person is their number or address, not their record: a founder who claimed twice, or for two
+ * companies, gets each reminder once and one monthly limit. While a WhatsApp reply from them waits for a
+ * person, reminders to that number wait too.
  */
 
 export const JOB_REMINDER = 'reminder.send';
@@ -35,6 +43,8 @@ export const JOB_WA_CONFIRM = 'whatsapp.confirm';
 export const JOB_SCHEME = 'scheme.alert';
 const SCHEME_OK = new Set(['eligible', 'check_required']);
 const DAY = 86_400_000;
+/** How long an unanswered WhatsApp reply holds back the next reminder; one that reads like "stop" holds it until a person decides. */
+const REPLY_HOLD_DAYS = 3;
 const FIRM = new Set(['due_soon', 'upcoming']);
 
 const istMinute = (at) => {
@@ -93,7 +103,7 @@ export async function planReminders(deps) {
           const days = Math.round((Date.parse(`${d.due}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / DAY);
           if (!cfg.reminders.days_before.includes(days)) continue;
           const r = await queue.enqueue({
-            type: JOB_REMINDER, idemKey: `reminder:${cid}:${person._id}:${contact.channel}:${d.id}:${d.due}:${days}`, leadId: lead._id, step: 'reminder',
+            type: JOB_REMINDER, idemKey: `reminder:${cid}:${contactKey(ledger.secret, contact.channel, contact.address)}:${contact.channel}:${d.id}:${d.due}:${days}`, leadId: lead._id, step: 'reminder',
             payload: { company_id: cid, person_id: String(person._id), channel: contact.channel, deadline_id: d.id, due: d.due },
           });
           if (r.created) stats.queued += 1;
@@ -158,8 +168,47 @@ export function reminderHandlers(deps) {
     return done ? { status: 'sent', note: 'sent by an earlier run of this job' } : null;
   }
 
-  /** Runs `send` once per job: see the note at the top. `send` returns the provider's answer. */
-  async function sendOnce(job, send) {
+  /**
+   * One reminder at a time to a number or address, so that two workers cannot both count "five sent"
+   * and send the sixth and the seventh. `fn` gets the contact's keyed hash.
+   */
+  async function oneAtATime(channel, address, fn) {
+    const key = contactKey(ledger.secret, channel, address);
+    const locks = db.collection('locks');
+    const _id = `contact:${key}`;
+    const holder = randomUUID();
+    const now = clock();
+    const busy = () => new DeferError('another message to this person is being sent', new Date(clock().getTime() + 30_000));
+    try {
+      const r = await locks.findOneAndUpdate({ _id, $or: [{ holder: null }, { held_until: { $lt: now } }] },
+        { $set: { holder, held_until: new Date(now.getTime() + 5 * 60_000), updated_at: now } }, { upsert: true, returnDocument: 'after' });
+      if (r?.holder !== holder) throw busy();
+    } catch (err) {
+      if (err?.code === 11000) throw busy();
+      throw err;
+    }
+    try {
+      return await fn(key);
+    } finally {
+      await locks.updateOne({ _id, holder }, { $set: { holder: null, held_until: null, updated_at: clock() } });
+    }
+  }
+
+  /** What went to this person in the last 30 days (by their keyed hash; older records by their id). */
+  const recentTo = (key, person, channel, kind) => db.collection('activities').countDocuments({ type: 'sent', channel, 'data.kind': kind,
+    $or: [{ 'data.contact_key': key }, { 'data.person_id': person._id }], at: { $gte: new Date(clock().getTime() - 30 * DAY) } });
+
+  /** A WhatsApp reply from this number that nobody has dealt with yet holds the next message back. */
+  async function replyWaiting(phone) {
+    const r = await db.collection('inbound').find({ channel: 'whatsapp', 'from.address': phone, status: { $in: ['new', 'needs_person'] } }).sort({ received_at: -1 }).limit(20).toArray();
+    return r.some((m) => m.label === 'unsubscribe' || clock() - m.received_at < REPLY_HOLD_DAYS * DAY);
+  }
+
+  /**
+   * Runs `send` once per job: see the note at the top. `send` returns the provider's answer.
+   * `repeatable`: the receiver itself refuses a repeat (the platform's idempotency key).
+   */
+  async function sendOnce(job, send, { repeatable = false } = {}) {
     const marked = await db.collection('jobs').updateOne({ _id: job._id, send_started_at: null }, { $set: { send_started_at: clock() } });
     if (marked.modifiedCount !== 1) {
       return { skipped: 'an earlier run started sending this and stopped before recording it, so it is not sent again (check the provider\'s log)' };
@@ -168,8 +217,13 @@ export function reminderHandlers(deps) {
     try {
       result = await send();
     } catch (err) {
-      await db.collection('jobs').updateOne({ _id: job._id }, { $unset: { send_started_at: '' } });
-      throw err;
+      if (repeatable || err?.notSent || err?.name === 'DeferError') {
+        await db.collection('jobs').updateOne({ _id: job._id }, { $unset: { send_started_at: '' } });
+        throw err;
+      }
+      await recordSent({ at: clock(), type: 'note', channel: 'whatsapp', company_id: job.payload.company_id, lead_id: job.lead_id ?? null, holdout: false,
+        idem_key: `unknown:${job.idem_key}`, data: { kind: 'send_unknown', job: job.type, why: String(err?.message ?? err).slice(0, 200) } });
+      return { skipped: `it may or may not have been delivered (${String(err?.message ?? err).slice(0, 200)}), so it is not sent again` };
     }
     if (result?.dry_run) await db.collection('jobs').updateOne({ _id: job._id }, { $unset: { send_started_at: '' } });
     return result;
@@ -186,7 +240,7 @@ export function reminderHandlers(deps) {
 
   async function sendWhatsApp({ name, language, to, bodyParams, buttonSuffix }) {
     if (whatsapp.configured && !(await templateApproved(db, name, language))) {
-      throw new DeferError(`template ${name} (${language}) is not approved by Meta (run whatsapp:templates --sync)`, new Date(clock().getTime() + DAY));
+      throw new DeferError(`template ${name} (${language}) is not approved by Meta as a utility message (run whatsapp:templates --sync)`, new Date(clock().getTime() + DAY));
     }
     const month = istMonth(clock());
     const price = cfg.whatsapp.utility_price_paise ?? 15;
@@ -196,7 +250,7 @@ export function reminderHandlers(deps) {
     try {
       return await whatsapp.sendTemplate({ to, name, language, bodyParams, buttonSuffix });
     } catch (err) {
-      if (whatsapp.configured) await meter.settle({ meter: 'whatsapp_paise', period: month, reserved: price, actual: 0 });
+      if (whatsapp.configured && err?.notSent) await meter.settle({ meter: 'whatsapp_paise', period: month, reserved: price, actual: 0 });
       throw err;
     }
   }
@@ -214,12 +268,16 @@ export function reminderHandlers(deps) {
     const { person, contact } = await contactOf(pid, channel);
     const why = await blocked({ channel, contact, purpose: 'deadline_reminders' });
     if (why) return { skipped: why };
-    const recent = await db.collection('activities').countDocuments({ type: 'sent', channel, 'data.kind': 'reminder', 'data.person_id': person._id,
-      at: { $gte: new Date(clock().getTime() - 30 * DAY) } });
+    return oneAtATime(channel, contact.address, (key) => remind(job, { cid, channel, did, due, lead, d, person, contact, key }));
+  }
+
+  async function remind(job, { cid, channel, did, due, lead, d, person, contact, key }) {
+    const recent = await recentTo(key, person, channel, 'reminder');
     if (recent >= cfg.reminders.max_per_30_days) return { skipped: `already ${recent} reminders in 30 days` };
     if (channel === 'whatsapp') {
       const ready = nextWhatsAppWindow(clock(), cfg);
       if (ready > clock()) throw new DeferError('outside WhatsApp hours', ready);
+      if (await replyWaiting(contact.address)) throw new DeferError('their WhatsApp reply is waiting for a person', new Date(clock().getTime() + 6 * 3_600_000));
     }
     const company = await db.collection('companies').findOne({ _id: cid });
     const name = displayName(company);
@@ -232,11 +290,11 @@ export function reminderHandlers(deps) {
         bodyParams: [name, deadline, formatDate(due, lang)], buttonSuffix: pageToken })
       : platform.notify({ channel: 'email', to: contact.address, type: 'deadline_reminder', idempotency_key: job.idem_key, company: { id: cid, name },
         title: `${name}: ${d.title} is due by ${formatDate(due, 'en')}`, deadline: { id: d.id, title: d.title, form: d.form ?? null, due, law: d.law ?? null },
-        link: `${deps.publicBaseUrl.replace(/\/+$/, '')}/c/${pageToken}` })));
+        link: `${deps.publicBaseUrl.replace(/\/+$/, '')}/c/${pageToken}` })), { repeatable: channel !== 'whatsapp' });
     if (result.skipped) return result;
     if (result.dry_run) return { status: 'dry_run' };
     await recordSent({ at: clock(), type: 'sent', channel, company_id: cid, lead_id: lead._id, campaign: 'reminder', holdout: false,
-      idem_key: `sent:${job.idem_key}`, data: { kind: 'reminder', person_id: person._id, deadline_id: did, due, language: lang, provider_id: result.id ?? null } });
+      idem_key: `sent:${job.idem_key}`, data: { kind: 'reminder', person_id: person._id, contact_key: key, deadline_id: did, due, language: lang, provider_id: result.id ?? null } });
     return { status: 'sent' };
   }
 
@@ -273,8 +331,11 @@ export function reminderHandlers(deps) {
     if (why) return { skipped: why };
     // not time-bound like a deadline: an alert waits for the platform's mail rather than being dropped
     if (!platform.canNotify) throw new DeferError('the platform notify endpoint is not configured yet', new Date(clock().getTime() + DAY));
-    const recent = await db.collection('activities').countDocuments({ type: 'sent', channel: 'email', 'data.kind': 'scheme_alert', 'data.person_id': person._id,
-      at: { $gte: new Date(clock().getTime() - 30 * DAY) } });
+    return oneAtATime('email', contact.address, (key) => alertScheme(job, { cid, sid, lead, s, person, contact, key }));
+  }
+
+  async function alertScheme(job, { cid, sid, lead, s, person, contact, key }) {
+    const recent = await recentTo(key, person, 'email', 'scheme_alert');
     if (recent >= (cfg.reminders.scheme_alerts_per_30_days ?? 2)) throw new DeferError(`already ${recent} scheme alerts in 30 days`, new Date(clock().getTime() + 7 * DAY));
     const company = await db.collection('companies').findOne({ _id: cid });
     const name = displayName(company);
@@ -282,10 +343,10 @@ export function reminderHandlers(deps) {
     const result = await sendOnce(job, () => platform.notify({ channel: 'email', to: contact.address, type: 'scheme_alert', idempotency_key: job.idem_key,
       company: { id: cid, name }, title: `${name} may qualify for ${s.name}`,
       scheme: { id: sid, name: s.name, verdict: s.verdict, benefit: s.benefit ?? null, to_check: s.missing ?? [], source_url: s.source_url ?? null },
-      link: `${deps.publicBaseUrl.replace(/\/+$/, '')}/c/${pageToken}` }));
+      link: `${deps.publicBaseUrl.replace(/\/+$/, '')}/c/${pageToken}` }), { repeatable: true });
     if (result.skipped) return result;
     await recordSent({ at: clock(), type: 'sent', channel: 'email', company_id: cid, lead_id: lead._id, campaign: 'scheme_alert', holdout: false,
-      idem_key: `sent:${job.idem_key}`, data: { kind: 'scheme_alert', person_id: person._id, scheme_id: sid, provider_id: result.id ?? null } });
+      idem_key: `sent:${job.idem_key}`, data: { kind: 'scheme_alert', person_id: person._id, contact_key: key, scheme_id: sid, provider_id: result.id ?? null } });
     return { status: 'sent' };
   }
 

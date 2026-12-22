@@ -2,6 +2,7 @@ import { ObjectId } from 'mongodb';
 import { maskEmail } from './queries.js';
 import { NEXT_STEP } from '../inbound/classify.js';
 import { decideInbound } from '../inbound/process.js';
+import { callNeedsPerson, callsWaiting } from '../voice/calls.js';
 
 /**
  * The Admin inbox and the calls list (design 7.9): replies the engine has read from the mailboxes,
@@ -88,19 +89,21 @@ export async function decideInboundRequest(db, { id, label, handled, note, user,
 
 // ---- calls ---------------------------------------------------------------------------------------
 
-const needsPerson = (c) => !c.handled?.at && (['blocked', 'failed', 'unknown'].includes(c.status) || ['interested', 'wants_person', 'call_later'].includes(c.outcome));
+/** Why a call is on the list, when the call itself does not say. */
+const callReason = (c, waiting) => c.gate?.code !== 'ok' && c.gate?.reasons?.length ? c.gate.reasons.join('; ') : c.failure_reason
+  ?? (c.unreached ? `no answer after ${c.attempt} attempts: a person should try` : waiting && ['placed', 'placing'].includes(c.status) ? 'no report came back from the voice provider: check its dashboard' : c.gate?.reasons?.join('; ') ?? null);
 
-export async function callsList(db, { limit = 100 } = {}) {
+export async function callsList(db, { limit = 100, clock = () => new Date() } = {}) {
+  const now = clock();
   const [open, recent] = await Promise.all([
-    db.collection('calls').find({ $or: [{ status: { $in: ['blocked', 'failed', 'unknown'] } }, { outcome: { $in: ['interested', 'wants_person', 'call_later'] } }],
-      'handled.at': { $exists: false } }).sort({ updated_at: 1 }).limit(limit).toArray(),
+    db.collection('calls').find(callsWaiting(now)).sort({ updated_at: 1 }).limit(limit).toArray(),
     db.collection('calls').find({}).sort({ updated_at: -1 }).limit(40).toArray(),
   ]);
   const n = await names(db, [...open, ...recent].map((c) => c.company_id));
   const row = (c) => ({
     id: String(c._id), company_id: c.company_id, company_name: n.get(c.company_id) ?? c.company_id, status: c.status, outcome: c.outcome, attempt: c.attempt,
     slot: c.slot, language: c.language, placed_at: c.placed_at, ended_at: c.ended_at, duration_s: c.duration_s, cost_paise: c.cost_paise,
-    reason: c.gate?.reasons?.join('; ') ?? c.failure_reason ?? null, needs_person: needsPerson(c), handled: c.handled ?? null, updated_at: c.updated_at,
+    reason: callReason(c, callNeedsPerson(c, now)), needs_person: callNeedsPerson(c, now), handled: c.handled ?? null, updated_at: c.updated_at,
   });
   return { open: open.map(row), recent: recent.map(row) };
 }
@@ -119,7 +122,7 @@ export async function callDetail(db, id, { user, clock = () => new Date() } = {}
     id: String(c._id), company_id: c.company_id, company_name: n.get(c.company_id) ?? c.company_id, status: c.status, outcome: c.outcome, attempt: c.attempt,
     slot: c.slot, language: c.language, placed_at: c.placed_at, ended_at: c.ended_at, duration_s: c.duration_s, cost_paise: c.cost_paise,
     gate: c.gate, failure_reason: c.failure_reason, script_version: c.script_version, history: c.history ?? [], handled: c.handled ?? null,
-    needs_person: needsPerson(c),
+    needs_person: callNeedsPerson(c, clock()),
     to: canSee(user) ? c.to : null, person: person ? { name: person.name, role: person.role ?? null } : null,
     transcript: canSee(user) ? c.transcript ?? [] : null,
   };

@@ -26,6 +26,8 @@
     "second_wave_after_days": 14
   },
   "message_expiry_days": 14,
+  "shortlist_carry_months": 2,
+  "_shortlist_carry_months": "A company shortlisted this many months ago and never written to (the warm-up, the CA's sign-off, an address shared with another company, nobody approved in time) still gets its first email.",
   "send_days_ist": ["Mon", "Tue", "Wed", "Thu", "Fri"],
   "evidence": {
     "_comment": "What a message may mention. Only firm obligations (never conditional or ongoing ones), upcoming within deadline_window_days or due within the last past_window_days, and schemes whose verdict is eligible or check_required.",

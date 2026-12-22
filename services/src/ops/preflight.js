@@ -7,6 +7,7 @@ import { ConsentLedger } from '../consent/ledger.js';
 import { readAnchors } from '../consent/anchor.js';
 import { schemaState } from '../db/migrate.js';
 import { ContactBudget } from '../outreach/budget.js';
+import { rehearsal } from '../outreach/index.js';
 import { verifySmtp } from '../outreach/smtp.js';
 import { ImapClient } from '../inbound/imap.js';
 import { istMonth } from '../outreach/meter.js';
@@ -141,7 +142,10 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
 
   // ---- email ------------------------------------------------------------------------------------------
   const transport = deps.transport.kind;
-  add(transport === 'smtp' ? ok('email', 'transport', 'smtp: emails really go out') : warn('email', 'transport', 'outbox: emails are written to files, nothing is sent', 'OUTREACH_TRANSPORT=smtp once everything else passes'));
+  const rehearsed = await db.collection('messages').countDocuments({ 'send.transport': { $in: ['outbox', 'demo'] } });
+  if (rehearsed && !rehearsal(cfg)) add(fail('email', 'rehearsal emails', `${rehearsed} email(s) in ${cfg.dbName} count as sent but were only written to files: those companies would never get a first email`,
+    'this database was used for a rehearsal: go live on a fresh one (LEAD_DB), filled by the same ingest commands'));
+  add(transport === 'smtp' ? ok('email', 'transport', 'smtp: emails really go out') : warn('email', 'transport', 'outbox: sending is off, approved emails wait', 'OUTREACH_TRANSPORT=smtp once everything else passes'));
   const budget = new ContactBudget(db, cfg.caps, { clock });
   const day = budget.warmupDay(now);
   add(day > cfg.caps.email.warmup_days ? ok('email', 'warm-up', `over (day ${day}); ${budget.mailboxCap(now)} emails a day per mailbox`)

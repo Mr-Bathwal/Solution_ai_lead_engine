@@ -99,12 +99,13 @@ To make the engine's own secrets (everything above that is not an outside accoun
 | A mailbox is **paused for bounces** | more than 2% hard bounces in 30 days | Nothing is sent from it until the rate falls. Look at the bounced addresses on the Inbox's Recent list: usually stale registered emails. Do not raise the limit. |
 | A mailbox is **paused for complaints** | more than 0.1% | Stop and read the complaint. Check the last emails' wording with the approver; the pause lifts only as the 30-day window moves on. |
 | **A WhatsApp template is paused** or its quality is red | Meta paused it | Its reminders stop by themselves. Read Meta's reason in WhatsApp Manager, fix the template, resubmit, `--sync`. |
+| **Jobs failed for good** | a job used up its attempts (about 14 hours) | `node src/cli.js jobs` lists them with the reason. Repair the cause, then `node src/cli.js jobs:retry <id or type>`. Approved emails need nothing: the morning plan queues them again. |
 | **Jobs overdue** | the worker is not running | `systemctl status leadengine-worker`, then the log. Jobs resume where they stopped; nothing is sent twice. |
 | **Check the mailbox** on a message | a send was interrupted | Look in that mailbox's Sent folder and press "It was sent" or "It was not sent" on the message's page. |
 | **The nightly failed** or is stale | a step or the whole batch failed | `/var/log/leadengine/nightly.log`. Each step can be re-run alone (`leadengine kb build`, `enrich run`, `need run`). |
-| **The consent ledger does not verify** | someone changed or removed consent records | Stop sending (`OUTREACH_TRANSPORT=outbox`), keep the anchor file safe, and tell Gourav and Sujas the same day. |
+| **The consent ledger does not verify** | someone changed or removed consent records | Stop sending (`OUTREACH_TRANSPORT=outbox`, then restart the worker: approved emails wait), keep the anchor file safe, and tell Gourav and Sujas the same day. |
 | **A founder asks how we got their email** | — | It is the company's registered email, published in the MCA register under the Companies Act. Offer to stop at once, and suppress it. |
-| **An erasure request** | DPDP | `node src/cli.js erase email <address> --by <you>` (and `erase phone <number>`), with an admin `MONGODB_URI`. If it names a company (the address was its registered email), finish with `leadengine privacy erase-raw <CIN>`. If they are named as a founder on a portal, also run `leadengine privacy erase-name "<their name>" --apply`. Reply that it is done. Only a keyed hash stays, so we never contact them again. |
+| **An erasure request** | DPDP | `node src/cli.js erase email <address> --by <you>` (and `erase phone <number>`), with an admin `MONGODB_URI`. It lists any other address or number the same person left us: erase those too. If it names a company (the address was its registered email), finish with `leadengine privacy erase-raw <CIN>`. If they are a founder on a portal or a director in the data we bought, also run `leadengine privacy erase-name "<their name>" --apply` (the admin `MONGODB_URI` again). Reply that it is done. Only a keyed hash stays, so we never contact them again. |
 | **"I unsubscribed by mistake"** | the unsubscribe page promises a person will put it right | `node src/cli.js unsuppress email <address> --by <you> --note "<their words, and the date>"`, with an admin `MONGODB_URI`. It never lifts an erasure request, a complaint or a hard bounce, and it does not restart cold email: it lets through what they then ask for (reminders, a call back). |
 | **A founder replied STOP on WhatsApp** | — | Nothing to do: the engine withdrew the consent and confirmed it. It shows as handled in the Inbox. |
 | **DLT approval is late** | — | Leave voice off. Founders who ask for a call are listed on the Calls page; a person calls them. |
@@ -114,16 +115,19 @@ To make the engine's own secrets (everything above that is not an outside accoun
 
 ### The database is lost or damaged
 
-The engine keeps its own backups (`ops/backup.js`): everything every night at 04:15, and every hour what can never be rebuilt (consents, the do-not-contact list, the audit log, people, emails, replies, calls, match decisions, exports). Both are on the server in `data/backups/` and in S3 (`BACKUP_S3_URI`) for 35 days.
+The engine keeps its own backups (`ops/backup.js`): everything every night at 04:15, and every hour what can never be rebuilt (consents, the do-not-contact list, the audit log, people, emails, replies, calls, jobs, match decisions, exports). Both are on the server in `data/backups/` and in S3 (`BACKUP_S3_URI`) for 35 days.
 
-1. **Stop sending.** Set `OUTREACH_TRANSPORT=outbox` and stop the worker: `sudo systemctl stop leadengine-worker`.
+1. **Stop the worker:** `sudo systemctl stop leadengine-worker`. Nothing is sent, and no reminder or call goes out, while it is stopped.
 2. **Pick the newest good backup.** The newest full one, and the newest critical one after it. If the server is gone: `aws s3 sync <BACKUP_S3_URI>/<folder> data/backups/<folder>`.
 3. **Restore into a new database**, never over the old one. Restoring creates collections and writes past the validators, so it needs the admin connection string, not the application user's:
    ```bash
-   MONGODB_URI='<admin uri>' node src/cli.js restore data/backups/<full folder> --into solutionai_leads_r1
+   MONGODB_URI='<admin uri>' node src/cli.js restore data/backups/<full folder> --then data/backups/<critical folder> --into solutionai_leads_r1
    ```
-   It checks every file against its checksum, then the counts and the consent ledger's hash chain, and says `"ok": true` or refuses. The application role is per database: run `MONGODB_URI='<admin uri>' LEAD_DB=solutionai_leads_r1 node src/cli.js migrate --role` before switching, and grant `lead_engine_app` the role on the new database (`ops/mongodb-access.md`).
-4. **Bring the hourly records forward**, if the critical backup is newer than the full one: restore it into a second new database and copy its collections over the first, or ask Gourav to do it (it is a few commands in `mongosh`).
+   `--then` takes the hourly collections from the newer critical backup; leave it out if the full one is the newest. The command checks every file against its checksum, then the counts and the consent ledger's hash chain, and says `"ok": true` or refuses. The application role is per database: run `MONGODB_URI='<admin uri>' LEAD_DB=solutionai_leads_r1 node src/cli.js migrate --role` before switching, and grant `lead_engine_app` the role on the new database (`ops/mongodb-access.md`).
+4. **Look at what it held back.** The backup does not know what was sent after it was taken, so nothing restored goes out by itself, and the command prints a `held` list:
+   - *approved emails* are back in the approval queue. Look in each mailbox's Sent folder for anything after the backup's time: reject what already went out, approve the rest again;
+   - *interrupted emails* are on the Approvals page under "Check the mailbox";
+   - *reminders and calls that were due* are cancelled and listed. A person makes the calls. A reminder can be left: the next one for that deadline still goes.
 5. **Check it:** `LEAD_DB=solutionai_leads_r1 node src/cli.js ledger:verify` (it also checks the ledger against `LEDGER_ANCHOR_FILE`, which lives outside the database), then `preflight`.
 6. **Switch:** set `LEAD_DB=solutionai_leads_r1` in Parameter Store, run `env_from_ssm.sh`, restart the three services.
 7. **What may be missing:** anything after the last hourly backup. Opt-outs made in that hour come back as replies or complaints: suppress them by hand (`node src/cli.js suppress email <address> --reason unsubscribe`). An erasure made after the backup was taken must be run again; the audit log of the lost database is gone, so keep a note of every erasure request in the privacy inbox as well.

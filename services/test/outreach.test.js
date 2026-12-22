@@ -70,7 +70,7 @@ const leadDoc = (over = {}) => ({
 
 function setup(envOver = {}, opts = {}) {
   const cfg = loadConfig({
-    CONTACT_KEY_SECRET: TEST_SECRET, PUBLIC_BASE_URL: 'https://pages.example.in', PAGE_SECRET: 'p'.repeat(40), OUTBOX_DIR: outbox,
+    CONTACT_KEY_SECRET: TEST_SECRET, LEADENGINE_ENV: 'test', PUBLIC_BASE_URL: 'https://pages.example.in', PAGE_SECRET: 'p'.repeat(40), OUTBOX_DIR: outbox,
     MAILBOX_1_ADDRESS: 'gourav@outreach.example.in', MAILBOX_1_NAME: 'Gourav B', MAILBOX_1_TITLE: 'Founder office',
     MAILBOX_2_ADDRESS: 'sujas@outreach.example.in', MAILBOX_2_NAME: 'Sujas C', ...envOver,
   });
@@ -389,8 +389,10 @@ describe('the sequence: draft, approval, gate, send', () => {
 
   test('the gate waits for the CA, the send window and the warm-up, and stops for suppression or a changed text', async () => {
     const { o } = setup();
-    await db.collection('leads').updateOne({ company_id: CID }, { $set: { 'needs.rules_confirmed': false } });
     const msg = await draftAndApprove(o);
+    // the CA takes the confirmation back (a rule changed) after the email was approved
+    await db.collection('leads').updateOne({ company_id: CID }, { $set: { 'needs.rules_confirmed': false } });
+    await db.collection('messages').updateOne({ _id: msg._id }, { $set: { 'evidence.pack.rules.confirmed': false } });
     let job = await claimJob(o, JOB_SEND);
     await assert.rejects(o.handlers[JOB_SEND](job), (e) => e instanceof DeferError && /CA/.test(e.message));
     // through the worker, waiting does not use up an attempt

@@ -86,9 +86,12 @@ export async function migrate(db, spec, { rebuildIndexes = false, allowUniqueGap
     log(`${name}: ok`);
   }
 
+  // with an index still different, this is not the schema the code relies on (a missing unique index lets
+  // one job run twice): it is recorded as such, and `migrate --check`, setup.sh and preflight say so
+  report.current = report.indexes.conflicts.length === 0;
   await db.collection('_meta').updateOne(
     { _id: 'schema' },
-    { $set: { version: spec.version, spec_hash: specHash(spec), applied_at: new Date() } },
+    { $set: { version: spec.version, spec_hash: report.current ? specHash(spec) : null, conflicts: report.indexes.conflicts, applied_at: new Date() } },
     { upsert: true },
   );
   return report;
@@ -181,6 +184,7 @@ export async function schemaState(db, spec) {
   const applied = await db.collection('_meta').findOne({ _id: 'schema' }).catch(() => null);
   let reason = null;
   if (missing.length) reason = `${missing.length} collection(s) missing: ${missing.slice(0, 5).join(', ')}`;
+  else if (applied?.conflicts?.length) reason = `${applied.conflicts.length} index(es) differ from the schema: ${applied.conflicts.slice(0, 3).join(', ')}`;
   else if (!applied?.spec_hash) reason = 'migrated before the schema fingerprint was recorded';
   else if (applied.spec_hash !== specHash(spec)) reason = `schema/collections.json changed since the last migrate (${applied.applied_at?.toISOString?.().slice(0, 10) ?? 'date unknown'})`;
   return { current: !reason, missing, applied, reason };

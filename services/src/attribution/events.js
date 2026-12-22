@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { PURPOSES as CONSENT_PURPOSES } from '../consent/ledger.js';
+import { stopOutreach } from '../outreach/stop.js';
 import { normalizeEmail, normalizePhone } from '../util/normalize.js';
 
 /**
@@ -111,8 +112,17 @@ export async function recordWithdrawal(db, ledger, event, { clock = () => new Da
 
 /**
  * Records one validated event. Returns { recorded, duplicate, lead }. `clock` is the receiving time.
+ * A sign-up, a request or a payment ends cold outreach to the company: what is queued is cancelled, and
+ * the contact budget refuses anything new. A resent event repeats those effects, which is harmless, so
+ * that a database error after the event was recorded cannot leave a customer on the cold list.
  */
-export async function recordEvent(db, event, { clock = () => new Date() } = {}) {
+export async function recordEvent(db, event, { queue = null, clock = () => new Date() } = {}) {
+  const effects = async (lead) => {
+    if (lead && event.type === 'paid') {
+      await db.collection('leads').updateOne({ _id: lead._id, stage: { $ne: 'customer' } }, { $set: { stage: 'customer', updated_at: clock() } });
+    }
+    await stopOutreach(db, queue, event.company_id, `the company ${{ signed_up: 'signed up', service_request: 'asked for a service', paid: 'paid' }[event.type] ?? event.type} on the platform`, { by: 'platform', clock });
+  };
   const lead = await db.collection('leads').findOne({ company_id: event.company_id });
   const touches = await db.collection('activities').find({ company_id: event.company_id, type: { $in: TOUCH }, at: { $lte: event.at } })
     .sort({ at: 1 }).project({ at: 1, type: 1, channel: 1, campaign: 1, 'data.kind': 1 }).toArray();
@@ -134,12 +144,11 @@ export async function recordEvent(db, event, { clock = () => new Date() } = {}) 
   try {
     await db.collection('activities').insertOne(doc);
   } catch (err) {
-    if (err?.code === 11000) return { recorded: false, duplicate: true, lead: lead?._id ?? null };
-    throw err;
+    if (err?.code !== 11000) throw err;
+    await effects(lead);
+    return { recorded: false, duplicate: true, lead: lead?._id ?? null };
   }
-  if (lead && event.type === 'paid') {
-    await db.collection('leads').updateOne({ _id: lead._id, stage: { $ne: 'customer' } }, { $set: { stage: 'customer', updated_at: clock() } });
-  }
+  await effects(lead);
   return { recorded: true, duplicate: false, lead: lead?._id ?? null };
 }
 
@@ -147,7 +156,7 @@ export async function recordEvent(db, event, { clock = () => new Date() } = {}) 
  * The whole request: signature, then each event. Returns { status, body } for the HTTP answer.
  * A refused signature is written to audit_log (the platform's key may have leaked or changed).
  */
-export async function receiveEvents(db, { rawBody, signature, secret, address = null, ledger = null, clock = () => new Date() }) {
+export async function receiveEvents(db, { rawBody, signature, secret, address = null, ledger = null, queue = null, clock = () => new Date() }) {
   if (!secret || secret.length < 32) return { status: 503, body: { error: 'PLATFORM_EVENTS_SECRET is not configured on this server' } };
   if (!verifySignature(secret, rawBody, signature)) {
     await db.collection('audit_log').insertOne({ at: clock(), actor: 'platform', role: null, action: 'event_received', target: null, fields: null,
@@ -186,7 +195,7 @@ export async function receiveEvents(db, { rawBody, signature, secret, address = 
       results.push({ id: v.event.id, ok: true, duplicate: w.duplicate, known_company: Boolean(w.lead), withdrawn: w.withdrawn });
       continue;
     }
-    const r = await recordEvent(db, v.event, { clock });
+    const r = await recordEvent(db, v.event, { queue, clock });
     results.push({ id: v.event.id, ok: true, duplicate: r.duplicate, known_company: Boolean(r.lead) });
   }
   const failed = results.filter((r) => !r.ok).length;

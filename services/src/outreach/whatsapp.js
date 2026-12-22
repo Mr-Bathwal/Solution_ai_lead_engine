@@ -30,18 +30,27 @@ export class WhatsAppClient {
   }
 
   async #call(method, url, body) {
-    const res = await this.fetch(url, {
-      method,
-      headers: { authorization: `Bearer ${this.token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
+    let res;
+    try {
+      res = await this.fetch(url, {
+        method,
+        headers: { authorization: `Bearer ${this.token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch (err) {
+      // no connection was made: nothing reached Meta. After a timeout nobody can tell.
+      err.notSent = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'].includes(err?.cause?.code ?? err?.code);
+      throw err;
+    }
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
       const e = json?.error ?? {};
       const err = new Error(`WhatsApp API ${res.status}: ${e.message ?? 'error'}`);
       err.status = res.status;
       err.metaCode = e.code ?? null;
+      // Meta's own refusal (a 4xx, or an error it names) means the message was not taken; a bare 5xx from a proxy does not
+      err.notSent = res.status < 500 || e.code !== undefined;
       throw err;
     }
     return json;
@@ -173,8 +182,8 @@ export async function syncTemplates(db, client, { clock = () => new Date() } = {
   return n;
 }
 
-/** Whether Meta has this template approved, as of the last sync. */
+/** Whether Meta has this template approved, as of the last sync, and still as a utility message (a template Meta moved to marketing needs another consent and another price). */
 export async function templateApproved(db, name, language) {
   const t = await db.collection('channel_templates').findOne({ _id: `whatsapp:${name}:${language}` });
-  return t?.status === 'APPROVED';
+  return t?.status === 'APPROVED' && String(t.category ?? 'UTILITY').toUpperCase() === 'UTILITY';
 }

@@ -143,15 +143,44 @@ function* walk(part) {
   for (const p of part.parts) yield* walk(p);
 }
 
-/** Readable text from HTML: no tags, no scripts or styles, entities for the common characters. */
+const ENTITIES = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", rsquo: "'", lsquo: "'", sbquo: "'", rdquo: '"', ldquo: '"', bdquo: '"', ndash: '-', mdash: '-', minus: '-',
+  hellip: '...', bull: '-', middot: '-', zwnj: '', zwj: '', shy: '', copy: '(c)', reg: '(R)', trade: '(TM)', ensp: ' ', emsp: ' ', thinsp: ' ' };
+
+/** One HTML entity as text. An impossible code point is dropped: a strange email must never stop the reader. */
+function entity(whole, name) {
+  if (name[0] !== '#') return ENTITIES[name.toLowerCase()] ?? whole;
+  const code = /^#x/i.test(name) ? Number.parseInt(name.slice(2), 16) : Number(name.slice(1));
+  return Number.isInteger(code) && code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : '';
+}
+
+// private-use characters that stand for <blockquote> and </blockquote> while the other tags are taken out
+const QUOTE_OPEN = '\uE000';
+const QUOTE_CLOSE = '\uE001';
+
+/**
+ * Readable text from HTML: no tags, no scripts or styles, entities as characters. A line inside a
+ * <blockquote>, where most mail programs put what is being answered, is marked "> " as it would be in
+ * a plain-text reply, so that newText() leaves it out.
+ */
 export function htmlToText(html) {
-  return String(html)
+  const text = String(html)
+    .replace(/[\uE000\uE001]/g, '')
     .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|tr|h[1-6]|blockquote)>/gi, '\n')
+    .replace(/<blockquote\b[^>]*>/gi, `\n${QUOTE_OPEN}`).replace(/<\/blockquote>/gi, `${QUOTE_CLOSE}\n`)
+    .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&#39;/gi, "'")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
-    .replace(/[ \t]+/g, ' ').replace(/\n\s*\n\s*\n+/g, '\n\n').trim();
+    .replace(/&(#x[0-9a-f]{1,8}|#\d{1,8}|[a-z]{2,8});/gi, entity);
+  let depth = 0;
+  const lines = text.split('\n').map((line) => {
+    const quoted = depth > 0 || line.startsWith(QUOTE_OPEN);
+    for (const c of line) {
+      if (c === QUOTE_OPEN) depth += 1;
+      else if (c === QUOTE_CLOSE) depth = Math.max(0, depth - 1);
+    }
+    const plain = line.replace(/[\uE000\uE001]/g, '');
+    return quoted && plain.trim() ? `> ${plain.trim()}` : plain;
+  });
+  return lines.join('\n').replace(/[ \t]+/g, ' ').replace(/\n /g, '\n').replace(/\n\s*\n\s*\n+/g, '\n\n').trim();
 }
 
 const textOf = (p) => decodeBytes(p.body ?? Buffer.alloc(0), p.params.charset);
@@ -253,9 +282,10 @@ export function parseMessage(raw) {
   let looksLikeBounce = Boolean(report?.kind === 'delivery');
   if (!report && (BOUNCE_FROM.test(from.address ?? '') || BOUNCE_SUBJECT.test(subject)) && BOUNCE_SUBJECT.test(`${subject}\n${text.slice(0, 2000)}`)) {
     looksLikeBounce = true;
-    const status = /\b([245]\.\d{1,3}\.\d{1,3})\b/.exec(text)?.[1] ?? (/\b(5[0-5]\d)\b/.exec(text) ? `5.0.0` : null);
+    // never the start of an IP address ("host 2.16.5.4 said: user unknown")
+    const status = /(?<![\d.])([245]\.\d{1,3}\.\d{1,3})(?!\d|\.\d)/.exec(text)?.[1] ?? (/(?<![\d.])(5[0-5]\d)(?!\d|\.\d)/.exec(text) ? '5.0.0' : null);
     const recipient = /(?:to|recipient|address)[^@\n]{0,40}?<?([^\s<>@]+@[^\s<>@]+\.[a-z]{2,})>?/i.exec(text)?.[1]?.toLowerCase() ?? null;
-    report = { kind: 'delivery', recipients: [{ recipient, action: status?.startsWith('5') ? 'failed' : 'delayed', status, diagnostic: null }],
+    report = { kind: 'delivery', recipients: [{ recipient, action: status?.startsWith('5') ? 'failed' : status ? 'delayed' : null, status, diagnostic: text.slice(0, 500) }],
       originalMessageId: ids(/message-id:\s*(<[^>]+>)/i.exec(text)?.[1])[0] ?? null, feedbackType: null, heuristic: true };
   }
 
@@ -276,10 +306,12 @@ export function parseMessage(raw) {
 
 const QUOTE_HEAD = [
   /^\s*On .{3,200}(wrote|écrit)\s*:\s*$/im,                 // Gmail, Apple Mail
+  /^[ \t]*On\b(?=[^\n]*\d)[^\n]{3,200}(?:\n[^\n]{0,200}){1,2}?\b(wrote|écrit)\s*:[ \t]*$/im,      // the same, wrapped over two or three lines
+  /^[ \t]*-{2,}\s*On\b[^\n]{3,300}(?:\n[^\n]{0,200}){0,2}?\bwrote\s*:?\s*-{2,}/im,               // Zoho Mail: ---- On <date> <name> wrote ----
   /^\s*-{2,}\s*Original Message\s*-{2,}/im,                  // Outlook
   /^\s*_{10,}\s*$/m,                                          // Outlook web
-  /^\s*From:\s.+\n\s*(Sent|Date):\s.+/im,                    // Outlook headers block
-  /^\s*को .{3,200}ने लिखा\s*:?\s*$/m,                          // Gmail in Hindi
+  /^\s*\*?From:\*?\s.+\n\s*\*?(Sent|Date):\*?\s.+/im,        // Outlook headers block
+  /^[^\n]{0,120}(?<![\p{L}\p{M}])को\s[^\n]{3,200}(?:\n[^\n]{1,200})?ने लिखा\s*:?\s*$/mu,           // Gmail in Hindi, with its date before को
   /^\s*-{2,}\s*Forwarded message\s*-{2,}/im,
 ];
 
@@ -300,4 +332,41 @@ export function newText(text) {
   const sig = t.search(/^-- ?$/m);
   if (sig > 0) t = t.slice(0, sig);
   return t.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+// links are left out: the draft holds a placeholder where the email had the founder's own link
+const squash = (s) => String(s ?? '').normalize('NFC').replace(/https?:\/\/\S+|\{\{[a-z_]+\}\}/g, ' ').replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * The reply without anything we wrote ourselves: whatever a mail program does to the history it quotes,
+ * our own closing ("reply unsubscribe and we will not write again") must never be read as the
+ * founder's words. `ours` is the body of the email being answered; a line of the reply (16 characters
+ * or more) that is found in it is ours. Shorter ones stay: a founder may well write "unsubscribe".
+ */
+export function withoutOurText(text, ours) {
+  const mine = squash(ours);
+  if (!mine) return text;
+  return String(text ?? '').split('\n').filter((l) => {
+    const line = squash(l);
+    return line.length < 16 || !mine.includes(line);
+  }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+const NO_SUCH_ADDRESS = /\bno such (user|recipient|mailbox|address|account|person)\b|\b(unknown|invalid|non-?existent) (user|recipient|mailbox|address|account)\b|\b(user|recipient|mailbox|address|account|e-?mail)\b[^.\n]{0,60}\b(unknown|not found|(does|do|did) ?(not|n[o']?t) exist|couldn'?t be found|could not be found|not exist|no longer (exists|available|valid|active)|has been (disabled|deactivated|deleted))\b|\buser unknown\b/i;
+
+/**
+ * What a failed delivery says about the address (the same rule as a direct refusal, smtp.js):
+ *   'hard'      the address does not exist or was closed (5.1.x, 5.2.1, or the server says so in words):
+ *               never write to it again
+ *   'soft'      a temporary problem (4.x.x, or a notice that delivery is delayed)
+ *   'refused'   refused for good for another reason (5.7.1 our reputation or their policy, 5.2.2 a full
+ *               mailbox): it did not arrive, and the address may be fine
+ *   'unknown'   the report gives no reason: a person reads it
+ */
+export function bounceKind(rcpt) {
+  const status = rcpt?.status ?? '';
+  if (/^delayed$/i.test(rcpt?.action ?? '') || status.startsWith('4')) return 'soft';
+  if (/^5\.(1\.(?![78]$)\d+|2\.1)$/.test(status)) return 'hard';
+  if (status !== '5.2.2' && NO_SUCH_ADDRESS.test(String(rcpt?.diagnostic ?? '').replace(/\s+/g, ' '))) return 'hard';
+  return status.startsWith('5') ? 'refused' : 'unknown';
 }

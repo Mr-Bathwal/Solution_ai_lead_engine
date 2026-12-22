@@ -133,12 +133,13 @@ function checkOpenApi() {
       return null;
     }
   }).filter(Boolean));
-  const sample = (p) => p.replace(/\{id\}/g, 'exp_0123456789ab').replace(/\{[^}]+\}/g, 'x1');
+  // an {id} is an export's (exp_...) or a database id (24 hex digits)
+  const samples = (p) => ['exp_0123456789ab', '0123456789abcdef01234567'].map((id) => p.replace(/\{id\}/g, id).replace(/\{[^}]+\}/g, 'x1'));
   const code = codeFiles().map((f) => readFileSync(f, 'utf8')).join('\n');
   const problems = [];
   for (const p of paths) {
     if (p.tags.has('engine')) {
-      const served = servers.some(({ src }) => src.includes(`'${p.path}'`) || src.includes(`"${p.path}"`)) || regexes.some((rx) => rx.test(sample(p.path)));
+      const served = servers.some(({ src }) => src.includes(`'${p.path}'`) || src.includes(`"${p.path}"`)) || samples(p.path).some((s) => regexes.some((rx) => rx.test(s)));
       if (!served) problems.push({ path: p.path, where: `docs/platform-openapi.yaml:${p.line}`, why: 'tagged engine, but neither the Admin nor the public server serves it' });
     } else if (p.tags.has('platform')) {
       const unread = p.servers.filter((v) => !new RegExp(`\\b${v}\\b`).test(code));

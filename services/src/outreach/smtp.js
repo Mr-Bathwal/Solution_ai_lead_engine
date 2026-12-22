@@ -34,7 +34,8 @@ export class SmtpError extends Error {
    */
   get addressRefused() {
     if (!this.permanent || this.stage !== 'rcpt') return false;
-    if (this.enhanced) return /^5\.(1\.\d+|2\.1)$/.test(this.enhanced);
+    // 5.1.7 and 5.1.8 are about the sender's address, not the recipient's
+    if (this.enhanced) return /^5\.(1\.(?![78]$)\d+|2\.1)$/.test(this.enhanced);
     return [550, 551, 553].includes(this.code) && !/\b(spam|block(ed|list)|blacklist|policy|reputation|rejected for policy|relay)/i.test(this.message);
   }
 }

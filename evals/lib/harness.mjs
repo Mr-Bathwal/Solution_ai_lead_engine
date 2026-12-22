@@ -33,7 +33,7 @@ export async function openDb() {
 /** The environment the evals run the engine with: fictional mailboxes, no keys unless a case adds one. */
 export function evalEnv(h, over = {}) {
   return {
-    CONTACT_KEY_SECRET: h.secret, PUBLIC_BASE_URL: 'https://pages.solutionai.example', PAGE_SECRET: 'p'.repeat(40),
+    CONTACT_KEY_SECRET: h.secret, LEADENGINE_ENV: 'test', PUBLIC_BASE_URL: 'https://pages.solutionai.example', PAGE_SECRET: 'p'.repeat(40),
     OUTREACH_TRANSPORT: 'outbox', OUTBOX_DIR: h.outbox,
     MAILBOX_1_ADDRESS: 'meera@outreach.solutionai.example', MAILBOX_1_NAME: 'Meera Saxena', MAILBOX_1_TITLE: 'Founder support',
     MAILBOX_2_ADDRESS: 'arjun@outreach.solutionai.example', MAILBOX_2_NAME: 'Arjun Mehrotra',

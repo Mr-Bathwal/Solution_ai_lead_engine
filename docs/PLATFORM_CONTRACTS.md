@@ -248,6 +248,7 @@ X-Signature: sha256=<hex HMAC-SHA256 of the raw request body, keyed with PLATFOR
 - **`amount_paise`** applies to payments only, in whole paise. `reference` is the Razorpay payment id, kept for reconciliation.
 - **Nothing about the person** (name, email, phone, user id) is to be sent; anything beyond these fields is dropped. (The one exception is `consent_withdrawn`, below.)
 - **A wrong or missing signature** gets 401 and is logged. After ten in a minute from one address, the engine answers 429 for a minute.
+- **What an event does:** any of the three ends cold email to that company at once, and `paid` makes it a customer. If you had no answer from us, send the event again: a repeat is harmless and finishes whatever the first one could not.
 - **One bad event in a batch** comes back with `"ok": false` and the reason; the rest are recorded.
 
 Signing it in Node.js:

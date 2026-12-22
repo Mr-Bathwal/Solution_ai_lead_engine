@@ -38,7 +38,8 @@ export function buildOutreach(cfg, db, { clock = () => new Date(), log = console
   const queue = new JobQueue(db);
   const suppression = new SuppressionList(db, { secret: cfg.contactKeySecret, clock });
   const ledger = new ConsentLedger(db, { secret: cfg.contactKeySecret, clock });
-  const budget = new ContactBudget(db, cfg.caps, { clock });
+  const budget = new ContactBudget(db, cfg.caps, { clock, secret: cfg.contactKeySecret });
+  const mail = transport ?? transportFromEnv(env, { root: ROOT });
   const mailboxes = mailboxesFromEnv(env, cfg.caps.email.mailbox_ids);
   const llm = new LlmGateway(db, { url: env.LLM_GATEWAY_URL, key: env.LLM_GATEWAY_KEY, cfg: cfg.llm, caps: cfg.caps,
     models: { small: env.LLM_MODEL_SMALL, strong: env.LLM_MODEL_STRONG }, fetch, clock });
@@ -48,8 +49,10 @@ export function buildOutreach(cfg, db, { clock = () => new Date(), log = console
   const deps = {
     db, queue, cfg: o, caps: cfg.caps, org: o.org, mailboxes, suppression, ledger, budget, clock, log,
     drafter: new Drafter({ llm, cfg: o, org: o.org }),
-    gate: new ComplianceGate({ cfg: o, caps: cfg.caps, budget, suppression, mailboxes, ledger, clock }),
-    transport: transport ?? transportFromEnv(env, { root: ROOT }),
+    gate: new ComplianceGate({ cfg: o, caps: cfg.caps, budget, suppression, mailboxes, ledger, clock,
+      inboxRead: mail.kind === 'smtp' ? (mailbox) => mailboxReadLately(db, mailbox, clock()) : null }),
+    transport: mail,
+    holdOutbox: mail.kind === 'outbox' && !rehearsal(cfg),
     tokens: new PageTokens(db, { days: o.page.token_days, unsubscribeDays: o.page.unsubscribe_token_days, clock }),
     platform: new PlatformClient({ onboardingUrl: env.PLATFORM_ONBOARDING_URL, notifyUrl: env.PLATFORM_NOTIFY_URL,
       signupUrl: env.PLATFORM_SIGNUP_URL || o.org.website, key: env.PLATFORM_API_KEY, fetch }),
@@ -73,6 +76,22 @@ export function buildOutreach(cfg, db, { clock = () => new Date(), log = console
   deps.whatsappHooks = whatsappHooks(deps);
   deps.handlers = { ...outreachHandlers(deps), ...reminderHandlers(deps), ...voice.handlers };
   return deps;
+}
+
+/**
+ * Whether this is a place to rehearse in (a laptop, the demonstration, staging), where an email written
+ * to the outbox counts as sent so that the whole flow can be walked through. Anywhere else the outbox
+ * means "sending is switched off", and approved emails wait.
+ */
+export function rehearsal(cfg) {
+  return ['development', 'demo', 'test'].includes(cfg.env?.LEADENGINE_ENV) || /_(staging|demo|test)$/.test(cfg.dbName ?? '');
+}
+
+/** Whether a mailbox's replies were read without an error in the last 24 hours (inbound/process.js records each read). */
+export async function mailboxReadLately(db, mailbox, now) {
+  const ok = await db.collection('ingest_runs').findOne({ source: 'inbox', started_at: { $gte: new Date(now.getTime() - 86_400_000), $lte: now },
+    [`stats.${mailbox}`]: { $type: 'object' }, [`stats.${mailbox}.error`]: { $exists: false } }, { projection: { _id: 1 } });
+  return Boolean(ok);
 }
 
 /**

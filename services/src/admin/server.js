@@ -5,6 +5,7 @@ import { SESSION_HOURS, can } from './auth.js';
 import { auditPersonalView, companyView, listCompanies, pipeline, recordReview, reviewQueue } from './queries.js';
 import { approvalPage, approvalsPage, callPage, callsPage, companiesPage, companyPage, errorPage, healthPage, inboxItemPage, inboxPage, auditPage, exportsPage, labelsPage, loginPage, mcaPage, pipelinePage,
   resultsPage, reviewPage, shortlistPage, signalsPage } from './views.js';
+import { callsWaiting } from '../voice/calls.js';
 import { approvalDetail, approvalQueue, decideApproval, recordOutcome, resolveUnknown } from './approvals.js';
 import { callDetail, callsList, decideInboundRequest, handleCall, inboxDetail, inboxQueue } from './inbox.js';
 import { MAX_UPLOAD, mcaState, parseMultipart, saveMcaFile } from './mca.js';
@@ -166,15 +167,14 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
   const audit = (row) => db.collection('audit_log').insertOne({ at: clock(), target: null, fields: null, detail: null, ...row });
 
   async function ctxFor(user, notice) {
-    const [reviewWaiting, approvalsWaiting, inboxWaiting, callsWaiting] = await Promise.all([
+    const [reviewWaiting, approvalsWaiting, inboxWaiting, callsOpen] = await Promise.all([
       // the Review page holds the matches to check and the news to confirm
       Promise.all([db.collection('entity_links').countDocuments({ status: 'review' }), db.collection('signals').countDocuments({ status: 'proposed' })]).then(([a, b]) => a + b),
       db.collection('messages').countDocuments({ status: { $in: ['awaiting_approval', 'qc_failed'] } }),
       db.collection('inbound').countDocuments({ status: 'needs_person' }),
-      db.collection('calls').countDocuments({ $or: [{ status: { $in: ['blocked', 'failed', 'unknown'] } }, { outcome: { $in: ['interested', 'wants_person', 'call_later'] } }],
-        'handled.at': { $exists: false } }),
+      db.collection('calls').countDocuments(callsWaiting(clock())),
     ]);
-    return { user, csrf: auth.csrf(user), notice, reviewWaiting, approvalsWaiting, inboxWaiting, callsWaiting, banner };
+    return { user, csrf: auth.csrf(user), notice, reviewWaiting, approvalsWaiting, inboxWaiting, callsWaiting: callsOpen, banner };
   }
 
   function clientAddress(req) {
@@ -256,7 +256,8 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
       if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
       // its own counter: people mistyping tokens behind the same address must not stop the platform's events
       if (eventFailures.locked(address, clock().getTime())) return json(res, 429, { error: 'too many failed attempts; wait a minute' });
-      const r = await receiveEvents(db, { rawBody: (await readBytes(req, MAX_EVENTS_BODY)).toString('utf8'), signature: req.headers['x-signature'], secret: eventsSecret, address, ledger: outreach?.ledger ?? null, clock });
+      const r = await receiveEvents(db, { rawBody: (await readBytes(req, MAX_EVENTS_BODY)).toString('utf8'), signature: req.headers['x-signature'], secret: eventsSecret, address, ledger: outreach?.ledger ?? null,
+        queue: outreach?.queue ?? null, clock });
       if (r.status === 401) eventFailures.add(address, clock().getTime());
       return json(res, r.status, r.body);
     }
@@ -504,7 +505,7 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
       return isApi ? json(res, 200, m) : send(res, 200, String(inboxItemPage(m, await ctxFor(user, url.searchParams.get('saved') ? 'Saved.' : null))));
     }
     if (path === '/admin/calls' || path === '/api/calls') {
-      const q = await callsList(db);
+      const q = await callsList(db, { clock });
       return isApi ? json(res, 200, q) : send(res, 200, String(callsPage(q, await ctxFor(user))));
     }
     const clGet = /^\/(admin|api)\/calls\/([0-9a-f]{24})$/.exec(path);

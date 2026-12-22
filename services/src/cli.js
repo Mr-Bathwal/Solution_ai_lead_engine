@@ -16,6 +16,7 @@ import { WhatsAppClient, submitTemplates, syncTemplates } from './outreach/whats
 import { istMonth } from './outreach/meter.js';
 import { createPublicServer } from './public/server.js';
 import { readMailboxes } from './inbound/process.js';
+import { scrub } from './inbound/classify.js';
 import { emfLine, runMonitor } from './monitor/alerts.js';
 import { buildSummary, sendSummary } from './monitor/summary.js';
 import { channels, costs, lift, shortlistMonths } from './attribution/results.js';
@@ -37,6 +38,7 @@ import { platformCheck } from './ops/platform_check.js';
 import { ROOT } from './config.js';
 import { newSecrets } from './ops/secrets.js';
 import { existsSync, readFileSync } from 'node:fs';
+import { ObjectId } from 'mongodb';
 
 const HELP = `lead-engine <command>
 
@@ -50,7 +52,8 @@ const HELP = `lead-engine <command>
   platform:check [--notify-to ADDR] [--llm]  test the platform's endpoints against docs/platform-openapi.yaml
   preflight [--live] [--json]             the go/no-go check: every setting, secret and outside service; --live also
                                           signs in to SMTP and IMAP (nothing is sent), looks up DNS and the pages
-  jobs                                    job counts by type and status
+  jobs                                    job counts by type and status, and the newest that failed for good
+  jobs:retry <job id | type>              give jobs that failed for good a fresh set of attempts, once the cause is repaired
   ledger:verify                           check the consent ledger's hash chain (and LEDGER_ANCHOR_FILE) and print its head
   ledger:anchor                           check the ledger, then append its head to LEDGER_ANCHOR_FILE
   suppress <email|phone|domain> <value> --reason R [--note N]
@@ -93,8 +96,10 @@ const HELP = `lead-engine <command>
                                           approval is (or could be) in force (config/outreach.json approval)
   backup [--critical]                     every collection (nightly), or only what cannot be rebuilt (hourly), to
                                           BACKUP_DIR (data/backups); keeps 7 full and 48 critical backups
-  restore <backup folder> --into <db>     into a new, empty database, checking every file, the counts and the
-                                          consent ledger; never over LEAD_DB
+  restore <full backup> [--then <newer critical backup>] --into <db>
+                                          into a new, empty database, checking every file, the counts and the
+                                          consent ledger; never over LEAD_DB. Nothing restored is sent by itself:
+                                          approved emails go back to the approval queue
   demo:seed                               fill <LEAD_DB>_demo with fictional companies taken through every step, for
                                           a walkthrough (emptied first; nothing is sent; .env's mailboxes and keys unused)
   demo:serve                              show it: the Admin pages and a company page, with one-time sign-in tokens
@@ -108,16 +113,24 @@ const HELP = `lead-engine <command>
   admin:platform-headers <email> <role> [--method GET] [--target /api/pipeline]
                                           the signed headers the platform's proxy adds (PLATFORM_SSO_SECRET), as curl
 
-Exit codes: 0 done, 1 failed, 2 wrong usage or a ledger that does not verify, 130 interrupted twice.`;
+Exit codes: 0 done, 1 failed (or done in part), 2 wrong usage or a ledger that does not verify, 3 the database cannot
+be reached or does not hold this release's schema, 130 interrupted twice.`;
 
 const COMMANDS = new Set(['migrate', 'status', 'jobs', 'ledger:verify', 'ledger:anchor', 'suppress', 'check', 'worker', 'admin', 'admin:user', 'admin:service', 'admin:platform-headers', 'secrets:new',
-  'outreach:plan', 'reminders:plan', 'whatsapp:templates', 'pages', 'inbox:read', 'monitor', 'summary', 'results', 'mcp', 'eval:replies', 'eval:qc', 'inbox:export-labels', 'erase', 'staging:seed', 'staging:clear', 'unsuppress', 'preflight', 'platform:check', 'staging:smoke', 'demo:seed', 'demo:serve', 'backup', 'restore', 'approval:agreement', 'verify:email', 'kb:ai-check']);
+  'outreach:plan', 'reminders:plan', 'whatsapp:templates', 'pages', 'inbox:read', 'monitor', 'summary', 'results', 'mcp', 'eval:replies', 'eval:qc', 'inbox:export-labels', 'erase', 'staging:seed', 'staging:clear', 'unsuppress', 'preflight', 'platform:check', 'staging:smoke', 'demo:seed', 'demo:serve', 'backup', 'restore', 'approval:agreement', 'verify:email', 'kb:ai-check', 'jobs:retry']);
 const NEEDS_SECRET = new Set(['verify:email', 'status', 'ledger:verify', 'ledger:anchor', 'suppress', 'check', 'worker', 'outreach:plan', 'reminders:plan', 'pages',
-  'inbox:read', 'monitor', 'erase', 'unsuppress', 'preflight']);
+  'inbox:read', 'monitor', 'erase', 'unsuppress', 'preflight', 'restore']);
 /** Commands that need no database at all. */
 const OFFLINE = new Set(['eval:qc']);
 const KINDS = ['email', 'phone', 'domain'];
-const VALUE_FLAGS = new Set(['--limit', '--reason', '--note', '--month', '--by', '--email', '--phone', '--notify-to', '--method', '--target', '--into']);
+const VALUE_FLAGS = new Set(['--limit', '--reason', '--note', '--month', '--by', '--email', '--phone', '--notify-to', '--method', '--target', '--into', '--then', '--ssm', '--region']);
+/** The flags each command knows. Any other is refused: "backup --critcal" must not quietly take a full backup. */
+const FLAGS = {
+  migrate: ['--check', '--rebuild-indexes', '--allow-unique-gap', '--role'], 'platform:check': ['--notify-to', '--llm'], preflight: ['--live', '--json'],
+  suppress: ['--reason', '--note'], unsuppress: ['--by', '--note'], erase: ['--by', '--note'], 'outreach:plan': ['--month'], results: ['--month'],
+  'whatsapp:templates': ['--sync', '--submit', '--dry-run'], summary: ['--send'], 'eval:replies': ['--real', '--ai'], 'staging:seed': ['--email', '--phone'],
+  'kb:ai-check': ['--limit'], backup: ['--critical'], restore: ['--into', '--then'], 'secrets:new': ['--ssm', '--region'], 'admin:platform-headers': ['--method', '--target'],
+};
 
 /** A mistake in how the command was called: printed without a stack trace, exit code 2. */
 class UsageError extends Error {}
@@ -130,6 +143,19 @@ function opt(name) {
   const v = args[i + 1];
   if (v === undefined || v.startsWith('--')) throw new UsageError(`${name} needs a value`);
   return v;
+}
+function checkFlags() {
+  const known = FLAGS[cmd] ?? [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i].startsWith('--') && !known.includes(args[i])) throw new UsageError(`lead-engine ${cmd} has no ${args[i]}${known.length ? ` (it knows ${known.join(', ')})` : ''}`);
+    if (VALUE_FLAGS.has(args[i])) i += 1;
+  }
+}
+/** --month as 'YYYY-MM', a month that exists. */
+function monthOpt(fallback) {
+  const month = opt('--month') ?? fallback;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new UsageError('--month must be YYYY-MM, for example 2026-11');
+  return month;
 }
 /** The arguments that are not flags or flag values, so "suppress --reason R email x" works too. */
 function positional() {
@@ -179,6 +205,7 @@ async function main() {
     return;
   }
   if (!COMMANDS.has(cmd)) throw new UsageError(`unknown command: ${cmd} (lead-engine help lists them)`);
+  checkFlags();
   if (cmd === 'admin:user') {
     const [email, role] = positional();
     // "," and ";" separate the fields and entries of ADMIN_USERS: an address containing one would
@@ -283,6 +310,8 @@ async function main() {
         console.log(`indexes: ${report.indexes.created} created, ${report.indexes.unchanged} unchanged`);
         if (report.indexes.conflicts.length) {
           console.log(`index definitions that differ (re-run with --rebuild-indexes): ${report.indexes.conflicts.join(', ')}`);
+          console.error('The database does not hold this release\'s schema yet.');
+          process.exitCode = 1;
         }
         if (report.indexes.extra.length) console.log(`indexes not in the schema (left alone): ${report.indexes.extra.join(', ')}`);
         if (flag('--role')) {
@@ -310,7 +339,16 @@ async function main() {
       }
       case 'jobs':
         console.log(JSON.stringify(await new JobQueue(db).stats(), null, 2));
+        for (const j of await new JobQueue(db).dead()) console.log(`dead  ${j._id}  ${j.type}  ${j.finished_at?.toISOString() ?? ''}  ${scrub(String(j.last_error ?? '')).slice(0, 160)}`);
         break;
+      case 'jobs:retry': {
+        const [which] = positional();
+        if (!which) throw new UsageError('usage: lead-engine jobs:retry <job id | type> (lead-engine jobs lists them)');
+        const n = await new JobQueue(db).retryDead(/^[0-9a-f]{24}$/i.test(which) ? { id: new ObjectId(which) } : { type: which });
+        console.log(`${n} job(s) will be tried again`);
+        if (!n) process.exitCode = 1;
+        break;
+      }
       case 'ledger:verify':
       case 'ledger:anchor': {
         const ledger = new ConsentLedger(db, { secret });
@@ -368,8 +406,7 @@ async function main() {
         break;
       }
       case 'outreach:plan': {
-        const month = opt('--month') ?? istMonth(new Date());
-        if (!/^\d{4}-\d{2}$/.test(month)) throw new UsageError('--month must be YYYY-MM');
+        const month = monthOpt(istMonth(new Date()));
         const o = buildOutreach(cfg, db);
         console.log(JSON.stringify({ month, ...(await planOutreach(o, { month })) }, null, 1));
         break;
@@ -385,6 +422,7 @@ async function main() {
         if (flag('--submit')) {
           for (const r of await asUsage(() => submitTemplates(db, wa, local, { publicBaseUrl: cfg.publicBaseUrl, dryRun: flag('--dry-run') }))) {
             console.log(`${r.name} (${r.language}): ${r.result}${r.payload ? `\n${JSON.stringify(r.payload, null, 1)}` : ''}`);
+            if (r.result.startsWith('refused')) process.exitCode = 1;
           }
         }
         if (flag('--sync')) console.log(`synced ${await syncTemplates(db, wa)} template(s) from Meta`);
@@ -413,7 +451,9 @@ async function main() {
       }
       case 'inbox:read': {
         const o = buildOutreach(cfg, db);
-        console.log(JSON.stringify(await readMailboxes(o), null, 1));
+        const read = await readMailboxes(o);
+        console.log(JSON.stringify(read, null, 1));
+        if (Object.values(read).some((m) => m.error)) process.exitCode = 1;
         break;
       }
       case 'monitor': {
@@ -438,8 +478,7 @@ async function main() {
       }
       case 'results': {
         const months = await shortlistMonths(db);
-        const month = opt('--month') ?? months[0] ?? istMonth(new Date());
-        if (!/^\d{4}-\d{2}$/.test(month)) throw new UsageError('--month must be YYYY-MM');
+        const month = monthOpt(months[0] ?? istMonth(new Date()));
         console.log(JSON.stringify({ lift: await lift(db, { month }), costs: await costs(db, { month: istMonth(new Date()), fixed: cfg.monitor.fixed_costs_inr_per_month }),
           channels: await channels(db, { caps: cfg.caps }) }, null, 1));
         break;
@@ -448,6 +487,7 @@ async function main() {
         await serveStdio(db);
         break;
       case 'eval:replies': {
+        if (flag('--real') && !existsSync(REAL)) throw new UsageError('no labelled replies yet: label some in the Admin inbox, then run inbox:export-labels');
         const o = flag('--ai') ? buildOutreach(cfg, db) : null;
         const r = await evalReplies({ llm: o?.llm ?? null, ...(flag('--real') ? { file: REAL } : {}) });
         console.log(JSON.stringify(r.summary, null, 1));
@@ -461,7 +501,9 @@ async function main() {
         // the outbox (transport.js) keeps a copy of every email it "sent": those to the address go too
         const outboxDir = cfg.env.OUTBOX_DIR ? path.resolve(ROOT, cfg.env.OUTBOX_DIR) : path.join(ROOT, 'data', 'outbox');
         const r = await asUsage(() => erase(db, { kind, value, user: by, secret, note: opt('--note') ?? null, files: { outboxDir } }));
-        console.log(`erased: ${JSON.stringify(r)}`);
+        const { other_contacts: others, ...counts } = r;
+        console.log(`erased: ${JSON.stringify(counts)}`);
+        if (others.length) console.log(`The same person also left us: ${others.map((c) => `${c.channel} ${c.address}`).join(', ')}. If the request covers everything we hold, erase each of those too.`);
         if (r.company_ids?.length) {
           console.log(`The vendor's raw answers for ${r.company_ids.join(', ')} still hold the address. Finish with:
   cd ../ingest && .venv/bin/python -m leadengine privacy erase-raw ${r.company_ids.join(' ')}`);
@@ -534,9 +576,10 @@ and the checklist in ops/WEEK4_ACTIONS.md, section 4. Afterwards: LEAD_DB=${cfg.
       case 'restore': {
         const [dir] = positional();
         const into = opt('--into');
-        if (!dir || !into) throw new UsageError('usage: lead-engine restore <backup folder> --into <new database name>');
-        const r = await asUsage(() => restoreDb(client, { dir: path.resolve(dir), into, spec, liveDbName: cfg.dbName, secret, log: (l) => console.log(`  ${l}`) }));
-        console.log(JSON.stringify({ ok: r.ok, database: r.database, kind: r.kind, taken_at: r.taken_at, ledger: r.ledger }, null, 1));
+        const then = opt('--then');
+        if (!dir || !into) throw new UsageError('usage: lead-engine restore <full backup folder> [--then <newer critical backup folder>] --into <new database name>');
+        const r = await asUsage(() => restoreDb(client, { dir: path.resolve(dir), then: then ? path.resolve(then) : null, into, spec, liveDbName: cfg.dbName, secret, log: (l) => console.log(`  ${l}`) }));
+        console.log(JSON.stringify({ ok: r.ok, database: r.database, kind: r.kind, taken_at: r.taken_at, ledger: r.ledger, held: r.held }, null, 1));
         console.log(r.ok ? `\nRestored into ${r.database}. Check it (LEAD_DB=${r.database} node src/cli.js preflight), then follow docs/HANDOVER.md, "The database is lost".`
           : '\nThe restore does not match the backup: do not use this database.');
         if (!r.ok) process.exitCode = 1;
@@ -619,7 +662,7 @@ Ctrl+C to stop.`);
         const o = buildOutreach(cfg, db);
         const problems = sendingProblems(cfg, o);
         if (o.transport.kind === 'smtp' && problems.length) throw new UsageError(`not starting a worker that sends real email:\n  ${problems.join('\n  ')}`);
-        if (problems.length) console.log(`outbox mode (nothing is sent); before switching to SMTP:\n  ${problems.join('\n  ')}`);
+        if (problems.length) console.log(`outbox mode (${o.holdOutbox ? 'sending is off: approved emails wait' : 'a rehearsal: emails are written to files'}); before switching to SMTP:\n  ${problems.join('\n  ')}`);
         const worker = new Worker(o.queue, o.handlers, { workerId: cfg.workerId });
         onInterrupt(() => {
           console.log(`stopping: finishing ${worker.inFlight.size} job(s) in hand (Ctrl+C again to quit at once)`);

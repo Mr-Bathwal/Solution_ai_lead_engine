@@ -53,13 +53,24 @@ export class MessageStore {
     try {
       const r = await this.col.insertOne(doc);
       await this.activities.insertOne({ at: now, type: 'drafted', channel: 'email', company_id: companyId, lead_id: leadId ?? null,
-        template_version: draft.prompt_version ?? null, model_version: draft.model ?? null, holdout: false, idem_key: `drafted:${doc.idem_key}`,
+        template_version: draft.prompt_version ?? null, model_version: draft.model ?? null, holdout: false, idem_key: `drafted:${r.insertedId}`,
         data: { message_id: r.insertedId, kind, drafter: draft.drafter, qc_passed: draft.qc.passed } });
       return { created: true, message: { ...doc, _id: r.insertedId } };
     } catch (err) {
       if (err?.code !== 11000) throw err;
       return { created: false, message: await this.col.findOne({ idem_key: doc.idem_key }) };
     }
+  }
+
+  /**
+   * Sets a dead first email aside (sequence.js, redraftable) so that a fresh one can take its place:
+   * it keeps its history under a key of its own. Returns false if it changed meanwhile.
+   */
+  async retire(msg) {
+    const now = this.clock();
+    const r = await this.col.updateOne({ _id: msg._id, idem_key: msg.idem_key, status: msg.status }, { $set: { idem_key: `${msg.idem_key}:old:${msg._id}`, updated_at: now },
+      $push: { history: { at: now, status: msg.status, by: 'engine', note: 'never sent; replaced by a fresh draft' } } });
+    return r.modifiedCount === 1;
   }
 
   /**
@@ -102,7 +113,7 @@ export class MessageStore {
     );
     if (!r) throw new RangeError('someone else decided this message at the same moment; reload the page');
     await this.activities.insertOne({ at: now, type: status, channel: 'email', company_id: msg.company_id, lead_id: msg.lead_id,
-      holdout: false, idem_key: `${status}:${msg.idem_key}`, data: { message_id: msg._id, by: user.email, edited } });
+      holdout: false, idem_key: `${status}:${msg._id}:${r.history.length}`, data: { message_id: msg._id, by: user.email, edited } });
     return { ok: true, message: r, qc };
   }
 
