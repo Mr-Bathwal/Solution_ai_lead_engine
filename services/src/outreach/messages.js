@@ -43,7 +43,9 @@ export class MessageStore {
     const doc = {
       idem_key: MessageStore.idemKey(companyId, kind, needId), company_id: companyId, lead_id: leadId ?? null, kind, channel: 'email', need_id: needId,
       language, status, recipient, mailbox, evidence,
-      draft: { subject: draft.subject, body: draft.body, drafter: draft.drafter, prompt_version: draft.prompt_version ?? null, model: draft.model ?? null, tries: draft.tries ?? [] },
+      draft: { subject: draft.subject, body: draft.body, drafter: draft.drafter, prompt_version: draft.prompt_version ?? null, model: draft.model ?? null, tries: draft.tries ?? [],
+        // the fixed closing the draft was checked against: a reviewer's edit is checked against it too
+        closing: draft.closing ?? null },
       qc: draft.qc, approval: null, gate: null, send: null,
       history: [{ at: now, status, by: 'engine', note: `${draft.drafter} draft` }],
       expires_at: expiresAt, created_at: now, updated_at: now,
@@ -81,7 +83,8 @@ export class MessageStore {
     if (edited) {
       subject = String(edit.subject ?? '').replace(/\r\n?/g, '\n').trim();
       body = String(edit.body ?? '').replace(/\r\n?/g, '\n').trim();
-      qc = qualityCheck({ subject, body }, msg.evidence.pack, { kind: msg.kind, language: msg.language, cfg, org, names: await knownNames(this.db, msg.company_id) });
+      qc = qualityCheck({ subject, body }, msg.evidence.pack, { kind: msg.kind, language: msg.language, cfg, org, names: await knownNames(this.db, msg.company_id),
+        closing: msg.draft.closing ?? null });
     }
     if (decision === 'approve' && !qc.passed) return { ok: false, message: msg, qc };
     const now = this.clock();

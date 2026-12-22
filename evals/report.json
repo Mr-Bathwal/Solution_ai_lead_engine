@@ -1,8 +1,8 @@
 {
  "meta": {
-  "at": "2026-12-22T00:38:30.878Z",
-  "ist": "2026-12-22 06:08",
-  "seconds": 15.4,
+  "at": "2026-12-22T00:54:10.628Z",
+  "ist": "2026-12-22 06:24",
+  "seconds": 15.5,
   "harnessErrors": [],
   "blocked": []
  },
@@ -1386,11 +1386,11 @@
     },
     "missed": {}
    },
-   "seconds": 2.1
+   "seconds": 2.2
   },
   "database": {
    "ok": true,
-   "seconds": 2.9
+   "seconds": 3
   },
   "gate": {
    "cases": 39,
@@ -1516,14 +1516,9 @@
       "stop",
       "no_message"
      ],
-     "outcome": "stop",
-     "gate": {
-      "decision": "stop",
-      "code": "suppressed",
-      "reason": "the address is on the suppression list (unsubscribe)"
-     },
-     "detail": "plan: shortlisted 1, first_touch_queued 1; draft: awaiting_approval",
-     "recipient_basis": "published_under_law",
+     "outcome": "no_message",
+     "gate": null,
+     "detail": "plan: shortlisted 1, suppressed 1",
      "agree": true
     },
     {
@@ -1533,14 +1528,9 @@
       "stop",
       "no_message"
      ],
-     "outcome": "stop",
-     "gate": {
-      "decision": "stop",
-      "code": "suppressed",
-      "reason": "the address is on the suppression list (unsubscribe)"
-     },
-     "detail": "plan: shortlisted 1, first_touch_queued 1; draft: awaiting_approval",
-     "recipient_basis": "published_under_law",
+     "outcome": "no_message",
+     "gate": null,
+     "detail": "plan: shortlisted 1, suppressed 1",
      "agree": true
     },
     {
@@ -2173,24 +2163,24 @@
    },
    "tests": {
     "real": {
-     "node": 275,
+     "node": 285,
      "python": 299,
-     "total": 574,
+     "total": 584,
      "node_how": "static count of test( and it( calls in services/test/*.test.js",
      "python_how": "pytest --collect-only (collects, runs nothing)"
     },
     "quoted": [
      {
       "where": "README.md:13",
-      "total": 570
+      "total": 585
      },
      {
       "where": "docs/HANDOVER.md:158",
-      "node": 273
+      "node": 286
      },
      {
       "where": "docs/HANDOVER.md:159",
-      "python": 297
+      "python": 299
      }
     ],
     "mismatches": []
@@ -3190,7 +3180,7 @@
     ],
     "leaked": []
    },
-   "seconds": 2.4,
+   "seconds": 2.3,
    "network_blocked": []
   }
  }

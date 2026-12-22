@@ -15,7 +15,6 @@
     "free_name_searches": 500
   },
   "email": {
-    "mailboxes": 2,
     "daily_cap_per_mailbox": 30,
     "warmup_days": 21,
     "send_window_ist": [
@@ -29,6 +28,8 @@
       "mailbox-2"
     ],
     "warmup_start": "2026-10-28",
+    "_warmup_start_by_mailbox": "A mailbox added or replaced later warms up from its own date, e.g. {\"mailbox-3\": \"2027-01-05\"}; the others keep warmup_start.",
+    "warmup_start_by_mailbox": {},
     "outreach_ramp": [
       {
         "from_day": 22,

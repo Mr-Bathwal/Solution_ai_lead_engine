@@ -66,6 +66,18 @@ describe('contact budget', () => {
     assert.match((await b.check({ lead: lead(), kind: 'new_need', needId: 'inc_20a', mailbox: 'mailbox-1' })).reason, /already been mentioned/);
   });
 
+  test('a mailbox added later warms up from its own date while the others send', async () => {
+    const own = { ...caps, email: { ...caps.email, warmup_start_by_mailbox: { 'mailbox-2': '2026-11-20' } } };
+    const b = new ContactBudget(db, own, { clock });
+    at('2026-11-25T06:00:00Z');
+    assert.equal(b.mailboxCap(undefined, 'mailbox-1'), 30);
+    assert.equal(b.mailboxCap(undefined, 'mailbox-2'), 0);
+    assert.match((await b.check({ lead: lead(), kind: 'first_touch', mailbox: 'mailbox-2' })).reason, /mailbox-2 is still warming up \(day 6 of 21\)/);
+    assert.equal((await b.check({ lead: lead(), kind: 'first_touch', mailbox: 'mailbox-1' })).allowed, true);
+    assert.throws(() => new ContactBudget(db, { ...caps, email: { ...caps.email, warmup_start_by_mailbox: { 'mailbox-9': '2026-11-20' } } }), /mailbox-9, which is not in mailbox_ids/);
+    assert.throws(() => new ContactBudget(db, { ...caps, email: { ...caps.email, warmup_start_by_mailbox: { 'mailbox-2': '2026-02-30' } } }), /warmup_start_by_mailbox\.mailbox-2 must be a real date/);
+  });
+
   test('mailboxes send nothing during warm-up, then follow the ramp, counted per IST day', async () => {
     const b = new ContactBudget(db, caps, { clock });
     at('2026-11-10T06:00:00Z');

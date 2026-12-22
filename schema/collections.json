@@ -2073,6 +2073,21 @@
                     "string",
                     "null"
                   ]
+                },
+                "closing": {
+                  "bsonType": [
+                    "object",
+                    "null"
+                  ],
+                  "description": "the signature and why-you-are-getting-this paragraph the draft must end with word for word; a reviewer's edit is checked against them",
+                  "properties": {
+                    "signature": {
+                      "bsonType": "string"
+                    },
+                    "why": {
+                      "bsonType": "string"
+                    }
+                  }
                 }
               }
             },
@@ -2135,6 +2150,15 @@
             },
             "updated_at": {
               "bsonType": "date"
+            },
+            "approval_route": {
+              "enum": [
+                "sampled",
+                "engine",
+                "ai_review_doubt",
+                null
+              ],
+              "description": "sample mode only: how the draft was routed (a person's sample, approved by the engine, or sent to a person because the AI review doubted it)"
             }
           }
         }

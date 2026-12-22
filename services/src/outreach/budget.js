@@ -75,8 +75,20 @@ export function validateCaps(caps) {
   if (!e || typeof e !== 'object') {
     problems.push('email is missing');
   } else {
-    const start = /^\d{4}-\d{2}-\d{2}$/.test(e.warmup_start ?? '') ? new Date(`${e.warmup_start}T00:00:00+05:30`) : null;
-    if (!start || Number.isNaN(start.getTime()) || istDay(start) !== e.warmup_start) problems.push('email.warmup_start must be a real date written YYYY-MM-DD');
+    const realDay = (v) => {
+      const d = /^\d{4}-\d{2}-\d{2}$/.test(v ?? '') ? new Date(`${v}T00:00:00+05:30`) : null;
+      return Boolean(d) && !Number.isNaN(d.getTime()) && istDay(d) === v;
+    };
+    if (!realDay(e.warmup_start)) problems.push('email.warmup_start must be a real date written YYYY-MM-DD');
+    // a mailbox added (or replaced) later starts its own warm-up: { "mailbox-3": "2027-01-05" }
+    const own = e.warmup_start_by_mailbox ?? {};
+    if (typeof own !== 'object' || Array.isArray(own)) problems.push('email.warmup_start_by_mailbox must map mailbox ids to dates');
+    else {
+      for (const [id, v] of Object.entries(own)) {
+        if (!(e.mailbox_ids ?? []).includes(id)) problems.push(`email.warmup_start_by_mailbox names ${id}, which is not in mailbox_ids`);
+        if (!realDay(v)) problems.push(`email.warmup_start_by_mailbox.${id} must be a real date written YYYY-MM-DD`);
+      }
+    }
     if (!whole(e.warmup_days)) problems.push('email.warmup_days must be a whole number');
     if (!whole(e.daily_cap_per_mailbox)) problems.push('email.daily_cap_per_mailbox must be a whole number');
     if (!Array.isArray(e.mailbox_ids) || !e.mailbox_ids.length || !e.mailbox_ids.every((m) => typeof m === 'string' && m)) {
@@ -119,16 +131,22 @@ export class ContactBudget {
     this.holdMs = holdMs;
   }
 
-  /** Day of a mailbox's warm-up (1 on the first day), from caps.email.warmup_start. */
-  warmupDay(at = this.clock()) {
-    const start = new Date(`${this.caps.email.warmup_start}T00:00:00+05:30`);
+  /** The day a mailbox's warm-up began: its own date in warmup_start_by_mailbox, else warmup_start. */
+  warmupStart(mailbox = null) {
+    const e = this.caps.email;
+    return (mailbox && e.warmup_start_by_mailbox?.[mailbox]) || e.warmup_start;
+  }
+
+  /** Day of a mailbox's warm-up (1 on the first day). Without a mailbox: the shared warmup_start. */
+  warmupDay(at = this.clock(), mailbox = null) {
+    const start = new Date(`${this.warmupStart(mailbox)}T00:00:00+05:30`);
     return Math.floor((new Date(`${istDay(at)}T00:00:00+05:30`) - start) / DAY) + 1;
   }
 
   /** Outreach emails a mailbox may send today: 0 during warm-up, then the configured ramp. A ramp cap of 0 pauses. */
-  mailboxCap(at = this.clock()) {
+  mailboxCap(at = this.clock(), mailbox = null) {
     const e = this.caps.email;
-    const day = this.warmupDay(at);
+    const day = this.warmupDay(at, mailbox);
     if (!Number.isFinite(day) || day <= e.warmup_days) return 0;
     let cap = e.daily_cap_per_mailbox;
     for (const step of e.outreach_ramp ?? []) if (day >= step.from_day) cap = step.cap;
@@ -213,9 +231,9 @@ export class ContactBudget {
       if (last && now - last.at < cb.new_need_min_gap_days * DAY) return no(`less than ${cb.new_need_min_gap_days} days since the last message`, 'too_soon');
     }
 
-    const cap = this.mailboxCap(now);
+    const cap = this.mailboxCap(now, mailbox);
     if (cap === 0) {
-      const day = this.warmupDay(now);
+      const day = this.warmupDay(now, mailbox);
       return day <= e.warmup_days
         ? no(`${mailbox} is still warming up (day ${day} of ${e.warmup_days})`, 'warmup')
         : no(`${mailbox} is paused: its cap for day ${day} is 0`, 'mailbox_paused');
@@ -262,7 +280,7 @@ export class ContactBudget {
         await this.#unhold(lock, holder);
         return { ...decision, reservation: null };
       }
-      const cap = this.mailboxCap(now);
+      const cap = this.mailboxCap(now, mailbox);
       const used = await this.mailboxSentToday(mailbox, now);
       const unit = await this.#takeUnit(mailbox, istDay(now), cap, used, now);
       if (!unit) {

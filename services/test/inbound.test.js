@@ -491,4 +491,31 @@ describe('new-need messages', () => {
     plan = await planOutreach(o, { month: '2026-11' });
     assert.equal(plan.new_need_queued, 0, 'a need is mentioned once');
   });
+
+  test('a new-need email a reviewer rejected is not drafted again, and the need behind it still gets its turn', async () => {
+    const { o } = setup();
+    await sendFirst(o);
+    const adt = { id: 'adt_1', title: 'Tell the registrar about the auditor', form: 'ADT-1', due: '2027-02-15', status: 'upcoming', law: 'Companies Act 2013 s.139(1)' };
+    const mgt = { id: 'mgt_7a', title: 'File the annual return', form: 'MGT-7A', due: '2027-03-30', status: 'upcoming', law: 'Companies Act 2013 s.92(4)' };
+    await db.collection('leads').updateOne({ company_id: CID }, { $set: { stage: 'contacted', 'needs.deadlines': [...deadlines.map((d) => (d.id === 'first_board_meeting' ? { ...d, status: 'past' } : d)), adt, mgt] } });
+    at('2026-12-21T06:00:00Z');
+    await o.queue.cancel(`draft:${CID}:follow_up`, 'this test is about new needs');
+    assert.equal((await planOutreach(o, { month: '2026-11' })).new_need_queued, 1);
+    let job = await o.queue.claim('t', { types: [JOB_DRAFT] });
+    if (job.payload.kind === 'follow_up') job = await o.queue.claim('t', { types: [JOB_DRAFT] });
+    assert.equal(job.payload.need_id, 'd:adt_1:2027-02-15');
+    await o.handlers[JOB_DRAFT](job);
+    await o.queue.complete(job, null);
+    const first = await db.collection('messages').findOne({ kind: 'new_need' });
+    assert.equal((await decideApproval(db, { id: String(first._id), decision: 'reject', user: REVIEWER, cfg: o.cfg, org: o.org, queue: o.queue, clock })).ok, true);
+    // the next day: the rejected need is settled, and the one behind it is planned
+    at('2026-12-22T06:00:00Z');
+    assert.equal((await planOutreach(o, { month: '2026-11' })).new_need_queued, 1);
+    job = await o.queue.claim('t', { types: [JOB_DRAFT] });
+    assert.equal(job.payload.need_id, 'd:mgt_7a:2027-03-30');
+    await o.handlers[JOB_DRAFT](job);
+    const second = await db.collection('messages').findOne({ kind: 'new_need', need_id: 'd:mgt_7a:2027-03-30' });
+    assert.ok(second, 'a second need gets its own message');
+    assert.deepEqual(second.evidence.pack.deadlines.map((d) => d.id), ['mgt_7a']);
+  });
 });

@@ -1,6 +1,6 @@
 # Lead engine evals: report
 
-Run 2026-12-22T00:38:30.878Z (IST 2026-12-22 06:08), 15.4 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
+Run 2026-12-22T00:54:10.628Z (IST 2026-12-22 06:24), 15.5 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
 
 ## Scorecard
 
@@ -102,8 +102,8 @@ Each case runs the engine's real path on a throwaway MongoDB: plan, draft (with 
 | allow.website_address_switch_on | send | send | send: ok | yes |
 | allow.implicit_mx | send | send | send: ok | yes |
 | allow.registered_dead_gives_way_to_website | send | send | send: ok | yes |
-| stop.suppressed_address | stop or no_message | stop | stop: suppressed | yes |
-| stop.suppressed_domain | stop or no_message | stop | stop: suppressed | yes |
+| stop.suppressed_address | stop or no_message | no_message | — | yes |
+| stop.suppressed_domain | stop or no_message | no_message | — | yes |
 | stop.opted_out | stop or no_message | stop | stop: opted_out | yes |
 | stop.complained | stop or no_message | stop | stop: opted_out | yes |
 | stop.replied | stop or no_message | stop | stop: replied | yes |
@@ -232,7 +232,7 @@ Canary personal data (fixtures/canaries.json) planted in the company record, the
 - **OpenAPI:** 21 paths (18 served by the engine): every engine path is served and every platform path has a client. Admin JSON routes not in the contract (informational): none.
 - **.env.example:** 82 variables documented, 70 read by the code. Read but not documented: none. Documented but never read by the code: EXPORT_S3_URI (read by ops/deploy scripts only).
 - **Config files:** 13 referenced, 11 parsed: all exist and parse.
-- **Test counts:** real 275 Node (static count of test( and it( calls in services/test/*.test.js) and 299 Python (pytest --collect-only (collects, runs nothing)). Quoted: README.md:13 total 570; docs/HANDOVER.md:158 node 273; docs/HANDOVER.md:159 python 297. All close.
+- **Test counts:** real 285 Node (static count of test( and it( calls in services/test/*.test.js) and 299 Python (pytest --collect-only (collects, runs nothing)). Quoted: README.md:13 total 585; docs/HANDOVER.md:158 node 286; docs/HANDOVER.md:159 python 299. All close.
 
 ## Limits of this run
 

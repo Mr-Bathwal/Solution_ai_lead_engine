@@ -141,6 +141,17 @@ const HI = {
 const TEXT = { en: EN, hi: HI };
 
 /**
+ * The two blocks every email ends with, word for word: the signature and the paragraph saying why
+ * the founder is getting it (where the address came from) with the opt-out. The AI is told to copy
+ * them and QC checks that it did (qc.js, closing.*).
+ */
+export function closingBlocks(pack, { kind, language = 'en', sender, org }) {
+  const t = TEXT[language];
+  if (!t) throw new TypeError(`no templates for language ${language}`);
+  return { signature: signature(sender, org), why: kind === 'follow_up' ? t.followWhy(pack) : t.why(pack) };
+}
+
+/**
  * A draft from the templates. `context`: { kind, language, sender: { name, title }, org: { name,
  * website }, firstSubject, firstSentOn } (the last two for a follow-up). Returns { subject, body }.
  * A new-need message (kind 'new_need') is about the one deadline or scheme in pack.need, and names

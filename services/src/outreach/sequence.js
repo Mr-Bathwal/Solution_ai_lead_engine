@@ -59,7 +59,7 @@ const firstTouchKey = (cid, recipient) => (recipient.source === 'company_website
 export async function planOutreach(deps, { month }) {
   const { db, queue, caps, budget, clock } = deps;
   const store = new MessageStore(db, { clock });
-  const stats = { shortlisted: 0, no_address: 0, already_drafted: 0, first_touch_queued: 0, follow_up_queued: 0, follow_up_not_due: 0,
+  const stats = { shortlisted: 0, no_address: 0, suppressed: 0, already_drafted: 0, first_touch_queued: 0, follow_up_queued: 0, follow_up_not_due: 0,
     new_need_queued: 0, new_need_not_allowed: 0, expired: 0 };
   stats.expired = await store.expireOld();
   const leads = await leadsCol(db).find({ 'shortlist.month': month, holdout: false, eligible: true, stage: 'shortlisted' }).toArray();
@@ -73,6 +73,11 @@ export async function planOutreach(deps, { month }) {
     const recipient = company && await firstRecipient(db, company, deps.cfg.recipient);
     if (!recipient) {
       stats.no_address += 1;
+      continue;
+    }
+    // on the do-not-contact list already: never verified (a paid outside call), drafted or put to a reviewer
+    if ((await deps.suppression.check({ email: recipient.address })).length) {
+      stats.suppressed += 1;
       continue;
     }
     const r = await queue.enqueue({ type: JOB_DRAFT, idemKey: firstTouchKey(lead.company_id, recipient), leadId: lead._id, step: 'draft',
@@ -126,13 +131,17 @@ export async function newNeedFor(db, lead, cfg, now) {
   const company = await db.collection('companies').findOne({ _id: lead.company_id });
   const built = buildEvidencePack(company, lead, cfg, { asOf: istDate(now) });
   if (!built.pack) return null;
-  const before = await db.collection('messages').find({ company_id: lead.company_id, status: { $in: ['sent', 'send_unknown', 'approved', 'awaiting_approval', 'sending'] } },
-    { projection: { 'evidence.pack.deadlines': 1, 'evidence.pack.schemes': 1, need_id: 1 } }).toArray();
+  const LIVE = ['sent', 'send_unknown', 'approved', 'awaiting_approval', 'sending'];
+  // a new-need message already drafted for a need settles it whatever became of it: one a reviewer
+  // rejected (or that expired) is not drafted again, and must not hold up the needs behind it
+  const before = await db.collection('messages').find({ company_id: lead.company_id, $or: [{ status: { $in: LIVE } }, { need_id: { $type: 'string' } }] },
+    { projection: { 'evidence.pack.deadlines': 1, 'evidence.pack.schemes': 1, need_id: 1, status: 1 } }).toArray();
   const said = new Set();
   for (const m of before) {
+    if (m.need_id) said.add(m.need_id);
+    if (!LIVE.includes(m.status)) continue;
     for (const d of m.evidence?.pack?.deadlines ?? []) said.add(needIdOf('deadline', d));
     for (const s of m.evidence?.pack?.schemes ?? []) said.add(needIdOf('scheme', s));
-    if (m.need_id) said.add(m.need_id);
   }
   const d = built.pack.deadlines.find((x) => x.status === 'upcoming' && x.id && !said.has(needIdOf('deadline', x)));
   if (d) return { id: needIdOf('deadline', d), type: 'deadline', item: d };
@@ -151,7 +160,7 @@ export function outreachHandlers(deps) {
 
   async function draftStep(job) {
     const { company_id: cid, kind } = job.payload;
-    const idem = MessageStore.idemKey(cid, kind);
+    const idem = MessageStore.idemKey(cid, kind, kind === 'new_need' ? job.payload.need_id : null);
     if (await db.collection('messages').findOne({ idem_key: idem }, { projection: { _id: 1 } })) return { skipped: 'already drafted' };
     const [company, lead] = await Promise.all([db.collection('companies').findOne({ _id: cid }), leadsCol(db).findOne({ company_id: cid })]);
     if (!company || !lead) return { skipped: 'no company or lead' };
@@ -168,6 +177,8 @@ export function outreachHandlers(deps) {
       mailbox = mailboxFor(cid, deps.caps.email.mailbox_ids);
     }
     if (!recipient) return { skipped: 'no address' };
+    // checked again here (the send-time gate checks a third time): a suppressed address goes nowhere, not even to the verifier
+    if ((await deps.suppression.check({ email: recipient.address })).length) return { skipped: 'the address is on the do-not-contact list' };
     if (kind === 'first_touch' && deps.verifier) {
       // a person's address gets the free checks only: it is never sent to the verification service
       const v = await deps.verifier.verify(recipient.address, { external: !recipient.personal });
@@ -191,7 +202,7 @@ export function outreachHandlers(deps) {
     // an address from the company's own website: the email's last paragraph says so (templates.js, why)
     if (recipient.legal_basis === 'published_by_company') pack.contact = { basis: 'published_by_company', domain: recipient.domain };
     // a follow-up may mention when the first email went: that date becomes part of its evidence
-    if (first) pack.thread = { first_sent_on: istDate(first.send.at), first_subject: first.draft.subject };
+    if (first) pack.thread = { first_sent_on: istDate(first.send?.at ?? first.updated_at), first_subject: first.draft.subject };
     if (kind === 'new_need') {
       // the message is about the one new need, and the pack holds nothing else it could mention
       const need = await newNeedFor(db, lead, cfg, clock());
@@ -216,10 +227,13 @@ export function outreachHandlers(deps) {
     if (r.created && r.message.status === 'awaiting_approval') {
       const sampling = await samplingState(db, cfg, { clock });
       if (sampling.active && sampling.kinds.includes(kind)) {
-        if (pickForPerson(sampling.sample_pct)) {
-          await db.collection('messages').updateOne({ _id: r.message._id }, { $set: { approval_route: 'sampled' },
-            $push: { history: { at: clock(), status: 'awaiting_approval', by: 'engine', note: `picked for a person (the ${sampling.sample_pct}% sample)` } } });
-          return { message_id: String(r.message._id), status: 'awaiting_approval', drafter: draft.drafter, route: 'sampled' };
+        // the AI review is advice, but a doubt it raises is never waved through by the engine: a person decides
+        const doubts = Object.entries(draft.qc?.ai_review ?? {}).filter(([, v]) => v === false).map(([k]) => k);
+        if (doubts.length || pickForPerson(sampling.sample_pct)) {
+          const why = doubts.length ? `the AI review doubted it (${doubts.join(', ')}): a person decides` : `picked for a person (the ${sampling.sample_pct}% sample)`;
+          await db.collection('messages').updateOne({ _id: r.message._id }, { $set: { approval_route: doubts.length ? 'ai_review_doubt' : 'sampled' },
+            $push: { history: { at: clock(), status: 'awaiting_approval', by: 'engine', note: why } } });
+          return { message_id: String(r.message._id), status: 'awaiting_approval', drafter: draft.drafter, route: doubts.length ? 'ai_review_doubt' : 'sampled' };
         }
         const d = await store.decide(r.message._id, { decision: 'approve', user: SAMPLE_USER, note: `sample mode: ${sampling.reason}`, cfg, org: deps.org });
         if (d.ok) {
@@ -312,7 +326,7 @@ export function outreachHandlers(deps) {
     const now = clock();
     const smtp = err?.name === 'SmtpError';
     const note = String(err?.message ?? err).slice(0, 300);
-    if (smtp && err.code && err.permanent && err.stage === 'rcpt') {
+    if (smtp && err.code && err.addressRefused) {
       // the server refused the address itself: a hard bounce, known before anything was delivered
       await db.collection('activities').insertOne({ at: now, type: 'bounced', channel: 'email', company_id: msg.company_id, lead_id: msg.lead_id,
         holdout: false, idem_key: `bounced:${msg._id}`, data: { mailbox: msg.mailbox, bounce: 'hard', message_id: msg._id, smtp_code: err.code, stage: err.stage } });
@@ -321,8 +335,9 @@ export function outreachHandlers(deps) {
       await deps.budget.release(reservation, { sent: false });
       return { status: 'bounced', code: err.code };
     }
-    if (smtp && err.code && err.permanent && err.stage === 'message') {
-      // the server read the message and refused it for good (content, policy): not delivered, not to be retried
+    if (smtp && err.code && err.permanent && (err.stage === 'message' || err.stage === 'rcpt')) {
+      // refused for good for the message or the sender (content, policy, reputation), not the address:
+      // not delivered, not retried, and the address stays usable
       await store.move(msg._id, 'sending', 'blocked', { set: { send: { at: now, error: note } }, note: `refused by the mail server: ${note}` });
       await deps.budget.release(reservation, { sent: false });
       return { status: 'blocked', code: err.code };

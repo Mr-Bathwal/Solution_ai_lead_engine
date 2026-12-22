@@ -212,7 +212,7 @@ Authorization: Bearer {LLM_GATEWAY_KEY}
 
 ### 4.1 Sign-ups, service requests and payments (platform → engine)
 
-So the engine can show which paying clients it brought, and compare them with the holdout (design 7.9), the platform sends three kinds of event. They can go one at a time or in batches of up to 100, as they happen or every few minutes.
+So the engine can show which paying clients it brought, and compare them with the holdout (design 7.9), the platform sends three kinds of event (a fourth, below, stops reminders). They can go one at a time or in batches of up to 100, as they happen or every few minutes.
 
 ```
 POST https://<admin host>/api/events
@@ -234,7 +234,7 @@ X-Signature: sha256=<hex HMAC-SHA256 of the raw request body, keyed with PLATFOR
 - **`company_id`** is the CIN or LLPIN. The claim handed it to the platform at sign-up (section 3.1). For a founder who came another way, send it if their business profile has one; the engine still records the event, with no lead.
 - **`at`** is when it happened, with its time zone.
 - **`amount_paise`** applies to payments only, in whole paise. `reference` is the Razorpay payment id, kept for reconciliation.
-- **Nothing about the person** (name, email, phone, user id) is to be sent; anything beyond these fields is dropped.
+- **Nothing about the person** (name, email, phone, user id) is to be sent; anything beyond these fields is dropped. (The one exception is `consent_withdrawn`, below.)
 - **A wrong or missing signature** gets 401 and is logged. After ten in a minute from one address, the engine answers 429 for a minute.
 - **One bad event in a batch** comes back with `"ok": false` and the reason; the rest are recorded.
 
@@ -244,6 +244,20 @@ const body = JSON.stringify({ events });
 const signature = 'sha256=' + crypto.createHmac('sha256', process.env.PLATFORM_EVENTS_SECRET).update(body).digest('hex');
 await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': signature }, body });
 ```
+
+#### A founder turns reminders off on the platform's side
+
+Reminders and scheme alerts sent by email go out through the platform's mail (section 3.2). When a founder unsubscribes from one of those emails, or turns reminders off in their platform settings, send the engine one more event so it stops asking:
+
+```
+{ "id": "evt_8d22", "type": "consent_withdrawn", "at": "2026-11-25T09:00:00+05:30", "company_id": "U62099UP2026PTC254264",
+  "channel": "email", "address": "founder@example.in", "purpose": "deadline_reminders" }
+```
+
+- **`channel`** is `email`, `whatsapp` or `voice`; **`address`** is the email address or phone number that withdrew.
+- **`purpose`** is one of `deadline_reminders`, `service_updates`, `scheme_alerts`, `marketing` or `callback`. Leave it out to withdraw every purpose on that channel.
+- The engine records a withdrawal in its consent ledger for each purpose still granted to that address, and stops sending at once. The address is used only to find the ledger entries; it is not stored with the event. The result lists the purposes it withdrew (`"withdrawn": ["deadline_reminders"]`), empty if none was granted.
+- This is the one event that carries a person's address, because consent belongs to the address. Send it over the same signed request as the others.
 
 ### 4.2 The engine's MCP tools (engine → Mr. AI and the team)
 

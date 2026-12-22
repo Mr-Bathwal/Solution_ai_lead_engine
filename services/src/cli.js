@@ -36,7 +36,7 @@ import { formatPreflight, preflight } from './ops/preflight.js';
 import { platformCheck } from './ops/platform_check.js';
 import { ROOT } from './config.js';
 import { newSecrets } from './ops/secrets.js';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 const HELP = `lead-engine <command>
 
@@ -317,7 +317,14 @@ async function main() {
         const anchors = cfg.ledgerAnchorFile ? readAnchors(cfg.ledgerAnchorFile) : [];
         const r = await ledger.verify({ anchors });
         const head = await ledger.head();
-        console.log(JSON.stringify({ ...r, anchors: anchors.length, head }));
+        // a set path with no file and a ledger with entries: the anchors are lost or the path is wrong,
+        // and a check without them cannot see entries cut off the end; never reported as a plain ok
+        const anchorFile = !cfg.ledgerAnchorFile ? 'not set' : existsSync(cfg.ledgerAnchorFile) ? 'read' : 'missing';
+        console.log(JSON.stringify({ ...r, anchors: anchors.length, anchor_file: anchorFile, head }));
+        if (anchorFile === 'missing' && head.seq > 0) {
+          console.error(`${cfg.ledgerAnchorFile} does not exist: the chain was checked without anchors. If ledger:anchor ran before, the file is lost or LEDGER_ANCHOR_FILE is wrong.`);
+          if (cmd === 'ledger:verify') process.exitCode = 1;
+        }
         if (!r.ok) {
           process.exitCode = 2;
           if (cmd === 'ledger:anchor') console.error('not anchored: the ledger does not verify');
@@ -348,7 +355,7 @@ async function main() {
         if (!o) console.log('CONTACT_KEY_SECRET is not set: the approval queue is read-only');
         const server = createAdminServer({ db, auth, trustProxy: cfg.adminTrustProxy, caps: cfg.caps, monitorCfg: cfg.monitor, eventsSecret: cfg.platformEventsSecret,
           allowedOrigins: cfg.adminAllowedOrigins, signoutUrl: cfg.platformSignoutUrl, mcaInbox: cfg.mcaInbox,
-          outreach: o && { queue: o.queue, cfg: o.cfg, org: o.org, suppression: o.suppression } });
+          outreach: o && { queue: o.queue, cfg: o.cfg, org: o.org, suppression: o.suppression, ledger: o.ledger } });
         if (cfg.platformEventsSecret.length < 32) console.log('PLATFORM_EVENTS_SECRET is not set: /api/events refuses every event');
         await new Promise((resolve) => server.listen(cfg.adminPort, cfg.adminHost, resolve));
         console.log(`Admin pages on http://${cfg.adminHost}:${cfg.adminPort}/admin (${auth.users.length} user(s); sign-in by ${auth.modes.join(', ') || 'nobody yet'}; Ctrl+C to stop)`);
@@ -555,7 +562,7 @@ and the checklist in ops/WEEK4_ACTIONS.md, section 4. Afterwards: LEAD_DB=${cfg.
         people.push({ role: 'reviewer (Neha)', ...newUser('neha.reviewer@solutionai.demo.example', 'reviewer') });
         const auth = new Auth({ users: parseUsers(people.map((p) => p.entry).join(';')), secret: randomBytes(32).toString('hex') });
         const admin = createAdminServer({ db: ddb, auth, caps: dcfg.caps, monitorCfg: dcfg.monitor, eventsSecret: DEMO_SECRET, banner: DEMO_MARKER,
-          mcaInbox: path.join(ROOT, 'data', 'demo', 'inbox'), outreach: { queue: o.queue, cfg: o.cfg, org: o.org, suppression: o.suppression } });
+          mcaInbox: path.join(ROOT, 'data', 'demo', 'inbox'), outreach: { queue: o.queue, cfg: o.cfg, org: o.org, suppression: o.suppression, ledger: o.ledger } });
         const pages = createPublicServer({ db: ddb, tokens: o.tokens, ledger: o.ledger, suppression: o.suppression, queue: o.queue, platform: o.platform,
           cfg: o.cfg, org: o.org, secret: DEMO_SECRET, privacyUrl: dcfg.privacyUrl, privacyContact: dcfg.privacyContact, voice: { cfg: o.voiceCfg, webhook: o.voiceWebhook },
           // a campaign claim's confirmation email is printed here instead of sent, so the walkthrough can open it

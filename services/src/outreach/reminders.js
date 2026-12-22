@@ -43,8 +43,23 @@ const istMinute = (at) => {
 };
 const hhmm = (s) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
 
+/**
+ * Checks config/outreach.json's whatsapp.window_ist: ["HH:MM", "HH:MM"], earlier first, inside 09:00 to
+ * 21:00 IST (the hours the engine's WhatsApp messages keep to, like voice's TRAI window). Throws a
+ * TypeError naming the problem; a malformed window would otherwise let a reminder go at any hour.
+ */
+export function validateWhatsAppWindow(whatsapp) {
+  const w = whatsapp?.window_ist;
+  const ok = (v) => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+  if (!Array.isArray(w) || w.length !== 2 || !ok(w[0]) || !ok(w[1]) || hhmm(w[0]) >= hhmm(w[1]) || hhmm(w[0]) < 9 * 60 || hhmm(w[1]) > 21 * 60) {
+    throw new TypeError(`config/outreach.json is not valid: whatsapp.window_ist must be ["HH:MM", "HH:MM"], earlier first, inside 09:00 to 21:00 IST (it is ${JSON.stringify(w)})`);
+  }
+  return whatsapp;
+}
+
 /** The next moment WhatsApp may be used (inside window_ist), at or after `now`. */
 export function nextWhatsAppWindow(now, cfg) {
+  validateWhatsAppWindow(cfg.whatsapp);
   const [from, to] = cfg.whatsapp.window_ist;
   const m = istMinute(now);
   if (m >= hhmm(from) && m < hhmm(to)) return now;
@@ -114,6 +129,17 @@ export function reminderHandlers(deps) {
   async function contactOf(personId, channel) {
     const person = await db.collection('people').findOne({ _id: new ObjectId(personId) });
     return { person, contact: (person?.contacts ?? []).find((c) => c.channel === channel && c.legal_basis === 'consent') ?? null };
+  }
+
+  /**
+   * The language of a WhatsApp template for this person: Hindi when they agreed on the Hindi page
+   * (the ledger's proof says so) and Meta has approved the Hindi template, else English. An
+   * unapproved Hindi template never holds a reminder back.
+   */
+  async function templateLanguage(name, contact, purpose) {
+    const consent = await ledger.statusForAddress({ channel: 'whatsapp', address: contact.address, purpose });
+    if (consent.entry?.proof?.language !== 'hi') return 'en';
+    return !whatsapp.configured || (await templateApproved(db, name, 'hi')) ? 'hi' : 'en';
   }
 
   /** Checks shared by both jobs. Returns a reason to skip, or null. */
@@ -200,16 +226,17 @@ export function reminderHandlers(deps) {
     const deadline = `${d.title}${/\d/.test(d.form ?? '') && !/no MCA/i.test(d.form) ? ` (${d.form})` : ''}`;
     const pageToken = await tokens.issue({ purpose: 'company_page', companyId: cid, leadId: lead._id });
     if (channel !== 'whatsapp' && !platform.canNotify) return { skipped: 'the platform notify endpoint is not configured yet' };
+    const lang = channel === 'whatsapp' ? await templateLanguage('filing_deadline_reminder', contact, 'deadline_reminders') : 'en';
     const result = await sendOnce(job, () => (channel === 'whatsapp'
-      ? sendWhatsApp({ name: 'filing_deadline_reminder', language: 'en', to: contact.address,
-        bodyParams: [name, deadline, formatDate(due, 'en')], buttonSuffix: pageToken })
+      ? sendWhatsApp({ name: 'filing_deadline_reminder', language: lang, to: contact.address,
+        bodyParams: [name, deadline, formatDate(due, lang)], buttonSuffix: pageToken })
       : platform.notify({ channel: 'email', to: contact.address, type: 'deadline_reminder', idempotency_key: job.idem_key, company: { id: cid, name },
         title: `${name}: ${d.title} is due by ${formatDate(due, 'en')}`, deadline: { id: d.id, title: d.title, form: d.form ?? null, due, law: d.law ?? null },
         link: `${deps.publicBaseUrl.replace(/\/+$/, '')}/c/${pageToken}` })));
     if (result.skipped) return result;
     if (result.dry_run) return { status: 'dry_run' };
     await recordSent({ at: clock(), type: 'sent', channel, company_id: cid, lead_id: lead._id, campaign: 'reminder', holdout: false,
-      idem_key: `sent:${job.idem_key}`, data: { kind: 'reminder', person_id: person._id, deadline_id: did, due, provider_id: result.id ?? null } });
+      idem_key: `sent:${job.idem_key}`, data: { kind: 'reminder', person_id: person._id, deadline_id: did, due, language: lang, provider_id: result.id ?? null } });
     return { status: 'sent' };
   }
 
@@ -223,12 +250,13 @@ export function reminderHandlers(deps) {
     const ready = nextWhatsAppWindow(clock(), cfg);
     if (ready > clock()) throw new DeferError('outside WhatsApp hours', ready);
     const company = await db.collection('companies').findOne({ _id: cid });
-    const r = await sendOnce(job, () => sendWhatsApp({ name: 'reminders_confirmation', language: 'en', to: contact.address, bodyParams: [displayName(company)] }));
+    const lang = await templateLanguage('reminders_confirmation', contact, 'deadline_reminders');
+    const r = await sendOnce(job, () => sendWhatsApp({ name: 'reminders_confirmation', language: lang, to: contact.address, bodyParams: [displayName(company)] }));
     if (r.skipped) return r;
     if (r.dry_run) return { status: 'dry_run' };
     const lead = await db.collection('leads').findOne({ company_id: cid }, { projection: { _id: 1 } });
     await recordSent({ at: clock(), type: 'sent', channel: 'whatsapp', company_id: cid, lead_id: lead?._id ?? null, campaign: 'reminder', holdout: false,
-      idem_key: `sent:${job.idem_key}`, data: { kind: 'reminders_confirmation', person_id: person._id, provider_id: r.id ?? null } });
+      idem_key: `sent:${job.idem_key}`, data: { kind: 'reminders_confirmation', person_id: person._id, language: lang, provider_id: r.id ?? null } });
     return { status: 'sent' };
   }
 

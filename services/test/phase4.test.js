@@ -187,6 +187,24 @@ describe('sample approval (design 7.5)', () => {
     assert.match(m2.history.at(-1).note, /picked for a person \(the 100% sample\)/);
     assert.equal(await db.collection('jobs').countDocuments({ type: JOB_SEND }), 0, 'nothing queued to send');
   });
+
+  test('in force, a draft the AI review doubts always waits for a person', async () => {
+    const { o } = setup();
+    await seed(decided(120));
+    o.cfg.approval = { ...o.cfg.approval, mode: 'sample', switched_on_by: 'Sujas Choudhary', switched_on_on: '2026-11-20', sample_pct: 0 };
+    const real = o.drafter.draft.bind(o.drafter);
+    o.drafter.draft = async (...a) => {
+      const d = await real(...a);
+      return { ...d, qc: { ...d.qc, ai_review: { facts_only: false, no_false_claims: true, polite: true, one_next_step: true, note: 'a date may be wrong', model: 'm', advisory: true } } };
+    };
+    await planOutreach(o, { month: '2026-11' });
+    const r = await o.handlers[JOB_DRAFT](await o.queue.claim('t', { types: [JOB_DRAFT] }));
+    assert.equal(r.route, 'ai_review_doubt');
+    const m = await db.collection('messages').findOne({ kind: 'first_touch', company_id: CID, 'draft.subject': { $exists: true } });
+    assert.deepEqual([m.status, m.approval, m.approval_route], ['awaiting_approval', null, 'ai_review_doubt']);
+    assert.match(m.history.at(-1).note, /the AI review doubted it \(facts_only\)/);
+    assert.equal(await db.collection('jobs').countDocuments({ type: JOB_SEND }), 0);
+  });
 });
 
 describe('the address check before a first email (design 7.3)', () => {
@@ -659,6 +677,36 @@ describe('platform events and attribution', () => {
     assert.equal(again.body.results[0].duplicate, true);
     assert.equal(await db.collection('activities').countDocuments({ type: 'paid' }), 1);
     void o;
+  });
+
+  test('a founder who turns reminders off in the platform stops getting them; the address is not kept', async () => {
+    const { o } = setup();
+    const subject = { type: 'person', id: 'p1' };
+    for (const purpose of ['deadline_reminders', 'scheme_alerts']) {
+      await o.ledger.grant({ subject, channel: 'email', purpose, address: 'founder@vezras.in', wording: 'Email me.', wordingVersion: 'claim-v1', capturedVia: 'company_page_claim' });
+    }
+    const send = (events, ledger = o.ledger) => {
+      const body = JSON.stringify({ events });
+      return receiveEvents(db, { rawBody: body, signature: signBody(EVENTS_SECRET, body), secret: EVENTS_SECRET, ledger, clock });
+    };
+    at('2026-11-25T06:00:00Z');
+    const ev = { id: 'evt_w1', type: 'consent_withdrawn', at: '2026-11-21T11:00:00+05:30', company_id: CID, channel: 'email', address: 'Founder@Vezras.in', purpose: 'deadline_reminders' };
+    assert.deepEqual((await send([ev], null)).body.results[0], { id: 'evt_w1', ok: false, error: 'this server cannot record consent (CONTACT_KEY_SECRET is not set)' });
+    const r = await send([ev]);
+    assert.deepEqual(r.body.results[0], { id: 'evt_w1', ok: true, duplicate: false, known_company: true, withdrawn: ['deadline_reminders'] });
+    assert.equal((await o.ledger.statusForAddress({ channel: 'email', address: 'founder@vezras.in', purpose: 'deadline_reminders' })).granted, false);
+    assert.equal((await o.ledger.statusForAddress({ channel: 'email', address: 'founder@vezras.in', purpose: 'scheme_alerts' })).granted, true, 'only the purpose named');
+    const entry = (await o.ledger.statusForAddress({ channel: 'email', address: 'founder@vezras.in', purpose: 'deadline_reminders' })).entry;
+    assert.deepEqual([entry.captured_via, entry.subject.id, entry.proof.platform_event], ['platform_settings', 'p1', 'evt_w1']);
+    assert.equal((await send([ev])).body.results[0].duplicate, true, 'a resent event is recorded once');
+    // no purpose: everything still granted on that channel
+    assert.deepEqual((await send([{ ...ev, id: 'evt_w2', purpose: undefined }])).body.results[0].withdrawn, ['scheme_alerts']);
+    const note = await db.collection('activities').findOne({ idem_key: 'platform:evt_w1' });
+    assert.equal(note.data.kind, 'consent_withdrawn');
+    assert.doesNotMatch(JSON.stringify(note), /founder@/i, 'the address is not kept with the event');
+    assert.match((await send([{ ...ev, id: 'evt_w3', purpose: 'spam' }])).body.results[0].error, /purpose must be one of/);
+    assert.match((await send([{ ...ev, id: 'evt_w4', channel: 'sms' }])).body.results[0].error, /channel must be one of/);
+    assert.equal((await o.ledger.verify()).ok, true);
   });
 
   test('lift: the shortlist against its holdout, with an honest interval; costs per result', async () => {

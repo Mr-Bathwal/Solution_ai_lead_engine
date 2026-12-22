@@ -19,7 +19,7 @@ import { formatDate, packFacts } from './evidence.js';
  * has been shown to agree with the reviewers.
  */
 
-export const QC_VERSION = 'qc-rules-v2';
+export const QC_VERSION = 'qc-rules-v3';   // v3: closing blocks verbatim, Devanagari digits read as digits, one-line subject
 
 /** The body's word limit for a kind and language: config quality.body_max_words.<kind> is a number or { en, hi }. */
 export function maxWordsFor(cfg, kind, language) {
@@ -61,16 +61,25 @@ const DEVANAGARI = /[ऀ-ॿ]/g;
 const OPT_OUT_RX = /unsubscribe|stop (?:all )?e-?mails|not (?:to )?(?:hear from|write)|ईमेल बंद/i;
 const LETTERS = /[\p{L}]/gu;
 
+/** Devanagari digits read as the digits they are, so every fact rule sees them (३१ मार्च २०२७ is 31 मार्च 2027). */
+const asciiDigits = (s) => s.replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x966));
+/** Any other script's digits: the fact rules cannot read them, so a draft using them fails. */
+const OTHER_DIGITS = /(?![0-9०-९])\p{Nd}/u;
+
 const count = (s, needle) => s.split(needle).length - 1;
 const words = (s) => s.split(/\s+/).filter(Boolean).length;
 
 /**
  * Runs every rule. Returns { passed, checks: [{ id, ok, detail }], checker }. `cfg` is
- * config/outreach.json; `org` is { website } (the one link besides the page and unsubscribe links).
+ * config/outreach.json; `org` is { website } (the one link besides the page and unsubscribe links);
+ * `closing` is { signature, why } from templates.closingBlocks: when given, the body must end with
+ * the two word for word (who is writing, and why the founder is getting it).
  */
-export function qualityCheck(draft, pack, { kind, language, cfg, org = {}, names = [] }) {
-  const subject = String(draft?.subject ?? '');
-  const body = String(draft?.body ?? '');
+export function qualityCheck(draft, pack, { kind, language, cfg, org = {}, names = [], closing = null }) {
+  const rawSubject = String(draft?.subject ?? '');
+  const rawBody = String(draft?.body ?? '');
+  const subject = asciiDigits(rawSubject);
+  const body = asciiDigits(rawBody);
   const text = `${subject}\n${body}`;
   const facts = packFacts(pack);
   const q = cfg.quality;
@@ -142,6 +151,11 @@ export function qualityCheck(draft, pack, { kind, language, cfg, org = {}, names
   add('links.no_others', !extra.length && !/\{\{(?!page_url\}\}|unsubscribe_url\}\})[^}]*\}\}/.test(text),
     extra.length ? `links other than the page, unsubscribe and website: ${extra.join(', ')}` : 'an unknown {{placeholder}}');
   add('opt_out.words', OPT_OUT_RX.test(body.replaceAll(UNSUBSCRIBE_URL, ' ')), 'the opt-out sentence is missing (the unsubscribe link alone is not enough)');
+  if (closing) {
+    const blocks = rawBody.trim().split(/\n{2,}/);
+    add('closing.signature', blocks.at(-2) === closing.signature, 'the signature must be the second-last paragraph, word for word');
+    add('closing.why', blocks.at(-1) === closing.why, 'the last paragraph must say why the founder is getting this, word for word');
+  }
 
   // ---- language -----------------------------------------------------------------------------------
   const letters = (text.match(LETTERS) ?? []).length || 1;
@@ -159,6 +173,8 @@ export function qualityCheck(draft, pack, { kind, language, cfg, org = {}, names
   const subjectLetters = subject.replace(/[^A-Za-z]/g, '');
   add('subject.not_shouted', subjectLetters.length < 8 || subjectLetters.replace(/[^A-Z]/g, '').length / subjectLetters.length <= 0.6, 'the subject is in capitals');
   add('subject.honest', kind === 'follow_up' || !/^\s*(re|fwd?|fw)\s*:/i.test(subject), 'a first email must not pretend to be a reply or a forward');
+  add('subject.one_line', !/[\r\n]/.test(rawSubject), 'the subject must be one line');
+  add('facts.digits', !OTHER_DIGITS.test(text), 'digits from a script other than English or Hindi');
 
   // ---- privacy and length -------------------------------------------------------------------------
   add('privacy.no_contacts', !EMAIL_RX.test(text) && !PHONE_RX.test(rest) && !LONG_NUMBER_RX.test(rest.replace(AMOUNT_RX, ' ')),

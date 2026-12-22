@@ -8,7 +8,7 @@ import { TEST_SECRET, freshDb, startMongo } from './helpers/mongod.js';
 import { loadConfig } from '../src/config.js';
 import { buildOutreach, sendingProblems } from '../src/outreach/index.js';
 import { buildEvidencePack, displayName, formatDate, recipientFor } from '../src/outreach/evidence.js';
-import { templateDraft } from '../src/outreach/templates.js';
+import { closingBlocks, templateDraft } from '../src/outreach/templates.js';
 import { qualityCheck } from '../src/outreach/qc.js';
 import { buildEmail, encodeWords, quotedPrintable } from '../src/outreach/mime.js';
 import { SmtpError, sendSmtp } from '../src/outreach/smtp.js';
@@ -17,7 +17,8 @@ import { decideApproval, recordOutcome, resolveUnknown } from '../src/admin/appr
 import { nextWindowOpen } from '../src/outreach/gate.js';
 import { DeferError, Worker } from '../src/jobs/worker.js';
 import { createPublicServer } from '../src/public/server.js';
-import { JOB_REMINDER, JOB_WA_CONFIRM, planReminders } from '../src/outreach/reminders.js';
+import { JOB_REMINDER, JOB_WA_CONFIRM, nextWhatsAppWindow, planReminders, validateWhatsAppWindow } from '../src/outreach/reminders.js';
+import { SmtpTransport } from '../src/outreach/transport.js';
 import { ConsentLedger } from '../src/consent/ledger.js';
 import { Auth, newUser } from '../src/admin/auth.js';
 import { createAdminServer } from '../src/admin/server.js';
@@ -136,12 +137,12 @@ describe('templates and the quality check', () => {
     const { pack } = buildEvidencePack(company(), leadDoc(), o.cfg, { asOf: '2026-11-20' });
     for (const language of ['en', 'hi']) {
       const first = templateDraft(pack, { kind: 'first_touch', language, sender: { name: 'Gourav B', title: 'Founder office' }, org: o.org });
-      const r1 = qualityCheck(first, pack, ctx(o, 'first_touch', language));
+      const r1 = qualityCheck(first, pack, ctx(o, 'first_touch', language, { closing: closingBlocks(pack, { kind: 'first_touch', language, sender: { name: 'Gourav B', title: 'Founder office' }, org: o.org }) }));
       assert.equal(r1.passed, true, `${language} first: ${JSON.stringify(r1.checks.filter((c) => !c.ok))}`);
       assert.match(first.body, /was due by 13 November 2026|13 नवंबर 2026 थी/);
       const threaded = { ...pack, thread: { first_sent_on: '2026-11-20', first_subject: first.subject } };
       const follow = templateDraft(threaded, { kind: 'follow_up', language, sender: { name: 'Gourav B' }, org: o.org, firstSubject: first.subject, firstSentOn: '2026-11-20' });
-      const r2 = qualityCheck(follow, threaded, ctx(o, 'follow_up', language));
+      const r2 = qualityCheck(follow, threaded, ctx(o, 'follow_up', language, { closing: closingBlocks(threaded, { kind: 'follow_up', language, sender: { name: 'Gourav B' }, org: o.org }) }));
       assert.equal(r2.passed, true, `${language} follow-up: ${JSON.stringify(r2.checks.filter((c) => !c.ok))}`);
       assert.match(follow.subject, /^Re: /);
     }
@@ -165,6 +166,36 @@ describe('templates and the quality check', () => {
     assert.ok(failing({ ...good, body: `${good.body}\nनमस्ते` }).includes('language'));
     const anonymous = { subject: good.subject.replaceAll('Vezras Technologies Private Limited', 'Your company'), body: good.body.replaceAll('Vezras Technologies Private Limited', 'the company') };
     assert.ok(failing(anonymous).includes('facts.company_named'));
+  });
+
+  test('the closing paragraphs are word for word, Hindi digits are facts too, and a subject is one line', () => {
+    const { o } = setup();
+    const { pack } = buildEvidencePack(company(), leadDoc(), o.cfg, { asOf: '2026-11-20' });
+    const sender = { name: 'Gourav B' };
+    const good = templateDraft(pack, { kind: 'first_touch', language: 'en', sender, org: o.org });
+    const closing = closingBlocks(pack, { kind: 'first_touch', language: 'en', sender, org: o.org });
+    const failing = (d, language = 'en', c = closing) => qualityCheck(d, pack, ctx(o, 'first_touch', language, { closing: c })).checks.filter((x) => !x.ok).map((x) => x.id);
+    assert.deepEqual(failing(good), []);
+    // no sender and no legal basis, only an unsubscribe line: every other rule passes, these two do not
+    const blocks = good.body.split('\n\n');
+    const bare = { ...good, body: [...blocks.slice(0, -2), 'To unsubscribe: {{unsubscribe_url}}'].join('\n\n') };
+    assert.deepEqual(failing(bare), ['closing.signature', 'closing.why']);
+    assert.deepEqual(failing({ ...good, body: good.body.replace("Ministry of Corporate Affairs register", 'public records') }), ['closing.why']);
+    // a Hindi draft with an invented date and amount in Devanagari digits fails like one in ASCII digits
+    const hiClosing = closingBlocks(pack, { kind: 'first_touch', language: 'hi', sender, org: o.org });
+    const hi = templateDraft(pack, { kind: 'first_touch', language: 'hi', sender, org: o.org });
+    assert.deepEqual(failing(hi, 'hi', hiClosing), []);
+    const hiBlocks = hi.body.split('\n\n');
+    const withFact = (line) => ({ ...hi, body: [...hiBlocks.slice(0, -2), line, ...hiBlocks.slice(-2)].join('\n\n') });
+    assert.ok(failing(withFact('अंतिम तिथि ३१ मार्च २०२७ है।'), 'hi', hiClosing).includes('facts.dates'));
+    assert.ok(failing(withFact('शुल्क ₹५,००० है।'), 'hi', hiClosing).includes('facts.amounts'));
+    assert.ok(failing(withFact('कॉल करें ९८७६५ ४३२१०'), 'hi', hiClosing).includes('privacy.no_contacts'));
+    // the same real date in Devanagari digits is the fact it is
+    const realHi = hi.body.match(/\d{1,2} \S+ 2026/)[0];
+    const deva = realHi.replace(/\d/g, (d) => String.fromCharCode(0x966 + Number(d)));
+    assert.deepEqual(failing({ ...hi, body: hi.body.replace(realHi, deva) }, 'hi', hiClosing), []);
+    assert.ok(failing(withFact('अंतिम तिथि ٣١ है।'), 'hi', hiClosing).includes('facts.digits'), 'digits of another script cannot be checked');
+    assert.ok(failing({ ...good, subject: `${good.subject}\nBcc: x` }).includes('subject.one_line'));
   });
 
   test('an amount beside a scheme must be that scheme\'s own', () => {
@@ -404,6 +435,72 @@ describe('the sequence: draft, approval, gate, send', () => {
     assert.equal(await db.collection('audit_log').countDocuments({ action: 'outcome_recorded' }), 1);
   });
 
+  test('a policy refusal keeps the address; a missing password is retried, never "may have been sent"', async () => {
+    const policy = { kind: 'smtp', send: async () => { throw new SmtpError('SMTP rcpt refused: 550 5.7.1 rejected for policy reasons', { code: 550, stage: 'rcpt', permanent: true, enhanced: '5.7.1' }); } };
+    const { o } = setup({}, { transport: policy });
+    const msg = await draftAndApprove(o);
+    assert.equal((await o.handlers[JOB_SEND](await claimJob(o, JOB_SEND))).status, 'blocked');
+    assert.equal(await o.suppression.isSuppressed({ email: 'info@vezras.in' }), false, 'the address is not to blame');
+    assert.equal(await db.collection('activities').countDocuments({ type: 'bounced' }), 0);
+    assert.equal((await db.collection('usage').findOne({ meter: `email:${msg.mailbox}` })).count, 0);
+    assert.equal(new SmtpError('x', { code: 550, stage: 'rcpt', permanent: true, enhanced: '5.1.1' }).addressRefused, true);
+    assert.equal(new SmtpError('550 mailbox unavailable', { code: 550, stage: 'rcpt', permanent: true }).addressRefused, true);
+    assert.equal(new SmtpError('550 blocked by spamhaus', { code: 550, stage: 'rcpt', permanent: true }).addressRefused, false);
+
+    // the real SMTP transport with no password: nothing was attempted, so the message waits, unsent
+    for (const c of ['messages', 'jobs', 'usage', 'activities']) await db.collection(c).deleteMany({});
+    let connected = 0;
+    const { o: o2 } = setup({}, { transport: new SmtpTransport({ send: async () => { connected += 1; } }) });
+    const m2 = await draftAndApprove(o2);
+    await assert.rejects(o2.handlers[JOB_SEND](await claimJob(o2, JOB_SEND)), /no address or SMTP password/);
+    assert.equal(connected, 0);
+    assert.equal((await db.collection('messages').findOne({ _id: m2._id })).status, 'approved', 'back in line, not send_unknown');
+    assert.equal((await db.collection('usage').findOne({ meter: `email:${m2.mailbox}` })).count, 0);
+  });
+
+  test('an interrupted send a person finds in the Sent folder is followed up like any other', async () => {
+    const { o } = setup();
+    const m = await draftAndApprove(o);
+    at('2026-11-20T05:00:00Z');
+    await db.collection('messages').updateOne({ _id: m._id }, { $set: { status: 'sending' }, $push: { history: { at: new Date('2026-11-20T05:00:00Z'), status: 'sending', by: 'engine', note: null } } });
+    assert.deepEqual(await o.handlers[JOB_SEND](await claimJob(o, JOB_SEND)), { status: 'send_unknown' });
+    at('2026-11-20T09:00:00Z');
+    assert.deepEqual(await resolveUnknown(db, { id: String(m._id), wasSent: true, user: REVIEWER, queue: o.queue, clock }), { status: 'sent' });
+    const sent = await db.collection('messages').findOne({ _id: m._id });
+    assert.equal(sent.send.at.toISOString(), '2026-11-20T05:00:00.000Z', 'when it was handed over, not when a person found it');
+    at('2026-11-28T06:00:00Z');
+    assert.equal((await planOutreach(o, { month: '2026-11' })).follow_up_queued, 1);
+    await o.handlers[JOB_DRAFT](await claimJob(o, JOB_DRAFT));
+    const follow = await db.collection('messages').findOne({ kind: 'follow_up' });
+    assert.ok(follow, 'drafted, not crashed');
+    assert.match(follow.draft.body, /20 November 2026/);
+  });
+
+  test('a suppressed address is never planned, verified or drafted', async () => {
+    const { o } = setup();
+    await o.suppression.add({ email: 'info@vezras.in' }, { reason: 'manual', source: { via: 'test' } });
+    const stats = await planOutreach(o, { month: '2026-11' });
+    assert.equal(stats.suppressed, 1);
+    assert.equal(stats.first_touch_queued, 0);
+    assert.equal(await db.collection('jobs').countDocuments({}), 0);
+    // a draft job queued before the address was suppressed stops at once
+    await o.queue.enqueue({ type: JOB_DRAFT, idemKey: 'draft:test', leadId: null, step: 'draft', payload: { company_id: CID, kind: 'first_touch' } });
+    assert.deepEqual(await o.handlers[JOB_DRAFT](await claimJob(o, JOB_DRAFT)), { skipped: 'the address is on the do-not-contact list' });
+    assert.equal(await db.collection('messages').countDocuments({}), 0);
+    assert.equal(await db.collection('verifications').countDocuments({}).catch(() => 0), 0);
+  });
+
+  test('WhatsApp hours must be a real window inside 09:00 to 21:00 IST', () => {
+    for (const bad of [undefined, ['9:00', '21:00'], ['21:00', '09:00'], ['08:00', '20:00'], ['10:00', '22:30'], ['10:00'], ['ten', 'six']]) {
+      assert.throws(() => validateWhatsAppWindow({ window_ist: bad }), /whatsapp\.window_ist/, JSON.stringify(bad));
+      assert.throws(() => nextWhatsAppWindow(new Date(), { whatsapp: { window_ist: bad } }), /whatsapp\.window_ist/);
+    }
+    assert.doesNotThrow(() => validateWhatsAppWindow({ window_ist: ['09:00', '21:00'] }));
+    const cfg = loadConfig({ CONTACT_KEY_SECRET: TEST_SECRET });
+    cfg.outreach = { ...cfg.outreach, whatsapp: { ...cfg.outreach.whatsapp, window_ist: ['07:00', '23:00'] } };
+    assert.throws(() => buildOutreach(cfg, db, { clock }), /whatsapp\.window_ist/, 'the worker refuses to start');
+  });
+
   test('a follow-up threads under the first email, seven days later, and a recorded reply stops it', async () => {
     const { o } = setup();
     await draftAndApprove(o);
@@ -525,6 +622,14 @@ describe('the company page, the claim and unsubscribing', () => {
       const msg = await draftAndApprove(o);
       await o.handlers[JOB_SEND](await claimJob(o, JOB_SEND));
       const token = await o.tokens.issue({ purpose: 'unsubscribe', companyId: CID, messageId: msg._id });
+      // an unsubscribe link outlives the page link: an old email's link still works
+      const life = async (purpose) => {
+        const t = await db.collection('page_tokens').find({ purpose }).sort({ created_at: -1 }).limit(1).next();
+        return Math.round((t.expires_at - t.created_at) / 86_400_000);
+      };
+      assert.equal(await life('unsubscribe'), 730);
+      await o.tokens.issue({ purpose: 'company_page', companyId: CID });
+      assert.equal(await life('company_page'), 120);
       const page = await (await fetch(`${base}/u/${token}`)).text();
       assert.match(page, /i•••@vezras\.in/, 'the address is masked on the page');
       assert.equal(await o.suppression.isSuppressed({ email: 'info@vezras.in' }), false, 'opening the link changes nothing');
@@ -650,6 +755,36 @@ describe('reminders for founders who asked for them', () => {
     await o.ledger.withdraw({ subject: { type: 'person', id: String(person) }, channel: 'whatsapp', purpose: 'deadline_reminders', address: '+919876543210',
       wording: 'STOP', wordingVersion: 'whatsapp-stop', capturedVia: 'whatsapp_reply' });
     assert.deepEqual(await o.handlers[JOB_REMINDER](job), { skipped: 'consent is not (or no longer) granted' });
+  });
+
+  test('a founder who agreed on the Hindi page gets the Hindi template once Meta approves it, English until then', async () => {
+    const sentTo = [];
+    const fetchFn = async (url, init) => {
+      sentTo.push(JSON.parse(init.body));
+      return { ok: true, json: async () => ({ messages: [{ id: `wamid.${sentTo.length}` }] }) };
+    };
+    const { o } = setup({ WHATSAPP_PHONE_NUMBER_ID: '123', WHATSAPP_TOKEN: 't' }, { fetch: fetchFn });
+    await db.collection('leads').updateOne({ company_id: CID }, { $set: { stage: 'claimed', 'needs.deadlines.1.due': '2026-11-27' } });
+    const person = (await db.collection('people').insertOne({ name: 'Asha Verma', company_ids: [CID], created_at: new Date(now), updated_at: new Date(now),
+      contacts: [{ channel: 'whatsapp', address: '+919876543210', source: 'company_page_claim', legal_basis: 'consent', verified: false }] })).insertedId;
+    await o.ledger.grant({ subject: { type: 'person', id: String(person) }, channel: 'whatsapp', purpose: 'deadline_reminders', address: '+919876543210',
+      wording: 'मुझे WhatsApp पर रिमाइंडर भेजें।', wordingVersion: 'claim-v1-hi', capturedVia: 'company_page_claim', proof: { language: 'hi' } });
+    for (const language of ['en', 'hi']) {
+      await db.collection('channel_templates').insertOne({ _id: `whatsapp:filing_deadline_reminder:${language}`, channel: 'whatsapp', name: 'filing_deadline_reminder',
+        language, category: 'UTILITY', status: language === 'en' ? 'APPROVED' : 'PENDING', quality: 'GREEN', meta_id: language, synced_at: new Date(now) });
+    }
+    assert.equal((await planReminders(o)).queued, 1);
+    const job = await o.queue.claim('w', { types: [JOB_REMINDER] });
+    assert.deepEqual(await o.handlers[JOB_REMINDER](job), { status: 'sent' }, 'the Hindi template is not approved yet: English, not a wait');
+    assert.equal(sentTo[0].template.language.code, 'en');
+    // Meta approves the Hindi one: the next reminder uses it, with the date in Hindi
+    await db.collection('channel_templates').updateOne({ _id: 'whatsapp:filing_deadline_reminder:hi' }, { $set: { status: 'APPROVED' } });
+    await db.collection('activities').deleteMany({});
+    await db.collection('jobs').updateOne({ _id: job._id }, { $unset: { send_started_at: '' } });
+    assert.deepEqual(await o.handlers[JOB_REMINDER](job), { status: 'sent' });
+    assert.equal(sentTo[1].template.language.code, 'hi');
+    assert.equal(sentTo[1].template.components[0].parameters[2].text, '27 नवंबर 2026');
+    assert.equal((await db.collection('activities').findOne({ type: 'sent' })).data.language, 'hi');
   });
 });
 

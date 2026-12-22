@@ -58,8 +58,9 @@
     ]
   },
   "page": {
-    "_comment": "The company page and the unsubscribe link live behind unguessable links that expire.",
-    "token_days": 120
+    "_comment": "The company page and the unsubscribe link live behind unguessable links that expire. An unsubscribe link lives longer: an old email's link must still work.",
+    "token_days": 120,
+    "unsubscribe_token_days": 730
   },
   "claim": {
     "_comment": "claim-v2 (Phase 4) adds the call-back consent and says the number may be used for a call.",

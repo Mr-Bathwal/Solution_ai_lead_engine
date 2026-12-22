@@ -10,7 +10,7 @@ import { Drafter } from './draft.js';
 import { ComplianceGate } from './gate.js';
 import { LlmGateway } from './llm.js';
 import { PlatformClient } from './platform.js';
-import { reminderHandlers } from './reminders.js';
+import { reminderHandlers, validateWhatsAppWindow } from './reminders.js';
 import { outreachHandlers } from './sequence.js';
 import { PageTokens } from './tokens.js';
 import { mailboxesFromEnv, transportFromEnv } from './transport.js';
@@ -42,13 +42,15 @@ export function buildOutreach(cfg, db, { clock = () => new Date(), log = console
   const mailboxes = mailboxesFromEnv(env, cfg.caps.email.mailbox_ids);
   const llm = new LlmGateway(db, { url: env.LLM_GATEWAY_URL, key: env.LLM_GATEWAY_KEY, cfg: cfg.llm, caps: cfg.caps,
     models: { small: env.LLM_MODEL_SMALL, strong: env.LLM_MODEL_STRONG }, fetch, clock });
-  const outbox = env.OUTBOX_DIR || path.join(ROOT, 'data', 'outbox');
+  validateWhatsAppWindow(o.whatsapp);
+  // a relative OUTBOX_DIR is the repository's, wherever the command runs from (transportFromEnv reads it the same way)
+  const outbox = env.OUTBOX_DIR ? path.resolve(ROOT, env.OUTBOX_DIR) : path.join(ROOT, 'data', 'outbox');
   const deps = {
     db, queue, cfg: o, caps: cfg.caps, org: o.org, mailboxes, suppression, ledger, budget, clock, log,
     drafter: new Drafter({ llm, cfg: o, org: o.org }),
     gate: new ComplianceGate({ cfg: o, caps: cfg.caps, budget, suppression, mailboxes, ledger, clock }),
     transport: transport ?? transportFromEnv(env, { root: ROOT }),
-    tokens: new PageTokens(db, { days: o.page.token_days, clock }),
+    tokens: new PageTokens(db, { days: o.page.token_days, unsubscribeDays: o.page.unsubscribe_token_days, clock }),
     platform: new PlatformClient({ onboardingUrl: env.PLATFORM_ONBOARDING_URL, notifyUrl: env.PLATFORM_NOTIFY_URL,
       signupUrl: env.PLATFORM_SIGNUP_URL || o.org.website, key: env.PLATFORM_API_KEY, fetch }),
     whatsapp: new WhatsAppClient({ phoneNumberId: env.WHATSAPP_PHONE_NUMBER_ID, wabaId: env.WHATSAPP_WABA_ID, token: env.WHATSAPP_TOKEN,

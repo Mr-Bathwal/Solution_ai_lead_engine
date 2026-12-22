@@ -105,6 +105,10 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
     const anchors = cfg.ledgerAnchorFile ? readAnchors(cfg.ledgerAnchorFile) : [];
     const v = await new ConsentLedger(db, { secret: cfg.contactKeySecret, clock }).verify({ anchors, maxProblems: 3 });
     add(v.ok ? ok('core', 'consent ledger', `verifies (${v.checked} entries)`) : fail('core', 'consent ledger', `does not verify at entry ${v.seq}: ${v.reason}`, 'stop sending and investigate (docs/HANDOVER.md)'));
+    if (cfg.ledgerAnchorFile && !existsSync(cfg.ledgerAnchorFile) && v.checked > 0) {
+      add(warn('core', 'ledger anchors', `${cfg.ledgerAnchorFile} does not exist, so the chain was checked without anchors`,
+        'if ledger:anchor has run before, the file is lost or LEDGER_ANCHOR_FILE is wrong; otherwise run ledger:anchor now'));
+    }
   }
 
   // ---- data -------------------------------------------------------------------------------------------
@@ -142,6 +146,11 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
   const day = budget.warmupDay(now);
   add(day > cfg.caps.email.warmup_days ? ok('email', 'warm-up', `over (day ${day}); ${budget.mailboxCap(now)} emails a day per mailbox`)
     : fail('email', 'warm-up', `day ${day} of ${cfg.caps.email.warmup_days}`, 'wait for the warm-up to end; the gate holds emails until then'));
+  // a mailbox with its own later start is still warming up while the others send
+  for (const [id, start] of Object.entries(cfg.caps.email.warmup_start_by_mailbox ?? {})) {
+    const own = budget.warmupDay(now, id);
+    if (own <= cfg.caps.email.warmup_days) add(warn('email', `warm-up (${id})`, `began ${start}: day ${own} of ${cfg.caps.email.warmup_days}`, 'it sends nothing until its own warm-up ends'));
+  }
   // The warm-up is counted from a date in caps.json, not from what was sent. If the people warming the
   // mailboxes logged nothing, the engine would start brand-new mailboxes at full volume.
   const log = warmupLog ? warmupLogged(warmupLog, istDay(now)) : null;

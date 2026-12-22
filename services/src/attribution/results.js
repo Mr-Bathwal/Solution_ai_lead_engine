@@ -128,7 +128,7 @@ export async function channels(db, { caps, clock = () => new Date() }) {
   for (const id of caps.email.mailbox_ids) {
     const h = await budget.mailboxHealth(id, now);
     const e = caps.email;
-    mailboxes.push({ id, ...h, sent_today: await budget.mailboxSentToday(id, now), cap_today: budget.mailboxCap(now), warmup_day: budget.warmupDay(now),
+    mailboxes.push({ id, ...h, sent_today: await budget.mailboxSentToday(id, now), cap_today: budget.mailboxCap(now, id), warmup_day: budget.warmupDay(now, id),
       paused: h.bouncePct > e.pause_if_bounce_pct_above || h.complaintPct > e.pause_if_complaint_pct_above,
       limits: { bounce_pct: e.pause_if_bounce_pct_above, complaint_pct: e.pause_if_complaint_pct_above } });
   }

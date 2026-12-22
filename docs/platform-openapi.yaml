@@ -536,13 +536,16 @@ components:
       required: [id, type, at, company_id]
       properties:
         id: { type: string, pattern: "^[A-Za-z0-9_.:-]{1,100}$", description: "unique; test_... is checked but not recorded" }
-        type: { enum: [signed_up, service_request, paid] }
+        type: { enum: [signed_up, service_request, paid, consent_withdrawn] }
         at: { type: string, format: date-time, description: "when it happened, with its time zone" }
         company_id: { type: string, description: CIN or LLPIN }
         amount_paise: { type: integer, minimum: 0, maximum: 1000000000, description: payments only }
         currency: { const: INR }
         service: { type: string, maxLength: 80 }
         reference: { type: string, maxLength: 100, description: e.g. the Razorpay payment id }
+        channel: { enum: [email, whatsapp, voice], description: consent_withdrawn only }
+        address: { type: string, maxLength: 320, description: "consent_withdrawn only: the email address or phone number that withdrew; used to find the consent, not stored" }
+        purpose: { enum: [deadline_reminders, service_updates, scheme_alerts, marketing, callback], description: "consent_withdrawn only; leave out for every purpose on the channel" }
       additionalProperties: false
     EventsResult:
       type: object
@@ -560,3 +563,4 @@ components:
               duplicate: { type: boolean }
               known_company: { type: boolean }
               test: { type: boolean }
+              withdrawn: { type: array, items: { type: string }, description: "consent_withdrawn only: the purposes withdrawn" }

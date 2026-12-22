@@ -1,7 +1,7 @@
 import { formatDate } from './evidence.js';
 import { LlmUnavailable } from './llm.js';
 import { maxWordsFor, qualityCheck } from './qc.js';
-import { PAGE_URL, TEMPLATE_VERSION, templateDraft } from './templates.js';
+import { PAGE_URL, TEMPLATE_VERSION, closingBlocks, templateDraft } from './templates.js';
 
 /**
  * Writes a message from an evidence pack (design 7.5). With the LLM gateway configured, the strong
@@ -76,14 +76,15 @@ export class Drafter {
   async draft(pack, ctx) {
     const { kind, language } = ctx;
     const tpl = templateDraft(pack, { kind, language, sender: ctx.sender, org: this.org, firstSubject: ctx.firstSubject, firstSentOn: ctx.firstSentOn });
+    // the signature and the why-you-are-getting-this paragraph: fixed text every draft must end with
+    const closing = closingBlocks(pack, { kind, language, sender: ctx.sender, org: this.org });
     // ctx.names: the people the engine knows at the company, whom a company-level email never names
-    const check = (d) => qualityCheck(d, pack, { kind, language, cfg: this.cfg, org: this.org, names: ctx.names ?? [] });
+    const check = (d) => qualityCheck(d, pack, { kind, language, cfg: this.cfg, org: this.org, names: ctx.names ?? [], closing });
     const tries = [];
     if (this.llm?.configured) {
-      // the parts the AI must copy word for word, taken from the template so they are identical
-      const blocks = tpl.body.split('\n\n');
+      // the parts the AI must copy word for word
       const fixed = {
-        signature: blocks.at(-2), optOut: blocks.at(-1), firstSubject: ctx.firstSubject, firstSentOn: ctx.firstSentOn,
+        signature: closing.signature, optOut: closing.why, firstSubject: ctx.firstSubject, firstSentOn: ctx.firstSentOn,
         dateText: (iso) => formatDate(iso, language) ?? iso,
       };
       let feedback = [];
@@ -103,14 +104,14 @@ export class Drafter {
         const qc = d ? check(d) : { passed: false, checks: [{ id: 'format', ok: false, detail: 'the answer was not {"subject", "body"} JSON' }] };
         tries.push({ drafter: 'ai', model: res.model, passed: qc.passed, failed: qc.checks.filter((c) => !c.ok).map((c) => c.id) });
         if (d && qc.passed) {
-          return { ...d, drafter: 'ai', prompt_version: PROMPT_VERSION, model: res.model, qc: await this.#review(d, pack, qc, ctx), tries };
+          return { ...d, drafter: 'ai', prompt_version: PROMPT_VERSION, model: res.model, qc: await this.#review(d, pack, qc, ctx), tries, closing };
         }
         feedback = qc.checks.filter((c) => !c.ok).map((c) => `${c.id}: ${c.detail}`);
       }
     }
     const qc = check(tpl);
     tries.push({ drafter: 'template', passed: qc.passed });
-    return { ...tpl, drafter: 'template', prompt_version: TEMPLATE_VERSION, model: null, qc: qc.passed ? await this.#review(tpl, pack, qc, ctx) : qc, tries };
+    return { ...tpl, drafter: 'template', prompt_version: TEMPLATE_VERSION, model: null, qc: qc.passed ? await this.#review(tpl, pack, qc, ctx) : qc, tries, closing };
   }
 
   /**

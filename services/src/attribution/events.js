@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { PURPOSES as CONSENT_PURPOSES } from '../consent/ledger.js';
 
 /**
  * Events from the platform (design 7.9 and 8, "Service requests and payments: Platform -> engine"):
@@ -17,9 +18,20 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
  *
  * Only these fields are kept. Nothing about the person who paid is sent or stored: the platform
  * identifies the company by its CIN or LLPIN, which the claim handed over at sign-up.
+ *
+ * One more type stops messages instead of counting them: a founder who turned reminders off in the
+ * platform, or unsubscribed from an email the platform sent for the engine (PLATFORM_CONTRACTS 3.4):
+ *
+ *   { "id": "evt_124", "type": "consent_withdrawn", "at": "...", "company_id": "U62099UP2026PTC300001",
+ *     "channel": "email", "address": "founder@example.in", "purpose": "deadline_reminders" }
+ *
+ * `purpose` may be left out to withdraw every purpose on that channel. The consent ledger records a
+ * withdrawal (captured via platform_settings) for each purpose still granted to that address; the
+ * address itself is used only to find the ledger entries and is never stored with the event.
  */
 
-export const EVENT_TYPES = ['signed_up', 'service_request', 'paid'];
+export const EVENT_TYPES = ['signed_up', 'service_request', 'paid', 'consent_withdrawn'];
+const WITHDRAW_CHANNELS = ['email', 'whatsapp', 'voice'];
 const ID_RX = /^[A-Za-z0-9_.:-]{1,100}$/;
 const CIN_OR_LLPIN = /^([UL][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}|[A-Z]{3}-[0-9]{4})$/;
 const TOUCH = ['sent', 'opened', 'replied', 'claimed', 'call_completed', 'call_requested'];
@@ -46,6 +58,12 @@ export function validateEvent(e, { now = new Date() } = {}) {
   if (at.getTime() > now.getTime() + 10 * 60_000) return { error: 'at is in the future' };
   const companyId = String(e.company_id ?? '').toUpperCase();
   if (!CIN_OR_LLPIN.test(companyId)) return { error: 'company_id must be a CIN or LLPIN' };
+  if (e.type === 'consent_withdrawn') {
+    if (!WITHDRAW_CHANNELS.includes(e.channel)) return { error: `channel must be one of ${WITHDRAW_CHANNELS.join(', ')}` };
+    if (typeof e.address !== 'string' || !e.address.trim() || e.address.length > 320) return { error: 'address must be the email address or phone number that withdrew' };
+    if (e.purpose !== undefined && e.purpose !== null && !CONSENT_PURPOSES.includes(e.purpose)) return { error: `purpose must be one of ${CONSENT_PURPOSES.join(', ')}, or left out for all` };
+    return { event: { id: String(e.id), type: e.type, at, company_id: companyId, channel: e.channel, address: e.address.trim(), purpose: e.purpose ?? null } };
+  }
   let amount = null;
   if (e.type === 'paid') {
     if (!Number.isInteger(e.amount_paise) || e.amount_paise < 0 || e.amount_paise > 1_000_000_000) return { error: 'amount_paise must be a whole number of paise' };
@@ -54,6 +72,34 @@ export function validateEvent(e, { now = new Date() } = {}) {
   }
   const short = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
   return { event: { id: String(e.id), type: e.type, at, company_id: companyId, amount_paise: amount, service: short(e.service, 80), reference: short(e.reference, 100) } };
+}
+
+/**
+ * A founder withdrew on the platform: a withdrawal in the ledger for each purpose still granted to the
+ * address on that channel, and one note on the timeline (without the address). Returns { recorded,
+ * duplicate, lead, withdrawn }.
+ */
+export async function recordWithdrawal(db, ledger, event, { clock = () => new Date() } = {}) {
+  const lead = await db.collection('leads').findOne({ company_id: event.company_id }, { projection: { _id: 1, holdout: 1 } });
+  const idem = `platform:${event.id}`;
+  if (await db.collection('activities').findOne({ idem_key: idem }, { projection: { _id: 1 } })) return { recorded: false, duplicate: true, lead: lead?._id ?? null, withdrawn: [] };
+  const withdrawn = [];
+  for (const purpose of event.purpose ? [event.purpose] : CONSENT_PURPOSES) {
+    const held = await ledger.statusForAddress({ channel: event.channel, address: event.address, purpose });
+    if (!held.granted) continue;
+    await ledger.withdraw({ subject: held.entry.subject, channel: event.channel, purpose, address: event.address,
+      wording: 'Turned off in the SolutionAI platform.', wordingVersion: 'platform-settings', capturedVia: 'platform_settings',
+      proof: { platform_event: event.id }, recordedBy: 'platform' });
+    withdrawn.push(purpose);
+  }
+  try {
+    await db.collection('activities').insertOne({ at: event.at, type: 'note', channel: 'platform', company_id: event.company_id, lead_id: lead?._id ?? null,
+      campaign: 'platform', holdout: lead ? lead.holdout === true : null, idem_key: idem,
+      data: { kind: 'consent_withdrawn', event_id: event.id, channel: event.channel, purposes: withdrawn, received_at: clock() } });
+  } catch (err) {
+    if (err?.code !== 11000) throw err;
+  }
+  return { recorded: true, duplicate: false, lead: lead?._id ?? null, withdrawn };
 }
 
 /**
@@ -94,7 +140,7 @@ export async function recordEvent(db, event, { clock = () => new Date() } = {}) 
  * The whole request: signature, then each event. Returns { status, body } for the HTTP answer.
  * A refused signature is written to audit_log (the platform's key may have leaked or changed).
  */
-export async function receiveEvents(db, { rawBody, signature, secret, address = null, clock = () => new Date() }) {
+export async function receiveEvents(db, { rawBody, signature, secret, address = null, ledger = null, clock = () => new Date() }) {
   if (!secret || secret.length < 32) return { status: 503, body: { error: 'PLATFORM_EVENTS_SECRET is not configured on this server' } };
   if (!verifySignature(secret, rawBody, signature)) {
     await db.collection('audit_log').insertOne({ at: clock(), actor: 'platform', role: null, action: 'event_received', target: null, fields: null,
@@ -121,6 +167,16 @@ export async function receiveEvents(db, { rawBody, signature, secret, address = 
       // the platform's own integration tests: checked and answered like a real event, never recorded
       const lead = await db.collection('leads').findOne({ company_id: v.event.company_id }, { projection: { _id: 1 } });
       results.push({ id: v.event.id, ok: true, test: true, duplicate: false, known_company: Boolean(lead) });
+      continue;
+    }
+    if (v.event.type === 'consent_withdrawn') {
+      // without the ledger (no CONTACT_KEY_SECRET on this server) a withdrawal cannot be recorded: refused, so the platform retries
+      if (!ledger) {
+        results.push({ id: v.event.id, ok: false, error: 'this server cannot record consent (CONTACT_KEY_SECRET is not set)' });
+        continue;
+      }
+      const w = await recordWithdrawal(db, ledger, v.event, { clock });
+      results.push({ id: v.event.id, ok: true, duplicate: w.duplicate, known_company: Boolean(w.lead), withdrawn: w.withdrawn });
       continue;
     }
     const r = await recordEvent(db, v.event, { clock });

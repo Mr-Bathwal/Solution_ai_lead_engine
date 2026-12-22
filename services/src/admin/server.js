@@ -232,7 +232,7 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
     if (path === '/api/events') {
       if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
       if (failures.locked(address, clock().getTime())) return json(res, 429, { error: 'too many failed attempts; wait a minute' });
-      const r = await receiveEvents(db, { rawBody: await readBody(req), signature: req.headers['x-signature'], secret: eventsSecret, address, clock });
+      const r = await receiveEvents(db, { rawBody: await readBody(req), signature: req.headers['x-signature'], secret: eventsSecret, address, ledger: outreach?.ledger ?? null, clock });
       if (r.status === 401) failures.add(address, clock().getTime());
       return json(res, r.status, r.body);
     }

@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { sendSmtp } from './smtp.js';
+import { SmtpError, sendSmtp } from './smtp.js';
 
 /**
  * Where an approved email goes once the compliance gate lets it through.
@@ -57,7 +57,8 @@ export class SmtpTransport {
   }
 
   async send({ raw, mailbox, to }) {
-    if (!mailbox.address || !mailbox.pass) throw new Error(`${mailbox.id} has no address or SMTP password configured`);
+    // nothing was attempted: the send waits and is tried again, never counted as possibly delivered
+    if (!mailbox.address || !mailbox.pass) throw new SmtpError(`${mailbox.id} has no address or SMTP password configured`, { stage: 'config' });
     const r = await this.sendSmtp({ host: this.host, port: this.port, user: mailbox.user, pass: mailbox.pass, from: mailbox.address, to, raw });
     return { transport: 'smtp', response: `${r.code} ${r.response}` };
   }
@@ -67,5 +68,5 @@ export function transportFromEnv(env, { root }) {
   const kind = (env.OUTREACH_TRANSPORT ?? 'outbox').trim();
   if (kind === 'smtp') return new SmtpTransport({ host: env.SMTP_HOST || 'smtp.zoho.in', port: Number(env.SMTP_PORT || 465) });
   if (kind !== 'outbox') throw new Error(`OUTREACH_TRANSPORT must be outbox or smtp, not ${kind}`);
-  return new OutboxTransport({ dir: env.OUTBOX_DIR || path.join(root, 'data', 'outbox') });
+  return new OutboxTransport({ dir: env.OUTBOX_DIR ? path.resolve(root, env.OUTBOX_DIR) : path.join(root, 'data', 'outbox') });
 }

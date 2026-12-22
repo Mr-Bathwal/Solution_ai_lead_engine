@@ -13,13 +13,29 @@ import tls from 'node:tls';
  * Plain, unencrypted SMTP is refused unless `insecurePlain` is set, which only the tests do.
  */
 
+/**
+ * A failed SMTP exchange. `stage` says how far it got ('config' when nothing was attempted, 'connect',
+ * 'rcpt', 'message', ...); `enhanced` is the RFC 3463 status (5.1.1, 5.7.1) when the server gave one.
+ */
 export class SmtpError extends Error {
-  constructor(message, { code = null, stage = null, permanent = false } = {}) {
+  constructor(message, { code = null, stage = null, permanent = false, enhanced = null } = {}) {
     super(message);
     this.name = 'SmtpError';
     this.code = code;
     this.stage = stage;
     this.permanent = permanent;
+    this.enhanced = enhanced;
+  }
+
+  /**
+   * A refusal of the recipient's address itself (no such mailbox, no such domain, mailbox disabled):
+   * a hard bounce. A policy refusal (5.7.x: spam, reputation, relaying) is about the sender, not the
+   * address, and must not put a good address on the do-not-contact list.
+   */
+  get addressRefused() {
+    if (!this.permanent || this.stage !== 'rcpt') return false;
+    if (this.enhanced) return /^5\.(1\.\d+|2\.1)$/.test(this.enhanced);
+    return [550, 551, 553].includes(this.code) && !/\b(spam|block(ed|list)|blacklist|policy|reputation|rejected for policy|relay)/i.test(this.message);
   }
 }
 
@@ -116,7 +132,8 @@ export async function sendSmtp({
     if (line !== undefined) write(line);
     const r = await reader.read(stage);
     if (!ok.includes(r.code)) {
-      throw new SmtpError(`SMTP ${stage} refused: ${r.code} ${r.text}`.slice(0, 500), { code: r.code, stage, permanent: r.code >= 500 });
+      const enhanced = /^([245]\.\d{1,3}\.\d{1,3})\b/.exec(r.text ?? '')?.[1] ?? null;
+      throw new SmtpError(`SMTP ${stage} refused: ${r.code} ${r.text}`.slice(0, 500), { code: r.code, stage, permanent: r.code >= 500, enhanced });
     }
     return r;
   };
