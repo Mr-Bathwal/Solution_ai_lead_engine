@@ -122,6 +122,18 @@ export class Auth {
     this.secureCookies = secureCookies;
     this.serviceTokens = serviceTokens;
     this.platformSecret = platformSecret;
+    // signature -> when it stops being valid: a signed change is accepted once (kept in this process;
+    // the Admin server runs as one process, ops/deploy/leadengine-admin.service)
+    this.usedSignatures = new Map();
+  }
+
+  /** Whether a platform signature for a request that changes something was already used (and records it). */
+  replayed(sig) {
+    const now = this.clock().getTime();
+    if (this.usedSignatures.size > 1000) for (const [s, until] of this.usedSignatures) if (until <= now) this.usedSignatures.delete(s);
+    if ((this.usedSignatures.get(sig) ?? 0) > now) return true;
+    this.usedSignatures.set(sig, now + 2 * PLATFORM_SKEW_S * 1000);   // as long as the signature could be accepted
+    return false;
   }
 
   /** Which ways in are switched on, for the start-up line and preflight. */
@@ -171,6 +183,8 @@ export class Auth {
     if (Math.abs(this.clock().getTime() / 1000 - Number(time)) > PLATFORM_SKEW_S) return { refused: 'platform signature too old or from the future (check both clocks)', via: 'platform' };
     if (!EMAIL.test(user)) return { refused: 'X-Platform-User must be an email address', status: 400, count: false };
     if (!ROLES.includes(role)) return { refused: `X-Platform-Role must be one of ${ROLES.join(', ')}`, status: 403, count: false };
+    // a signed change (POST) is good for that one request; reading again (GET) changes nothing
+    if (!['GET', 'HEAD'].includes(req.method) && this.replayed(sig)) return { refused: 'this platform-signed request was already used: sign each request afresh', status: 409, count: false };
     // the body is read later: the server checks it against this signed hash (server.js, readBytes)
     return { user: { email: user.toLowerCase(), role, via: 'platform' }, bodySha256 };
   }

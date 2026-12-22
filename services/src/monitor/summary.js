@@ -2,6 +2,7 @@ import { buildEmail } from '../outreach/mime.js';
 import { istDate } from '../outreach/evidence.js';
 import { istMonth } from '../outreach/meter.js';
 import { costs } from '../attribution/results.js';
+import { openAlerts } from './alerts.js';
 
 /**
  * The daily summary for the team (design 7.10): what happened yesterday (IST), what waits for a
@@ -23,17 +24,18 @@ export async function buildSummary(db, { caps, monitorCfg, clock = () => new Dat
   ]).toArray();
   const n = (type, channel = null) => acts.filter((a) => a._id.t === type && (!channel || a._id.c === channel)).reduce((s, a) => s + a.n, 0);
   const revenue = acts.filter((a) => a._id.t === 'paid').reduce((s, a) => s + a.paise, 0);
-  const [waitingDrafts, waitingReplies, waitingCalls, unknown, labels, alerts, month, waitingExports] = await Promise.all([
+  const [waitingDrafts, oldestReply, waitingCalls, unknown, labels, alerts, month, waitingExports, waitingReplies] = await Promise.all([
     db.collection('messages').countDocuments({ status: { $in: ['awaiting_approval', 'qc_failed'] } }),
-    db.collection('inbound').find({ status: 'needs_person' }).sort({ received_at: 1 }).limit(10).toArray(),
+    db.collection('inbound').find({ status: 'needs_person' }).sort({ received_at: 1 }).limit(1).toArray(),
     db.collection('calls').countDocuments({ $or: [{ status: { $in: ['blocked', 'failed', 'unknown'] } }, { outcome: { $in: ['interested', 'wants_person', 'call_later'] } }], 'handled.at': { $exists: false } }),
     db.collection('messages').countDocuments({ status: 'send_unknown' }),
     db.collection('inbound').aggregate([{ $match: { received_at: { $gte: from, $lt: to }, kind: 'reply' } }, { $group: { _id: '$label', n: { $sum: 1 } } }]).toArray(),
-    db.collection('alerts').find({ status: 'open' }).sort({ severity: 1 }).toArray(),
+    openAlerts(db),
     costs(db, { month: istMonth(now), fixed: monitorCfg.fixed_costs_inr_per_month ?? [] }),
     db.collection('exports').countDocuments({ status: 'requested' }),
+    db.collection('inbound').countDocuments({ status: 'needs_person' }),
   ]);
-  const names = new Map((await db.collection('companies').find({ _id: { $in: waitingReplies.map((r) => r.matched?.company_id).filter(Boolean) } }, { projection: { name: 1 } }).toArray()).map((c) => [c._id, c.name]));
+  const names = new Map((await db.collection('companies').find({ _id: { $in: oldestReply.map((r) => r.matched?.company_id).filter(Boolean) } }, { projection: { name: 1 } }).toArray()).map((c) => [c._id, c.name]));
   const usage = async (m) => (await db.collection('usage').findOne({ _id: `${m}:${istMonth(now)}` }))?.count ?? 0;
   const lines = [
     `Lead engine, ${yesterday}`,
@@ -48,7 +50,7 @@ export async function buildSummary(db, { caps, monitorCfg, clock = () => new Dat
     '',
     'Waiting for a person',
     `  drafts to approve: ${waitingDrafts}`,
-    `  replies to answer: ${waitingReplies.length}${waitingReplies.length ? `, oldest from ${names.get(waitingReplies[0].matched?.company_id) ?? 'an unknown sender'}` : ''}`,
+    `  replies to answer: ${waitingReplies}${oldestReply.length ? `, oldest from ${names.get(oldestReply[0].matched?.company_id) ?? 'an unknown sender'}` : ''}`,
     `  call backs to make or follow up: ${waitingCalls}`,
     ...(unknown ? [`  emails whose send was interrupted: ${unknown}`] : []),
     ...(waitingExports ? [`  exports waiting for an admin's approval: ${waitingExports}`] : []),

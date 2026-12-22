@@ -37,7 +37,9 @@ const HEALTH_MIN_SAMPLE = 50;
 const DEFAULT_FOLLOW_UP_WITHIN_DAYS = 21;
 
 /** Refusals that can pass later without anyone doing anything; every other code is final for this message. */
-export const WAIT_CODES = new Set(['warmup', 'window', 'daily_cap', 'busy', 'mailbox_paused', 'too_soon']);
+export const WAIT_CODES = new Set(['warmup', 'window', 'daily_cap', 'busy', 'mailbox_paused', 'mailbox_login', 'too_soon']);
+/** After the mail server refuses a mailbox's login, the mailbox waits this long before one more try. */
+export const LOGIN_PAUSE_MS = 60 * 60_000;
 
 /** The IST calendar day of an instant, as 'YYYY-MM-DD'. */
 export function istDay(at) {
@@ -129,6 +131,13 @@ export class ContactBudget {
     this.caps = validateCaps(caps);
     this.clock = clock;
     this.holdMs = holdMs;
+  }
+
+  /** Pauses a mailbox whose login the mail server refused (outreach/sequence.js); `why` is the server's answer, no secret. */
+  async pauseLogin(mailbox, why, until = new Date(this.clock().getTime() + LOGIN_PAUSE_MS)) {
+    await this.locks.updateOne({ _id: `mailbox:${mailbox}` },
+      { $set: { holder: String(why).slice(0, 200), held_until: until, updated_at: this.clock() } }, { upsert: true });
+    return until;
   }
 
   /** The day a mailbox's warm-up began: its own date in warmup_start_by_mailbox, else warmup_start. */
@@ -231,6 +240,10 @@ export class ContactBudget {
       if (last && now - last.at < cb.new_need_min_gap_days * DAY) return no(`less than ${cb.new_need_min_gap_days} days since the last message`, 'too_soon');
     }
 
+    // the mail server refused this mailbox's login (a wrong or expired password): every message waits
+    // for one more try after the pause, rather than each failing on its own and locking the account
+    const login = mailbox && stage === 'send' ? await this.locks.findOne({ _id: `mailbox:${mailbox}`, held_until: { $gt: now } }) : null;
+    if (login) return { ...no(`${mailbox} is paused: the mail server refused its login (${login.holder ?? 'login refused'})`, 'mailbox_login'), until: login.held_until };
     const cap = this.mailboxCap(now, mailbox);
     if (cap === 0) {
       const day = this.warmupDay(now, mailbox);

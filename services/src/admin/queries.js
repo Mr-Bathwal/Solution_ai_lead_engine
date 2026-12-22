@@ -192,7 +192,7 @@ export async function companyView(db, id, { personal = false } = {}) {
       { projection: { source: 1, natural_key: 1, fetched_at: 1, run_id: 1, url: 1, content_hash: 1 } }).sort({ fetched_at: 1 }).toArray(),
     db.collection('enrichment_cache').find({ key: id }, { projection: { result: 0 } }).toArray(),
     db.collection('activities').find({ company_id: id }).sort({ at: 1 }).limit(200).toArray(),
-    db.collection('people').find({ company_ids: id }, { projection: { name: 1, din: 1 } }).toArray(),
+    db.collection('people').find({ company_ids: id }, { projection: { name: 1, din: 1, role: 1 } }).toArray(),
     // funding news a person confirmed (admin/signals.js); proposed and rejected ones stay on the Signals page
     db.collection('signals').find({ company_id: id, status: 'confirmed' },
       { projection: { headline: 1, url: 1, publisher: 1, published_at: 1, decided_at: 1, created_at: 1 } }).sort({ created_at: -1 }).limit(20).toArray(),
@@ -201,7 +201,11 @@ export async function companyView(db, id, { personal = false } = {}) {
   const personalFields = [];
   const emailAttr = company.attrs?.registered_email;
   const emailPersonal = registeredEmailIsPersonal(emailAttr);
-  if (people.length) personalFields.push('directors');
+  // people who claimed the page carry the role they gave (public/server.js); directors come from the registry
+  const directors = people.filter((p) => !p.role);
+  const claimers = people.filter((p) => p.role);
+  if (directors.length) personalFields.push('directors');
+  if (claimers.length) personalFields.push('claimed_by');
   if (startups.some((s) => s.team_count)) personalFields.push('portal_team');
   if (emailPersonal) personalFields.push('registered_email');
   // the website crawler falls back to a person's address when a site lists no role address
@@ -226,7 +230,8 @@ export async function companyView(db, id, { personal = false } = {}) {
     company, lead, links, candidate_of: candidateOf, startups, timeline,
     signals: signals.map((s) => ({ id: s._id, headline: s.headline, url: safeHref(s.url), publisher: s.publisher,
       published_at: s.published_at ?? null, confirmed_at: s.decided_at ?? null })),
-    directors: personal ? people.map((p) => ({ name: p.name, din: p.din })) : people.length ? [{ name: `${people.length} director(s), hidden`, din: '' }] : [],
+    directors: personal ? directors.map((p) => ({ name: p.name, din: p.din })) : directors.length ? [{ name: `${directors.length} director(s), hidden`, din: '' }] : [],
+    claimed_by: personal ? claimers.map((p) => ({ name: p.name, role: p.role })) : claimers.length ? [{ name: `${claimers.length} person(s), hidden`, role: '' }] : [],
     personal_fields: personalFields, personal_shown: personal,
   };
 }

@@ -80,7 +80,7 @@ const RULES = {
 const NOT_INTERESTED = /\b(not|no longer|isn'?t|aren'?t) (really )?interested\b|रुचि नहीं|दिलचस्पी नहीं|interest nahi/;
 
 // words that say the number after them is a phone number (so a 7 to 9 digit landline is one too)
-const PHONE_CUE = /\b(ph|phone|mob|mobile|cell|tel|telephone|call|contact|whatsapp|wa|landline|fax|no)\b\.?\s*(no\.?|number|#)?\s*[:-]?\s*$|फ़ोन|फोन|मोबाइल|नंबर/i;
+const PHONE_CUE = /\b(ph|phone|mob|mobile|cell|tel|telephone|call|contact|whatsapp|wa|landline|fax|no|number)\b\.?\s*(no\.?|number|#)?\s*[:-]?\s*$|फ़ोन|फोन|मोबाइल|नंबर/i;
 const escapeRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
@@ -90,12 +90,14 @@ const escapeRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  */
 export function scrub(text, { names = [] } = {}) {
   let s = String(text ?? '')
+    .replace(/[\u0966-\u096F]/g, (d) => String(d.charCodeAt(0) - 0x0966))     // Devanagari digits (९८७६...) are numbers too
     .replace(/[^\s@<>()"']+@[^\s@<>()"']+\.[a-z]{2,}/gi, '[email]')
     .replace(/https?:\/\/\S+/gi, '[link]')
     .replace(/\+?\d[\d\s().\-/]{5,}\d/g, (m, at, all) => {
       const digits = m.replace(/\D/g, '').length;
       return digits >= 10 || (digits >= 7 && PHONE_CUE.test(all.slice(Math.max(0, at - 25), at))) ? '[phone]' : m;
-    });
+    })
+    .replace(/\b[A-Z]{5}\d{4}[A-Z]\b/gi, '[id]');                              // a PAN
   // whole names first, then each part of three letters or more ("Rahul Verma", then "Rahul", "Verma")
   const parts = [...new Set(names.filter((n) => typeof n === 'string').flatMap((n) => [n.trim(), ...n.trim().split(/\s+/)])
     .filter((n) => n.replace(/[^\p{L}]/gu, '').length >= 3))].sort((a, b) => b.length - a.length);
@@ -111,12 +113,18 @@ const SIGN_OFF = /^\s*(regards|best regards|kind regards|warm regards|with regar
  * "-- " separator (most replies from phones) carries the founder's name, title and numbers. Only
  * cut when the sign-off is not the whole reply and what follows it is short, like a signature.
  */
+const SIGN_OFF_ALL = new RegExp(SIGN_OFF.source, 'gim');
+const GREETING = /^\s*(hi|hello|hey|dear\b[^\n]*|namaste|namaskar|नमस्ते|नमस्कार|good (morning|afternoon|evening))[\s,!.]*$/gim;
+
 export function withoutSignOff(text) {
   const t = String(text ?? '');
-  const m = SIGN_OFF.exec(t);
-  if (!m || !t.slice(0, m.index).trim()) return t;
-  const rest = t.slice(m.index + m[0].length).split('\n').map((l) => l.trim()).filter(Boolean);
-  return rest.length <= 6 && rest.every((l) => l.length <= 80) ? t.slice(0, m.index).trimEnd() : t;
+  for (const m of t.matchAll(SIGN_OFF_ALL)) {
+    // "Hi,\nThanks\n<the reply>": a sign-off with only a greeting before it opens the reply, it does not end it
+    if (!t.slice(0, m.index).replace(GREETING, '').trim()) continue;
+    const rest = t.slice(m.index + m[0].length).split('\n').map((l) => l.trim()).filter(Boolean);
+    return rest.length <= 6 && rest.every((l) => l.length <= 80) ? t.slice(0, m.index).trimEnd() : t;
+  }
+  return t;
 }
 
 /** The rules' answer: { label, confidence, by: 'rules', reasons }. */

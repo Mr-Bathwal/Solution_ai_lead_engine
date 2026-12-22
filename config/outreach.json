@@ -15,7 +15,7 @@
     "switched_on_on": ""
   },
   "campaigns": [
-    {"_comment": "Campus and other campaigns (services/src/public/campaigns.js): the landing page is PUBLIC_BASE_URL/j/<code>; visits, claims, sign-ups and payments from it are counted on Results. code: lower-case letters, digits and -; from and to are IST days (both optional); active false stops it. This one is an example, switched off.",
+    {"_comment": "Campus and other campaigns (services/src/public/campaigns.js): the landing page is PUBLIC_BASE_URL/j/<code>; visits, claims, sign-ups and payments from it are counted on Results. code: lower-case letters, digits and -; from and to are IST days (both optional); active false stops it; per_connection_per_hour (optional, default 60) is the searches and opened pages allowed from one connection in an hour: raise it for an event where a whole campus shares one address. This one is an example, switched off.",
      "code": "example-campus", "name": "Example campus campaign", "channel": "campus", "active": false, "from": "2026-11-20", "to": "2027-03-31"}
   ],
   "verification": {

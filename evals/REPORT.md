@@ -1,6 +1,6 @@
 # Lead engine evals: report
 
-Run 2026-12-22T01:29:08.107Z (IST 2026-12-22 06:59), 15 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
+Run 2026-12-22T02:07:24.465Z (IST 2026-12-22 07:37), 17 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
 
 ## Scorecard
 
@@ -232,7 +232,7 @@ Canary personal data (fixtures/canaries.json) planted in the company record, the
 - **OpenAPI:** 21 paths (18 served by the engine): every engine path is served and every platform path has a client. Admin JSON routes not in the contract (informational): none.
 - **.env.example:** 82 variables documented, 70 read by the code. Read but not documented: none. Documented but never read by the code: EXPORT_S3_URI (read by ops/deploy scripts only).
 - **Config files:** 13 referenced, 11 parsed: all exist and parse.
-- **Test counts:** real 285 Node (static count of test( and it( calls in services/test/*.test.js) and 353 Python (pytest --collect-only (collects, runs nothing)). Quoted: README.md:13 total 639; docs/HANDOVER.md:158 node 286; docs/HANDOVER.md:159 python 353. All close.
+- **Test counts:** real 296 Node (static count of test( and it( calls in services/test/*.test.js) and 353 Python (pytest --collect-only (collects, runs nothing)). Quoted: README.md:13 total 650; docs/HANDOVER.md:158 node 297; docs/HANDOVER.md:159 python 353. All close.
 
 ## Limits of this run
 

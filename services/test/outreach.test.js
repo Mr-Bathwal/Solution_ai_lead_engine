@@ -16,6 +16,7 @@ import { JOB_DRAFT, JOB_SEND, mailboxFor, planOutreach } from '../src/outreach/s
 import { decideApproval, recordOutcome, resolveUnknown } from '../src/admin/approvals.js';
 import { nextWindowOpen } from '../src/outreach/gate.js';
 import { DeferError, Worker } from '../src/jobs/worker.js';
+import { runMonitor } from '../src/monitor/alerts.js';
 import { createPublicServer } from '../src/public/server.js';
 import { JOB_REMINDER, JOB_WA_CONFIRM, nextWhatsAppWindow, planReminders, validateWhatsAppWindow } from '../src/outreach/reminders.js';
 import { SmtpTransport } from '../src/outreach/transport.js';
@@ -433,6 +434,29 @@ describe('the sequence: draft, approval, gate, send', () => {
     assert.equal((await o2.handlers[JOB_SEND](await claimJob(o2, JOB_SEND))).status, 'sent');
     assert.equal(calls, 1);
     assert.equal(await db.collection('audit_log').countDocuments({ action: 'outcome_recorded' }), 1);
+  });
+
+  test('a refused login pauses the mailbox for an hour: one try, not one per message, and an alert', async () => {
+    let calls = 0;
+    const refused = { kind: 'smtp', send: async () => { calls += 1; throw new SmtpError('SMTP auth refused: 535 5.7.8 Authentication failed', { code: 535, stage: 'auth', permanent: true, enhanced: '5.7.8' }); } };
+    const { cfg, o } = setup({}, { transport: refused });
+    const msg = await draftAndApprove(o);
+    const job = await claimJob(o, JOB_SEND);
+    await assert.rejects(o.handlers[JOB_SEND](job), (e) => e instanceof DeferError && e.until.getTime() === Date.parse(NOW) + 3_600_000);
+    assert.equal((await db.collection('messages').findOne({ _id: msg._id })).status, 'approved', 'nothing was delivered');
+    assert.equal((await db.collection('usage').findOne({ meter: `email:${msg.mailbox}` })).count, 0);
+    // every message from this mailbox now waits at the gate, without another login
+    await assert.rejects(o.handlers[JOB_SEND](job), (e) => e instanceof DeferError && /refused its login/.test(e.message));
+    assert.equal(calls, 1);
+    const lead = await db.collection('leads').findOne({ company_id: CID });
+    assert.equal((await o.budget.check({ lead, kind: 'first_touch', mailbox: msg.mailbox, stage: 'draft' })).allowed, true, 'drafting goes on');
+    const mon = await runMonitor(db, { caps: cfg.caps, cfg: cfg.monitor, secret: TEST_SECRET, clock });
+    const alert = mon.open.find((a) => a._id === `email.login.${msg.mailbox}`);
+    assert.equal(alert?.severity, 'critical');
+    assert.doesNotMatch(alert.message, /pass(word)?=|AUTH PLAIN/i);
+    at('2026-11-20T07:01:00Z');                       // an hour on: one more try, which fails and pauses again
+    await assert.rejects(o.handlers[JOB_SEND](job), DeferError);
+    assert.equal(calls, 2);
   });
 
   test('a policy refusal keeps the address; a missing password is retried, never "may have been sent"', async () => {

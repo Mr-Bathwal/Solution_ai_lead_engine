@@ -120,7 +120,7 @@ export class ComplianceGate {
 
     const res = await this.budget.reserve({ lead, kind: message.kind, mailbox: message.mailbox, needId: message.need_id ?? null });
     if (res.allowed) return { decision: 'send', code: 'ok', reasons: [res.reason], reservation: res.reservation };
-    if (WAIT_CODES.has(res.code)) return wait(res.code, res.reason, waitUntil(res.code, now, this.caps, sendDays, this.budget));
+    if (WAIT_CODES.has(res.code)) return wait(res.code, res.reason, res.until ?? waitUntil(res.code, now, this.caps, sendDays, this.budget));
     return stop(res.code ?? 'budget', res.reason);
   }
 }

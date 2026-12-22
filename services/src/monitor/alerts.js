@@ -3,6 +3,7 @@ import { ConsentLedger } from '../consent/ledger.js';
 import { samplingState } from '../outreach/sampling.js';
 import { ContactBudget } from '../outreach/budget.js';
 import { istMonth } from '../outreach/meter.js';
+import { scrub } from '../inbound/classify.js';
 
 /**
  * Monitoring (design 7.10), run every hour by `lead-engine monitor`. Each check below returns the
@@ -44,7 +45,8 @@ export async function checks(db, { caps, cfg, secret, clock = () => new Date(), 
     db.collection('jobs').countDocuments({ status: 'pending', due_at: { $lt: new Date(now - cfg.jobs.overdue_minutes_critical * 60_000) } }),
   ]);
   for (const d of dead) {
-    if (d.n >= cfg.jobs.dead_in_24h_warn) add(`jobs.dead.${d._id}`, 'jobs', 'warn', `${d.n} ${d._id} job(s) failed for good in the last day${d.last ? `: ${String(d.last).slice(0, 120)}` : ''}`, d.n, cfg.jobs.dead_in_24h_warn);
+    // the error goes into the summary email and the CloudWatch log: addresses and numbers are taken out
+    if (d.n >= cfg.jobs.dead_in_24h_warn) add(`jobs.dead.${d._id}`, 'jobs', 'warn', `${d.n} ${d._id} job(s) failed for good in the last day${d.last ? `: ${scrub(String(d.last)).slice(0, 120)}` : ''}`, d.n, cfg.jobs.dead_in_24h_warn);
   }
   if (overdue) add('jobs.overdue', 'jobs', 'critical', `${overdue} job(s) are more than ${cfg.jobs.overdue_minutes_critical} minutes overdue: is the worker running?`, overdue, 0);
 
@@ -70,6 +72,8 @@ export async function checks(db, { caps, cfg, secret, clock = () => new Date(), 
   for (const id of caps.email.mailbox_ids) {
     const h = await budget.mailboxHealth(id, now);
     const e = caps.email;
+    const login = await db.collection('locks').findOne({ _id: `mailbox:${id}`, held_until: { $gt: now } });
+    if (login) add(`email.login.${id}`, 'email', 'critical', `${id} cannot sign in to the mail server (${login.holder ?? 'login refused'}): check its SMTP password; its sending is paused`, 1, 0);
     if (h.bouncePct > e.pause_if_bounce_pct_above) add(`email.paused.bounces.${id}`, 'email', 'critical', `${id} is paused: ${h.bouncePct.toFixed(1)}% hard bounces in 30 days (limit ${e.pause_if_bounce_pct_above}%)`, h.bouncePct, e.pause_if_bounce_pct_above);
     else if (h.bouncePct > cfg.email.bounce_pct_warn) add(`email.bounces.${id}`, 'email', 'warn', `${id}: ${h.bouncePct.toFixed(1)}% hard bounces in 30 days, near the ${e.pause_if_bounce_pct_above}% pause`, h.bouncePct, cfg.email.bounce_pct_warn);
     if (h.complaintPct > e.pause_if_complaint_pct_above) add(`email.paused.complaints.${id}`, 'email', 'critical', `${id} is paused: ${h.complaintPct.toFixed(2)}% complaints in 30 days (limit ${e.pause_if_complaint_pct_above}%)`, h.complaintPct, e.pause_if_complaint_pct_above);
@@ -96,9 +100,19 @@ export async function checks(db, { caps, cfg, secret, clock = () => new Date(), 
   }
 
   // ---- runs ------------------------------------------------------------------------------------------
+  // the engine is live once the nightly has run; from then on a scheduled source with no run at all
+  // (its cron line missing) is as much a problem as one that stopped. The mailbox reader is the
+  // exception: it writes runs only once a mailbox has IMAP set up.
+  const firstNightly = await db.collection('ingest_runs').find({ source: 'nightly' }).sort({ started_at: 1 }).limit(1).next();
   for (const [source, staleHours] of Object.entries(cfg.runs.stale_hours)) {
     const run = await db.collection('ingest_runs').find({ source }).sort({ started_at: -1 }).limit(1).next();
-    if (!run) continue;
+    if (!run) {
+      const live = firstNightly ? age(firstNightly.started_at, now) : 0;
+      if (source !== 'inbox' && live > staleHours) {
+        add(`runs.never.${source}`, 'runs', 'warn', `no ${source} run since the engine went live ${Math.floor(live)} hours ago: is it in the cron file?`, Math.floor(live), staleHours);
+      }
+      continue;
+    }
     const when = run.started_at.toISOString().slice(0, 16).replace('T', ' ');
     if (run.status === 'failed') add(`runs.failed.${source}`, 'runs', 'critical', `the last ${source} run failed (${when} UTC)`, run.status);
     else if (run.status === 'partial') add(`runs.partial.${source}`, 'runs', 'warn', `the last ${source} run was partial (${when} UTC): some steps or pages failed`, run.status);
@@ -161,6 +175,14 @@ export async function checks(db, { caps, cfg, secret, clock = () => new Date(), 
  * Runs the checks and updates `alerts`. Returns { open: [...], opened: [...], resolved: n }. `opened`
  * holds the alerts that are new or came back, the ones worth telling someone about at once.
  */
+/** Open alerts, the most severe first (sorting the words would put "info" before "warn"), newest first within each. */
+const SEVERITY_RANK = { critical: 0, warn: 1, info: 2 };
+export async function openAlerts(db) {
+  const open = await db.collection('alerts').find({ status: 'open' }).toArray();
+  return open.sort((a, b) => (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9)
+    || (b.last_seen_at?.getTime?.() ?? 0) - (a.last_seen_at?.getTime?.() ?? 0));
+}
+
 export async function runMonitor(db, opts) {
   const clock = opts.clock ?? (() => new Date());
   const now = clock();
@@ -173,12 +195,15 @@ export async function runMonitor(db, opts) {
       $set: { kind: a.kind, severity: a.severity, status: 'open', message: a.message, value: a.value, threshold: a.threshold, last_seen_at: now, resolved_at: null },
       $setOnInsert: { first_seen_at: now, notified_at: null },
     }, { upsert: true });
-    if (!prev || prev.status === 'resolved') opened.push(a);
+    // new, back after being resolved, or worse than before (a warning that became critical): it is news
+    if (!prev || prev.status === 'resolved' || (SEVERITY_RANK[a.severity] ?? 9) < (SEVERITY_RANK[prev.severity] ?? 9)) {
+      opened.push(a);
+      await col.updateOne({ _id: a._id }, { $set: { notified_at: now } });   // reported as new in the log line (AlertsOpened)
+    }
     if (prev?.status === 'resolved') await col.updateOne({ _id: a._id }, { $set: { first_seen_at: now } });
   }
   const r = await col.updateMany({ status: 'open', _id: { $nin: found.map((a) => a._id) } }, { $set: { status: 'resolved', resolved_at: now } });
-  const open = await col.find({ status: 'open' }).sort({ severity: 1, last_seen_at: -1 }).toArray();
-  return { open, opened, resolved: r.modifiedCount };
+  return { open: await openAlerts(db), opened, resolved: r.modifiedCount };
 }
 
 /** One CloudWatch embedded-metric-format line for the monitor's log. */

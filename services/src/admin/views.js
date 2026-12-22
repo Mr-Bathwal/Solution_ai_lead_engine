@@ -278,7 +278,7 @@ export function companyPage(v, ctx) {
   const registryFacts = factsTable(c.attrs, registry);
   const portalFacts = factsTable(c.attrs, portal);
   const isAdmin = ctx.user?.role === 'admin';
-  const onlyReveal = !v.personal_shown && !v.directors.length && isAdmin;
+  const onlyReveal = !v.personal_shown && !v.directors.length && !v.claimed_by?.length && isAdmin;
   // Order follows the decision: why it scores and what to do, then what is due and what it may claim,
   // then the facts behind all that, and last the history.
   const body = html`
@@ -314,6 +314,7 @@ ${v.signals?.length ? html`<section class="card"><h2>In the news</h2><ul class="
 ${v.startups.length ? html`<section class="card"><h2>Portal entries</h2>${v.startups.map((s) => html`<div class="portal"><p><strong>${s.legal_name ?? s.upsm_name ?? s.uplc}</strong> ${s.brand ? html`<span class="muted">(${s.brand})</span>` : ''} <span class="muted small">${s.uplc} · ${s.entity_type ?? ''} · established ${s.year ?? '—'} · on the portal since ${s.since ?? '—'}</span></p>${s.left_portals?.length ? html`<p class="small warn-text">No longer listed on ${s.left_portals.map((g) => `${SOURCE_LABEL[g.source] ?? g.source} (missing since ${day(g.since)})`).join(' or ')}; kept for the record, no longer used for matching.</p>` : ''}${s.team?.length ? html`<p class="small">Team: ${s.team.map((t) => `${t.name}${t.role ? ` (${t.role})` : ''}`).join(', ')}</p>` : ''}</div>`)}</section>` : ''}
 ${v.personal_fields.length ? html`<section class="card people${onlyReveal ? ' only-reveal' : ''}"><h2>People</h2>
   ${v.directors.length ? html`<p>Directors: ${v.directors.map((d) => `${d.name}${d.din ? ` (DIN ${d.din})` : ''}`).join(', ')}</p>` : ''}
+  ${v.claimed_by?.length ? html`<p>Claimed the page: ${v.claimed_by.map((d) => `${d.name}${d.role ? ` (${d.role})` : ''}`).join(', ')}</p>` : ''}
   ${v.personal_shown ? html`<p class="muted small">Shown to you as an admin; this view was logged.</p>` : isAdmin ? html`<p><a class="button" href="/admin/companies/${c._id}?personal=1">Show personal data (logged)</a></p>` : html`<p class="muted small">Personal data (${v.personal_fields.join(', ')}) is hidden for your role.</p>`}
 </section>` : ''}
 ${v.candidate_of.length ? html`<section class="card"><h2>Waiting for review</h2><p>${v.candidate_of.length} portal startup(s) may be this company. <a href="/admin/review">Open the review queue</a>.</p></section>` : ''}
@@ -652,7 +653,7 @@ export function inboxItemPage(m, ctx) {
 </section>
 ${canDecide && (m.kind === 'reply' || m.kind === 'auto_reply') ? html`<section class="card"><h2>Your decision</h2>
 <form method="post" action="/admin/inbox/${m.id}" class="stack"><input type="hidden" name="csrf" value="${ctx.csrf}">
-  <label>Label <select name="label">${labels.map((l) => html`<option value="${l}"${m.label === l ? raw(' selected') : ''}>${LABEL_TEXT[l]}</option>`)}</select></label>
+  <label>Label <select name="label">${m.label ? '' : html`<option value="" selected>Leave unlabelled</option>`}${labels.map((l) => html`<option value="${l}"${m.label === l ? raw(' selected') : ''}>${LABEL_TEXT[l]}</option>`)}</select></label>
   <label>Note <span class="muted small">Optional; for example when they asked to be contacted again.</span><input type="text" name="note" maxlength="500"></label>
   <div class="actions"><button name="handled" value="yes" class="good">Save and mark dealt with</button><button name="handled" value="no">Save the label only</button>
   <span class="muted small">Choosing Opted out or Wrong address suppresses the sender's ${m.channel === 'whatsapp' ? 'number' : 'address'}.</span></div>

@@ -107,18 +107,24 @@ function kindOf(parsed, matched) {
  * Returns { status, kind, label?, actions, duplicate? }.
  */
 /**
- * The names a reply may carry that must not leave the engine when the AI reads it: the sender's
- * display name, the people the engine knows at the company, and its directors from the vendor profile.
+ * The names a reply may carry that must not leave the engine when the AI reads it, and that a
+ * company-level email never prints: the sender's display name, the people the engine knows at the
+ * company (its directors, from the vendor profile), and the founders the startup portal lists for it.
  */
 export async function knownNames(db, companyId, senderName = null) {
   const names = senderName ? [senderName] : [];
   if (!companyId) return names;
   const [people, company] = await Promise.all([
     db.collection('people').find({ company_ids: companyId }, { projection: { name: 1 } }).limit(50).toArray(),
-    db.collection('companies').findOne({ _id: companyId }, { projection: { 'attrs.directors': 1 } }),
+    db.collection('companies').findOne({ _id: companyId }, { projection: { 'ids.uplc': 1, 'ids.uplc_former': 1 } }),
   ]);
-  const directors = [].concat(company?.attrs?.directors?.value ?? []).map((d) => (typeof d === 'string' ? d : d?.name));
-  return [...names, ...people.map((p) => p.name), ...directors].filter((n) => typeof n === 'string' && n.trim());
+  const uplcs = [...(company?.ids?.uplc ?? []), ...(company?.ids?.uplc_former ?? [])];
+  // every stored version: a founder who left the team list is still a person at the company
+  const profiles = uplcs.length ? await db.collection('source_records').find(
+    { source: 'startinup', natural_key: { $in: uplcs }, 'payload.team.0': { $exists: true } },
+    { projection: { 'payload.team.name': 1 } }).limit(50).toArray() : [];
+  const founders = profiles.flatMap((r) => (Array.isArray(r.payload?.team) ? r.payload.team : []).map((t) => t?.name));
+  return [...new Set([...names, ...people.map((p) => p.name), ...founders].filter((n) => typeof n === 'string' && n.trim()))];
 }
 
 export async function processInbound(deps, { mailbox, uid, uidvalidity, internalDate = null, raw }) {
@@ -192,8 +198,13 @@ async function act(deps, { doc, parsed, message, kind, classification, now }) {
   }
   if (kind === 'bounce') {
     const rcpt = parsed.report?.recipients?.find((r) => r.status) ?? parsed.report?.recipients?.[0] ?? null;
+    // a notice that the email was delivered or passed on (Action delivered, relayed or expanded; 2.x.x) is not a failure
+    if (/^(delivered|relayed|expanded)$/i.test(rcpt?.action ?? '') || /^2\./.test(rcpt?.status ?? '')) {
+      return { actions: [`a delivery notice (${rcpt.action ?? rcpt.status}): nothing failed`], status: 'done' };
+    }
     const hard = !rcpt?.status || rcpt.status.startsWith('5');
-    const address = normalizeEmail(rcpt?.recipient) ?? message?.recipient?.address ?? null;
+    // the address the engine wrote to: the report's own may be a forwarding target, or guessed from its text
+    const address = message?.recipient?.address ?? normalizeEmail(rcpt?.recipient) ?? null;
     const key = message ? `bounced:${message._id}` : `bounced:${doc.idem_key}`;
     if (hard) {
       if (await insertActivity(db, { ...base, type: 'bounced', channel: 'email', idem_key: key,

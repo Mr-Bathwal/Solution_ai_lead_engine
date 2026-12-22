@@ -30,7 +30,7 @@ export function auditFilters(params) {
   return f;
 }
 
-export async function auditLog(db, f) {
+export async function auditLog(db, f, { clock = () => new Date() } = {}) {
   const q = {};
   if (f.action) q.action = f.action;
   if (f.actor) q.actor = { $regex: `^${f.actor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, $options: 'i' };
@@ -43,7 +43,7 @@ export async function auditLog(db, f) {
   const [total, rows, counts] = await Promise.all([
     col.countDocuments(q),
     col.find(q).sort({ at: -1, _id: -1 }).skip((f.page - 1) * AUDIT_PAGE).limit(AUDIT_PAGE).toArray(),
-    col.aggregate([{ $match: { at: { $gte: new Date(Date.now() - 30 * 86_400_000) } } }, { $group: { _id: '$action', n: { $sum: 1 } } }, { $sort: { n: -1 } }]).toArray(),
+    col.aggregate([{ $match: { at: { $gte: new Date(clock().getTime() - 30 * 86_400_000) } } }, { $group: { _id: '$action', n: { $sum: 1 } } }, { $sort: { n: -1 } }]).toArray(),
   ]);
   return { filters: f, total, page: f.page, size: AUDIT_PAGE, rows: rows.map((r) => ({ id: String(r._id), at: r.at, actor: r.actor, role: r.role ?? null,
     action: r.action, target: r.target ?? null, fields: r.fields ?? null, detail: r.detail ?? null })), last_30_days: counts };

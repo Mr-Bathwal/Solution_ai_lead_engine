@@ -12,7 +12,7 @@ import { decideApproval } from '../src/admin/approvals.js';
 import { newText, parseMessage, decodeWords } from '../src/inbound/parse.js';
 import { classifyByRules, classifyReply } from '../src/inbound/classify.js';
 import { ImapClient, readNew, parseInternalDate } from '../src/inbound/imap.js';
-import { decideInbound, processInbound, readMailboxes } from '../src/inbound/process.js';
+import { decideInbound, knownNames, processInbound, readMailboxes } from '../src/inbound/process.js';
 import { evalReplies } from '../src/eval/replies.js';
 import { evalQc } from '../src/eval/qc.js';
 const ANY_MX = { resolveMx: async () => [{ exchange: 'mx.test', priority: 10 }] };   // the fixtures' domains are invented: every one "receives mail"
@@ -82,11 +82,11 @@ const mail = ({ from = 'Rahul <info@vezras.in>', to = 'gourav@outreach.example.i
   'Date: Fri, 20 Nov 2026 12:00:00 +0530', 'MIME-Version: 1.0', ...headers, 'Content-Type: text/plain; charset=utf-8', '', body, ''].join('\r\n');
 
 let dsnN = 0;
-const dsn = ({ recipient = 'info@vezras.in', status = '5.1.1', original = '<x@y>', id = `<dsn-${(dsnN += 1)}@mx.zoho.in>` } = {}) => [
+const dsn = ({ recipient = 'info@vezras.in', status = '5.1.1', action = 'failed', original = '<x@y>', id = `<dsn-${(dsnN += 1)}@mx.zoho.in>` } = {}) => [
   'From: Mail Delivery System <MAILER-DAEMON@mx.zoho.in>', 'To: gourav@outreach.example.in', 'Subject: Undelivered Mail Returned to Sender',
   `Message-ID: ${id}`, 'MIME-Version: 1.0', 'Content-Type: multipart/report; report-type=delivery-status; boundary="BOUND"', '',
   '--BOUND', 'Content-Type: text/plain', '', 'This is the mail system at host mx.zoho.in. Your message could not be delivered.', '',
-  '--BOUND', 'Content-Type: message/delivery-status', '', 'Reporting-MTA: dns; mx.zoho.in', '', `Final-Recipient: rfc822; ${recipient}`, 'Action: failed',
+  '--BOUND', 'Content-Type: message/delivery-status', '', 'Reporting-MTA: dns; mx.zoho.in', '', `Final-Recipient: rfc822; ${recipient}`, `Action: ${action}`,
   `Status: ${status}`, `Diagnostic-Code: smtp; 550 ${status} User unknown`, '',
   '--BOUND', 'Content-Type: text/rfc822-headers', '', 'From: Gourav B <gourav@outreach.example.in>', `To: ${recipient}`, 'Subject: x', `Message-ID: ${original}`, '',
   '--BOUND--', ''].join('\r\n');
@@ -118,6 +118,10 @@ describe('reading an email', () => {
       'Please remove me from your list.', 'a reply written below the quote keeps its text');
     assert.equal(m.auto.yes, false);
     assert.equal(m.report, null);
+    // a part with no headers of its own is plain text (RFC 2046), not empty
+    const bare = parseMessage(['From: a@vezras.in', 'To: g@x.in', 'Subject: Re: x', 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary=yy', '',
+      '--yy', '', 'Please call us on Monday.', '--yy--', ''].join('\r\n'));
+    assert.equal(newText(bare.text), 'Please call us on Monday.');
   });
 
   test('a delivery report, an abuse report and an automatic reply are told apart', () => {
@@ -196,6 +200,12 @@ describe('reading an email', () => {
     assert.equal(withoutSignOff('Not now.\nThanks,\nAsha'), 'Not now.');
     const long = `Thanks,\n${'We would like to know more about the annual filing and your charges for it. '.repeat(3)}`;
     assert.equal(withoutSignOff(`Hello.\n${long}`), `Hello.\n${long}`, 'a "Thanks," that starts a long paragraph is not a sign-off');
+    // numbers in Devanagari digits, a short number after "number", a PAN
+    assert.equal(scrub('मेरा नंबर ९८७६५४३२१० है'), 'मेरा नंबर [phone] है');
+    assert.equal(scrub('my number 401-2345'), 'my number [phone]');
+    assert.equal(scrub('our PAN is ABCDE1234F'), 'our PAN is [id]');
+    // a "Thanks" right after the greeting opens the reply; the sign-off is the later one
+    assert.equal(withoutSignOff('Hi,\nThanks\nWe want help with the annual filing.\nRegards,\nAsha\n98765 43210'), 'Hi,\nThanks\nWe want help with the annual filing.');
   });
 
   test('the quality-check test set: every fault caught, no clean draft refused', () => {
@@ -292,6 +302,21 @@ describe('what the engine does with each email', () => {
     assert.equal(await db.collection('activities').countDocuments({ type: 'replied' }), 1);
   });
 
+  test('the founders a portal lists are known names: the AI never sees them and no email prints them', async () => {
+    await db.collection('companies').updateOne({ _id: CID }, { $set: { 'ids.uplc': ['UPLC_00000009'], 'ids.uplc_former': ['UPLC_00000003'] } });
+    await db.collection('people').insertOne({ _id: 'din:01234567', name: 'MEERA JOSHI', din: '01234567', company_ids: [CID], contacts: [], created_at: clock(), updated_at: clock() });
+    const rec = (key, team, hash) => ({ source: 'startinup', natural_key: key, content_hash: hash.repeat(64), payload: { team }, legal_basis: 'published_by_company',
+      fetched_at: clock(), run_id: 'r', schema_version: 1, personal_fields: ['team'] });
+    await db.collection('source_records').insertMany([
+      rec('UPLC_00000009', [{ name: 'Asha Verma', role: 'Founder' }, { name: 'Meera Joshi', role: 'Director' }], 'a'),
+      rec('UPLC_00000003', [{ name: 'Ravi Gupta', role: 'Co-founder' }], 'b'),     // an entry the portal no longer lists
+      rec('UPLC_00000777', [{ name: 'Not Theirs', role: 'Founder' }], 'c'),
+    ]);
+    const names = await knownNames(db, CID, 'A. Verma');
+    assert.deepEqual(names.sort(), ['A. Verma', 'Asha Verma', 'MEERA JOSHI', 'Meera Joshi', 'Ravi Gupta']);
+    assert.deepEqual(await knownNames(db, null, 'Someone'), ['Someone']);
+  });
+
   test('a hard bounce suppresses the address and marks the message; a soft one only counts', async () => {
     const { o } = setup();
     const sent = await sendFirst(o);
@@ -302,8 +327,20 @@ describe('what the engine does with each email', () => {
     const act = await db.collection('activities').findOne({ type: 'bounced' });
     assert.deepEqual([act.data.bounce, act.data.mailbox, act.data.status], ['hard', sent.mailbox, '5.1.1']);
     assert.equal((await o.budget.mailboxHealth(sent.mailbox, clock())).bounced, 1, 'it counts against the mailbox at once');
-    await read(o, dsn({ original: sent.send.message_id, status: '4.2.2' }), 31);
+    await read(o, dsn({ original: sent.send.message_id, status: '4.2.2', action: 'delayed' }), 31);
     assert.equal(await db.collection('activities').countDocuments({ type: 'bounced', 'data.bounce': 'soft' }), 1);
+    // a notice that it was relayed or delivered is not a failure of any kind
+    const relayed = await read(o, dsn({ original: sent.send.message_id, status: '2.0.0', action: 'relayed' }), 32);
+    assert.match(relayed.actions[0], /delivery notice \(relayed\): nothing failed/);
+    assert.equal(await db.collection('activities').countDocuments({ type: 'bounced' }), 2);
+  });
+
+  test("a bounce matched to the email suppresses the address it was sent to, not one guessed from the report", async () => {
+    const { o } = setup();
+    const sent = await sendFirst(o);
+    await read(o, dsn({ original: sent.send.message_id, recipient: 'forwarded.to@elsewhere.in' }), 33);
+    assert.equal((await o.suppression.check({ email: 'info@vezras.in' }))[0]?.reason, 'hard_bounce');
+    assert.equal((await o.suppression.check({ email: 'forwarded.to@elsewhere.in' })).length, 0);
   });
 
   test('a clear opt-out suppresses at once; mail the engine did not send is ignored and not kept', async () => {

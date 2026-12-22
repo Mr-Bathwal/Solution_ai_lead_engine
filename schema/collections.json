@@ -2203,6 +2203,13 @@
             "company_id": 1,
             "created_at": -1
           }
+        },
+        {
+          "name": "recipient_address",
+          "key": {
+            "recipient.address": 1,
+            "send.at": -1
+          }
         }
       ]
     },
@@ -2672,6 +2679,22 @@
           "options": {
             "expireAfterSeconds": 0
           }
+        },
+        {
+          "name": "mailbox_newest",
+          "key": {
+            "mailbox": 1,
+            "created_at": -1,
+            "uid": -1
+          }
+        },
+        {
+          "name": "mailbox_uid",
+          "key": {
+            "mailbox": 1,
+            "uidvalidity": 1,
+            "uid": -1
+          }
         }
       ]
     },
@@ -2968,7 +2991,8 @@
               "bsonType": [
                 "date",
                 "null"
-              ]
+              ],
+              "description": "When the monitor last reported the alert as new (AlertsOpened in its CloudWatch log line): first seen, back after being resolved, or more severe than before."
             }
           }
         }
@@ -2985,7 +3009,7 @@
       ]
     },
     "locks": {
-      "purpose": "Short-lived holds that make check-then-act steps safe across workers: 'lead:<company_id>' while a message to that company is being sent (contact budget), 'ledger:consents', which every consent-ledger transaction updates so that entries are added one at a time, and 'claim:<company_id>:<address key>' while a claim is recorded, so a double-submitted form is recorded once. The application can add and update these but never delete one.",
+      "purpose": "Short-lived holds that make check-then-act steps safe across workers: 'lead:<company_id>' while a message to that company is being sent (contact budget), 'ledger:consents', which every consent-ledger transaction updates so that entries are added one at a time, and 'claim:<company_id>:<address key>' while a claim is recorded, so a double-submitted form is recorded once. 'mailbox:<id>' pauses a mailbox whose login the mail server refused, until held_until. The application can add and update these but never delete one.",
       "validator": {
         "$jsonSchema": {
           "bsonType": "object",
@@ -2996,7 +3020,7 @@
           "properties": {
             "_id": {
               "bsonType": "string",
-              "pattern": "^(lead|ledger|claim):.+$"
+              "pattern": "^(lead|ledger|claim|mailbox):.+$"
             },
             "holder": {
               "bsonType": [

@@ -458,7 +458,9 @@ async function main() {
         const [kind, value] = positional();
         const by = opt('--by');
         if (!['email', 'phone'].includes(kind) || !value || !by) throw new UsageError('usage: lead-engine erase <email|phone> <value> --by ADMIN_EMAIL [--note N]');
-        const r = await asUsage(() => erase(db, { kind, value, user: by, secret, note: opt('--note') ?? null }));
+        // the outbox (transport.js) keeps a copy of every email it "sent": those to the address go too
+        const outboxDir = cfg.env.OUTBOX_DIR ? path.resolve(ROOT, cfg.env.OUTBOX_DIR) : path.join(ROOT, 'data', 'outbox');
+        const r = await asUsage(() => erase(db, { kind, value, user: by, secret, note: opt('--note') ?? null, files: { outboxDir } }));
         console.log(`erased: ${JSON.stringify(r)}`);
         if (r.company_ids?.length) {
           console.log(`The vendor's raw answers for ${r.company_ids.join(', ')} still hold the address. Finish with:

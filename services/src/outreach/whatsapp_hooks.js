@@ -71,7 +71,10 @@ export function whatsappHooks(deps) {
     for (const purpose of WA_PURPOSES) {
       const s = await ledger.statusForAddress({ channel: 'whatsapp', address: phone, purpose });
       if (!s.granted) continue;
-      await ledger.withdraw({ subject: s.entry.subject, channel: 'whatsapp', purpose, address: phone, wording: `Replied "${text.trim().slice(0, 40)}" on WhatsApp.`,
+      // the ledger is a hash chain that is never rewritten: it records what kind of reply it was, never the
+      // founder's own words (those stay in the inbox, which an erasure can blank); the message id is the proof
+      const said = STOP_RX.test(text) ? 'a stop word' : 'a request to stop';
+      await ledger.withdraw({ subject: s.entry.subject, channel: 'whatsapp', purpose, address: phone, wording: `Replied with ${said} on WhatsApp.`,
         wordingVersion: 'whatsapp-stop-v1', capturedVia: 'whatsapp_reply', proof: { wamid: msg.id, timestamp: msg.timestamp ?? null }, recordedBy: 'whatsapp_webhook' });
       withdrawn += 1;
     }

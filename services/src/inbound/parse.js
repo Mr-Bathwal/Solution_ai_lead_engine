@@ -91,13 +91,20 @@ export function parseContentType(value) {
 }
 
 function splitHead(buf) {
+  // a part with no headers starts with the blank line: all of it is the body (text/plain, RFC 2046 5.1)
+  if (buf[0] === 0x0d && buf[1] === 0x0a) return { head: '', body: buf.subarray(2) };
+  if (buf[0] === 0x0a) return { head: '', body: buf.subarray(1) };
   let i = buf.indexOf('\r\n\r\n');
   let sep = 4;
   if (i < 0) {
     i = buf.indexOf('\n\n');
     sep = 2;
   }
-  if (i < 0) return { head: buf.toString('latin1'), body: Buffer.alloc(0) };
+  if (i < 0) {
+    // no blank line: headers only if it starts like a header, otherwise it is all body
+    const all = buf.toString('latin1');
+    return /^[!-9;-~]+:/.test(all) ? { head: all, body: Buffer.alloc(0) } : { head: '', body: buf };
+  }
   return { head: buf.subarray(0, i).toString('latin1'), body: buf.subarray(i + sep) };
 }
 

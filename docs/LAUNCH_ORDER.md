@@ -1,6 +1,6 @@
 # Launch order: one item at a time (22 December 2026)
 
-The code for this phase is finished and tested: 639 tests pass (286 Node, 353 Python), the evals find
+The code for this phase is finished and tested: 650 tests pass (297 Node, 353 Python), the evals find
 nothing above Low, and `npm audit` reports no known vulnerabilities. What stands between the engine
 and its first real email is outside the code: seven preflight checks fail, and each one names a
 person, a key or a document.

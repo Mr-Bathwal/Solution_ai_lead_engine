@@ -11,8 +11,7 @@
   "backups": {"_comment": "Checked only where the backup folder exists (the server): the newest full backup (nightly) and critical one (hourly).", "full_stale_hours": 30, "critical_stale_hours": 3},
   "whatsapp": {"quality_warn": ["YELLOW", "MEDIUM"], "quality_critical": ["RED", "LOW"], "status_critical": ["PAUSED", "DISABLED", "REJECTED"]},
   "summary": {
-    "_comment": "The daily summary goes to SUMMARY_TO (comma-separated team addresses) at 08:00 IST, from mailbox-1 when OUTREACH_TRANSPORT=smtp, otherwise into the outbox.",
-    "hour_ist": 8
+    "_comment": "The daily summary goes to SUMMARY_TO (comma-separated team addresses) at 08:00 IST (the hour is the cron line's: ops/deploy/leadengine.cron), from mailbox-1 when OUTREACH_TRANSPORT=smtp, otherwise into the outbox."
   },
   "fixed_costs_inr_per_month": [
     {"item": "Outreach domain (about ₹1,000 a year)", "inr": 84},

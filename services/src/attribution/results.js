@@ -173,7 +173,8 @@ export async function campaignResults(db, { campaigns = [] } = {}) {
     const mine = platform.filter((e) => e.data?.attribution?.first_touch?.campaign === key || e.data?.attribution?.last_touch?.campaign === key);
     const paid = mine.filter((e) => e.type === 'paid');
     return { code: c.code, name: c.name, channel: c.channel ?? null, active: c.active !== false, opened: n('opened'), claimed: n('claimed'),
-      signed_up: new Set(mine.filter((e) => e.type === 'signed_up').map((e) => e.company_id)).size, paid: paid.length,
+      // companies, like the other columns; a company paying twice is one paying company, its revenue counts twice
+      signed_up: new Set(mine.filter((e) => e.type === 'signed_up').map((e) => e.company_id)).size, paid: new Set(paid.map((e) => e.company_id)).size,
       revenue_paise: paid.reduce((a, e) => a + (e.data?.amount_paise ?? 0), 0) };
   });
 }

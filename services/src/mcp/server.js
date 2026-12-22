@@ -70,7 +70,7 @@ async function searchLeads(db, args) {
     leadQ['shortlist.month'] = args.shortlist_month;
   }
   const companyQ = {};
-  if (args.query) companyQ.name = { $regex: escapeRegex(String(args.query).toUpperCase().slice(0, 100)) };
+  if (args.query) companyQ.name = { $regex: escapeRegex(String(args.query).slice(0, 100)), $options: 'i' };   // a vendor-resolved name may be mixed case
   if (args.district) {
     const d = { $regex: `^${escapeRegex(String(args.district).slice(0, 60))}$`, $options: 'i' };
     companyQ.$or = [{ 'attrs.registered_district.value': d }, { 'attrs.district.value': d }];

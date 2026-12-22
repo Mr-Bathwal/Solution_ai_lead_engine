@@ -18,6 +18,7 @@ import { emfLine, runMonitor } from '../src/monitor/alerts.js';
 import { buildSummary, sendSummary } from '../src/monitor/summary.js';
 import { handleMcp } from '../src/mcp/server.js';
 import { processInbound } from '../src/inbound/process.js';
+import { hindiState } from '../src/public/i18n.js';
 import { callPage, callsPage, inboxItemPage, inboxPage, resultsPage } from '../src/admin/views.js';
 const ANY_MX = { resolveMx: async () => [{ exchange: 'mx.test', priority: 10 }] };   // the fixtures' domains are invented: every one "receives mail"
 
@@ -366,6 +367,31 @@ describe('campaign landing pages (design 3, item 5)', () => {
     }
   });
 
+  test('one campus behind one address: a campaign sets its own search allowance; claims are limited per company', async () => {
+    const { o } = setup();
+    o.cfg.campaigns = [{ ...CAMPAIGN, per_connection_per_hour: 3 }, { code: 'other-fest', name: 'Other fest', active: true }];
+    const pages = publicServer(o);
+    const base = await listen(pages);
+    try {
+      for (let i = 0; i < 3; i += 1) assert.equal((await fetch(`${base}/j/iitk-ecell?q=Vezras`)).status, 200);
+      assert.equal((await fetch(`${base}/j/iitk-ecell?q=Vezras`)).status, 429, "past the campaign's own allowance");
+      assert.equal((await fetch(`${base}/j/other-fest?q=Vezras`)).status, 200, 'each campaign counts on its own');
+      // ten attempts on one company's page, however many fresh links, then that page waits; another company's does not
+      const leadId = (await db.collection('leads').findOne({ company_id: CID }))._id;
+      const attempt = async (companyId, lead) => {
+        const token = await o.tokens.issue({ purpose: 'company_page', companyId, leadId: lead });
+        const csrf = /name="csrf" value="([^"]+)"/.exec(await (await fetch(`${base}/c/${token}/claim`)).text())?.[1];
+        return (await fetch(`${base}/c/${token}/claim`, form({ csrf, name: 'R', role: 'Director', email: 'not an address', whatsapp: '', call_slot: 'any', call_language: 'en' }))).status;
+      };
+      for (let i = 0; i < 10; i += 1) assert.equal(await attempt(CID, leadId), 400);
+      assert.equal(await attempt(CID, leadId), 429);
+      const other = await db.collection('leads').findOne({ company_id: HOLD });
+      assert.equal(await attempt(HOLD, other._id), 400, 'a classmate claiming another company is not refused');
+    } finally {
+      pages.close();
+    }
+  });
+
   test('a founder finds the company, opens its page and claims it; the campaign gets the visit, the claim and the payment', async () => {
     const { cfg, o } = setup();
     o.cfg.campaigns = [CAMPAIGN, { code: 'old-fest', name: 'Old fest', active: true, to: '2026-10-31' }];
@@ -435,9 +461,12 @@ describe('campaign landing pages (design 3, item 5)', () => {
       await receiveEvents(db, { rawBody: JSON.stringify({ events: [{ id: 'evt_c1', type: 'paid', at: '2026-11-21T11:00:00+05:30', company_id: CID, amount_paise: 499900 }] }),
         signature: signBody(EVENTS_SECRET, JSON.stringify({ events: [{ id: 'evt_c1', type: 'paid', at: '2026-11-21T11:00:00+05:30', company_id: CID, amount_paise: 499900 }] })),
         secret: EVENTS_SECRET, clock });
+      // and a second payment from the same company: one paying company, both payments in the revenue
+      const second = JSON.stringify({ events: [{ id: 'evt_c2', type: 'paid', at: '2026-11-21T11:15:00+05:30', company_id: CID, amount_paise: 100 }] });
+      await receiveEvents(db, { rawBody: second, signature: signBody(EVENTS_SECRET, second), secret: EVENTS_SECRET, clock });
       const { campaignResults } = await import('../src/attribution/results.js');
       const [r] = await campaignResults(db, { campaigns: [CAMPAIGN] });
-      assert.deepEqual(r, { code: 'iitk-ecell', name: 'IIT Kanpur E-Cell', channel: 'campus', active: true, opened: 2, claimed: 1, signed_up: 0, paid: 1, revenue_paise: 499900 });
+      assert.deepEqual(r, { code: 'iitk-ecell', name: 'IIT Kanpur E-Cell', channel: 'campus', active: true, opened: 2, claimed: 1, signed_up: 0, paid: 1, revenue_paise: 500000 });
       void cfg;
     } finally {
       pages.close();
@@ -478,6 +507,14 @@ describe('the founder pages in Hindi', () => {
     } finally {
       pages.close();
     }
+  });
+
+  test('Hindi is not live without the wording version its consents are recorded against', () => {
+    const approved = { approved_by: 'Adv. Test', approved_on: '2026-11-20' };
+    assert.deepEqual(hindiState({ claim: { hindi: { ...approved, wording_version: 'claim-v2-hi' } } }), { live: true, wordingVersion: 'claim-v2-hi' });
+    assert.deepEqual(hindiState({ claim: { hindi: { ...approved, wording_version: ' ' } } }), { live: false, wordingVersion: null });
+    assert.equal(hindiState({ claim: { hindi: approved } }).live, false);
+    assert.equal(hindiState({ claim: { hindi: { approved_by: 'Adv. Test', approved_on: '20/11/2026', wording_version: 'v' } } }).live, false);
   });
 
   test('once approved, a claim in Hindi records the Hindi wording, its version and its language', async () => {
@@ -593,6 +630,7 @@ describe('call backs', () => {
       const meta = req.body.webhook_config.metadata;
       const hook = (payload) => fetch(`${base}/hooks/voice/sarvam`, { method: 'POST', body: JSON.stringify(payload), headers: { 'content-type': 'application/json' } });
       assert.equal((await hook({ attempt_id: 'att-1', status: 'connected', webhook_config: { metadata: { ...meta, sig: 'f'.repeat(64) } } })).status, 403);
+      assert.equal((await hook({ attempt_id: 'att-1', status: 'connected', webhook_config: { metadata: { ...meta, sig: 'é'.repeat(64) } } })).status, 403, 'not a 500');
       assert.equal((await hook({ attempt_id: 'att-9', status: 'connected', webhook_config: { metadata: meta } })).status, 404, 'another attempt id is refused');
       const ok = await hook({ attempt_id: 'att-1', status: 'connected', duration: 95, webhook_config: { metadata: meta },
         final_agent_variables: { outcome: 'interested' }, interaction_transcript: [{ role: 'agent', en_text: 'Hello, AI assistant here' }, { role: 'user', en_text: 'Yes tell me' }] });
@@ -603,6 +641,14 @@ describe('call backs', () => {
       assert.equal((await db.collection('usage').findOne({ _id: 'voice_minutes:2026-11' })).count, 2, 'settled to the minutes used');
       assert.equal((await db.collection('activities').findOne({ type: 'call_completed' })).data.outcome, 'interested');
       assert.deepEqual(await (await hook({ attempt_id: 'att-1', status: 'connected', duration: 95, webhook_config: { metadata: meta } })).json(), { ok: true, already: 'connected' });
+
+      // an interrupted hand-over left the call 'unknown' with no attempt id: the provider's signed report is still recorded
+      await db.collection('calls').updateOne({}, { $set: { status: 'unknown', provider_attempt_id: null, outcome: null } });
+      assert.equal((await hook({ attempt_id: '', status: 'connected', webhook_config: { metadata: meta } })).status, 404, 'an attempt id is still needed');
+      assert.equal((await hook({ attempt_id: 'att-7', status: 'connected', duration: 30, webhook_config: { metadata: meta }, final_agent_variables: { outcome: 'call_later' } })).status, 200);
+      const late = await db.collection('calls').findOne({});
+      assert.deepEqual([late.status, late.outcome, late.provider_attempt_id], ['connected', 'call_later', 'att-7']);
+      assert.deepEqual(await (await hook({ attempt_id: 'att-7', status: 'connected', webhook_config: { metadata: meta } })).json(), { ok: true, already: 'connected' });
     } finally {
       srv.close();
     }
@@ -739,7 +785,7 @@ describe('monitoring and the daily summary', () => {
     const { cfg } = setup();
     const old = new Date(Date.parse(NOW) - 3 * 86_400_000);
     await db.collection('jobs').insertMany([
-      { type: 'outreach.send', idem_key: 'dead-1', status: 'dead', due_at: old, priority: 0, attempts: 5, max_attempts: 5, created_at: old, updated_at: clock(), finished_at: clock(), last_error: 'smtp down' },
+      { type: 'outreach.send', idem_key: 'dead-1', status: 'dead', due_at: old, priority: 0, attempts: 5, max_attempts: 5, created_at: old, updated_at: clock(), finished_at: clock(), last_error: 'smtp down for rahul.verma@gmail.com' },
       { type: 'outreach.draft', idem_key: 'late-1', status: 'pending', due_at: old, priority: 0, attempts: 0, max_attempts: 5, created_at: old, updated_at: old },
     ]);
     await db.collection('channel_templates').insertOne({ _id: 'whatsapp:filing_deadline_reminder:en', channel: 'whatsapp', name: 'filing_deadline_reminder', language: 'en', status: 'PAUSED', quality: 'RED', synced_at: clock() });
@@ -751,8 +797,14 @@ describe('monitoring and the daily summary', () => {
     const line = JSON.parse(emfLine(r1, { at: clock() }));
     assert.equal(line.OpenAlertsCritical, 3);
     assert.equal(line._aws.CloudWatchMetrics[0].Namespace, 'LeadEngine');
+    assert.match(r1.open.find((a) => a._id === 'jobs.dead.outreach.send').message, /smtp down for \[email\]$/, 'no address in the summary or the log');
+    assert.deepEqual(r1.open.map((a) => a.severity), ['critical', 'critical', 'critical', 'warn'], 'most severe first');
+    assert.ok((await db.collection('alerts').findOne({ _id: 'jobs.overdue' })).notified_at, 'reported as new');
     const r2 = await runMonitor(db, opts);
     assert.equal(r2.opened.length, 0, 'a problem that lasts is not news');
+    // a warning that becomes critical is news again
+    await db.collection('alerts').updateOne({ _id: 'jobs.overdue' }, { $set: { severity: 'warn' } });
+    assert.deepEqual((await runMonitor(db, opts)).opened.map((a) => a._id), ['jobs.overdue']);
     await db.collection('jobs').updateOne({ idem_key: 'late-1' }, { $set: { status: 'done' } });
     const r3 = await runMonitor(db, opts);
     assert.equal(r3.resolved, 1);
@@ -784,6 +836,21 @@ describe('monitoring and the daily summary', () => {
     assert.ok(!(await runMonitor(db, opts)).open.some((a) => a._id.startsWith('data.mca_file')));
   });
 
+  test('a scheduled source that never ran is an alert once the engine has been live longer than its window', async () => {
+    const { cfg } = setup();
+    const opts = { caps: cfg.caps, cfg: cfg.monitor, secret: TEST_SECRET, clock };
+    const never = async () => (await runMonitor(db, opts)).open.map((a) => a._id).filter((id) => id.startsWith('runs.never.')).sort();
+    assert.deepEqual(await never(), [], 'before go-live nothing has run, and nothing is missing');
+    const ran = (source, hoursAgo) => db.collection('ingest_runs').insertOne({ _id: `${source}-${hoursAgo}`, source, status: 'ok',
+      started_at: new Date(Date.parse(NOW) - hoursAgo * 3_600_000), finished_at: clock(), params: {}, stats: {}, notes: [] });
+    await ran('nightly', 40);
+    await ran('kb', 20);
+    assert.deepEqual(await never(), ['runs.never.news'], 'the daily news is overdue; the weekly portals are not yet');
+    await ran('nightly', 210);
+    assert.deepEqual(await never(), ['runs.never.incubator', 'runs.never.news', 'runs.never.startinup', 'runs.never.upsm'],
+      'the mailbox reader is not watched until it runs');
+  });
+
   test('the summary counts yesterday, lists what waits, and goes to the team only', async () => {
     const { cfg, o } = setup();
     const y = new Date('2026-11-19T06:00:00Z');
@@ -795,7 +862,16 @@ describe('monitoring and the daily summary', () => {
     assert.doesNotMatch((await buildSummary(db, { caps: cfg.caps, monitorCfg: cfg.monitor, clock })).text, /exports waiting/, 'only when there is one');
     await db.collection('exports').insertOne({ _id: 'exp_000000000002', status: 'requested', requested_by: 'neha@solutionai.in', reason: 'the call list for the camp',
       filters: {}, requested_at: y });
+    // twelve replies wait: all are counted (not the first ten), the oldest named
+    await db.collection('inbound').insertMany(Array.from({ length: 12 }, (_, i) => ({ idem_key: `in:mailbox-1:9:${i + 1}`, mailbox: 'mailbox-1', uid: i + 1, uidvalidity: 9, kind: 'reply',
+      status: 'needs_person', from: { address: 'x@vezras.in', name: null }, subject: 's', text: 't', actions: [], matched: i === 0 ? { company_id: CID, how: 'in_reply_to' } : null,
+      received_at: new Date(y.getTime() + i * 60_000), created_at: y, updated_at: y, expires_at: y })));
+    await db.collection('alerts').insertMany([['z.info', 'info'], ['z.warn', 'warn']].map(([_id, severity]) => ({ _id, kind: 'test', severity, status: 'open', message: _id, first_seen_at: y, last_seen_at: y })));
     const s = await buildSummary(db, { caps: cfg.caps, monitorCfg: cfg.monitor, clock });
+    assert.match(s.text, /replies to answer: 12, oldest from VEZRAS/);
+    assert.ok(s.text.indexOf('WARN: z.warn') < s.text.indexOf('INFO: z.info'), 'warnings before notes');
+    await db.collection('inbound').deleteMany({ uidvalidity: 9 });
+    await db.collection('alerts').deleteMany({ kind: 'test' });
     assert.match(s.text, /exports waiting for an admin's approval: 1/);
     assert.match(s.subject, /^Lead engine 2026-11-19: 1 sent, 1 replies/);
     assert.match(s.text, /payments 1 \(₹2,500\)/);
@@ -829,6 +905,15 @@ describe('the MCP tools', () => {
     assert.equal(bad.isError, true);
     assert.equal((await rpc('tools/call', { name: 'delete_everything' })).error.code, -32602);
     assert.equal((await rpc('resources/list')).error.code, -32601);
+    // a vendor-resolved name may be stored in mixed case: the search does not depend on it
+    const { name } = await db.collection('companies').findOne({ _id: CID });
+    await db.collection('companies').updateOne({ _id: CID }, { $set: { name: 'Vezras Technologies Private Limited' } });
+    try {
+      const mixed = (await rpc('tools/call', { name: 'search_leads', arguments: { query: 'VEZRAS tech' } })).result.structuredContent.results;
+      assert.deepEqual(mixed.map((x) => x.company_id), [CID]);
+    } finally {
+      await db.collection('companies').updateOne({ _id: CID }, { $set: { name } });
+    }
   });
 });
 
@@ -843,6 +928,10 @@ describe('the new Admin pages', () => {
       actions: ['waiting for a person'], handled: null, dsn: null, company_id: CID, company_name: 'VEZRAS', matched_how: 'in_reply_to', message_id: null, from: 'r***@vezras.in',
       text: null, text_hidden: true, next_step: 'Read it' };
     pages.push(String(inboxItemPage(item, ctx('viewer'))), String(inboxItemPage({ ...item, text: 'hello', text_hidden: false, from: 'rahul@vezras.in' }, ctx('reviewer'))));
+    // an out-of-office the engine left unlabelled is not saved as "Interested" by default
+    const auto = String(inboxItemPage({ ...item, kind: 'auto_reply', label: null }, ctx('reviewer')));
+    assert.match(auto, /<select name="label"><option value="" selected>Leave unlabelled<\/option>/);
+    assert.equal((auto.match(/ selected/g) ?? []).length, 1);
     pages.push(String(callPage({ id: 'b'.repeat(24), company_id: CID, company_name: 'VEZRAS', status: 'blocked', outcome: null, attempt: 1, slot: 'any', language: 'hi', history: [],
       handled: null, needs_person: true, to: null, person: null, transcript: null, gate: { reasons: ['agent off: a person should make this call'] } }, ctx('viewer'))));
     pages.push(String(resultsPage({ months: ['2026-11'], lift: { month: '2026-11', verdict: 'too_early', contacted: { companies: 1, contacted: 1, opened: 0, replied: 0, claimed: 0, signed_up: 0, service_request: 0, paid: 0, revenue_paise: 0 },
@@ -915,6 +1004,10 @@ describe('WhatsApp replies and Meta\'s webhook', () => {
       assert.equal((await db.collection('jobs').findOne({ idem_key: 'reminder:test' })).status, 'cancelled');
       assert.equal((await db.collection('inbound').findOne({ idem_key: 'in:whatsapp:wamid.STOP1' })).status, 'done');
       assert.match(readFileSync(path.join(outbox, 'whatsapp.jsonl'), 'utf8'), /you will not get WhatsApp reminders from SolutionAI any more/);
+      // the ledger, which is never rewritten, records the kind of reply, never the founder's own words
+      const ledgerText = JSON.stringify(await db.collection('consents').find({}).toArray());
+      assert.match(ledgerText, /Replied with a stop word on WhatsApp\./);
+      assert.doesNotMatch(ledgerText, /Replied \\"STOP/);
       const consentsBefore = await db.collection('consents').countDocuments();
       assert.equal((await (await post(msgs(stopMsg))).json()).duplicate, 1, 'Meta redelivers; nothing happens twice');
       assert.equal(await db.collection('consents').countDocuments(), consentsBefore);
@@ -1007,13 +1100,30 @@ describe('an erasure request', () => {
     await db.collection('calls').insertOne({ idem_key: `call:${CID}:${pid}:1`, company_id: CID, person_id: pid, purpose: 'callback', status: 'connected', attempt: 1, to: phone,
       transcript: [{ role: 'user', text: 'This is Rahul' }], history: [], created_at: clock(), updated_at: clock(), expires_at: clock() });
 
-    const e = await erase(db, { kind: 'email', value: 'Rahul.Verma@Gmail.com', user: 'admin@solutionai.in', secret: TEST_SECRET, clock });
+    // on disk: the outbox's copy of the email to them (and one to someone else), their labelled reply in the test set, notes about them
+    const { replyLineId } = await import('../src/eval/replies.js');
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'erase-'));
+    const outboxDir = path.join(dir, 'outbox');
+    const realReplies = path.join(dir, 'replies_real.jsonl');
+    const { mkdirSync, writeFileSync, readdirSync, readFileSync } = await import('node:fs');
+    mkdirSync(outboxDir);
+    writeFileSync(path.join(outboxDir, 'a.eml'), 'From: g@outreach.example.in\r\nTo: Rahul Verma\r\n <Rahul.Verma@gmail.com>\r\nSubject: x\r\n\r\nbody');
+    writeFileSync(path.join(outboxDir, 'b.eml'), 'From: g@outreach.example.in\r\nTo: info@vezras.in\r\nSubject: x\r\n\r\nwrite to rahul.verma@gmail.com');
+    writeFileSync(realReplies, `${JSON.stringify({ id: replyLineId('in:mailbox-1:1:1'), text: 'call me' })}\n${JSON.stringify({ id: replyLineId('in:other'), text: 'later' })}\n`);
+    await db.collection('inbound').updateOne({ idem_key: 'in:mailbox-1:1:1' }, { $set: { handled: { by: 'r@solutionai.in', at: clock(), note: 'Rahul wants a call at 5' } } });
+    await db.collection('calls').updateOne({ to: phone }, { $set: { handled: { by: 'r@solutionai.in', at: clock(), note: 'spoke to Rahul' } } });
+
+    const e = await erase(db, { kind: 'email', value: 'Rahul.Verma@Gmail.com', user: 'admin@solutionai.in', secret: TEST_SECRET, clock, files: { outboxDir, realReplies } });
     assert.deepEqual([e.consents, e.messages, e.inbound, e.companies, e.contacts_removed, e.people_removed], [1, 1, 1, 1, 1, 0]);
     assert.deepEqual([e.website_emails, e.cached_answers, e.bounce_reports], [1, 1, 1]);
-    const p = await erase(db, { kind: 'phone', value: '98765 43210', user: 'admin@solutionai.in', secret: TEST_SECRET, clock });
-    assert.deepEqual([p.consents, p.calls, p.people_removed, p.inbound], [1, 1, 1, 1], 'a person with no contact left is removed');
+    assert.deepEqual([e.outbox_files, e.labelled_replies, e.notes], [1, 1, 1]);
+    assert.deepEqual(readdirSync(outboxDir), ['b.eml'], 'only the copy addressed to them');
+    assert.doesNotMatch(readFileSync(realReplies, 'utf8'), /call me/);
+    const p = await erase(db, { kind: 'phone', value: '98765 43210', user: 'admin@solutionai.in', secret: TEST_SECRET, clock, files: { realReplies } });
+    assert.deepEqual([p.consents, p.calls, p.people_removed, p.inbound, p.notes], [1, 1, 1, 1, 1], 'a person with no contact left is removed');
+    rmSync(dir, { recursive: true, force: true });
     const everything = JSON.stringify(await Promise.all(['people', 'consents', 'messages', 'inbound', 'calls', 'suppressions', 'companies', 'enrichment_cache'].map((c) => db.collection(c).find({}).toArray())));
-    for (const secret of ['rahul.verma@gmail.com', '9876543210', 'Call me on my mobile', 'This is Rahul', 'Rahul here', 'Rahul V']) assert.ok(!everything.includes(secret), secret);
+    for (const secret of ['rahul.verma@gmail.com', '9876543210', 'Call me on my mobile', 'This is Rahul', 'Rahul here', 'Rahul V', 'wants a call', 'spoke to Rahul']) assert.ok(!everything.includes(secret), secret);
     const company = await db.collection('companies').findOne({ _id: CID });
     assert.ok(company.attrs.registered_email.erased_at && company.attrs.website_email.erased_at, 'marked, so enrichment never writes them back');
     assert.ok((await o.suppression.check({ email })).some((h) => h.reason === 'erasure_request'), 'still never contacted');

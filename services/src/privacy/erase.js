@@ -1,4 +1,7 @@
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { ConsentLedger } from '../consent/ledger.js';
+import { REAL, replyLineId } from '../eval/replies.js';
 import { SuppressionList } from '../suppression/list.js';
 import { normalizeEmail, normalizePhone } from '../util/normalize.js';
 
@@ -15,6 +18,9 @@ import { normalizeEmail, normalizePhone } from '../util/normalize.js';
  *   inbound           the sender, subject and text of their emails and WhatsApp messages are blanked,
  *                     and the recipient on bounce reports
  *   calls             the number and the transcript are blanked
+ *   notes             what a person wrote when dealing with their emails, messages or calls is blanked
+ *   files             the outbox's copies of emails to the address (OUTBOX_DIR, *.eml) are deleted,
+ *                     and their labelled replies are taken out of data/testsets/replies_real.jsonl
  *   companies         a registered or website email that is this address is blanked and marked
  *                     erased: enrichment and the website crawler never write it back
  *   enrichment_cache  the data vendor's cached answers holding the address lose it
@@ -25,7 +31,7 @@ import { normalizeEmail, normalizePhone } from '../util/normalize.js';
  * person's own, its answers are deleted too: the result lists those companies, and
  * `leadengine privacy erase-raw <CIN>` (Python, which owns the raw store) deletes them.
  */
-export async function erase(db, { kind, value, user, secret, note = null, clock = () => new Date() }) {
+export async function erase(db, { kind, value, user, secret, note = null, clock = () => new Date(), files = {} }) {
   if (!['email', 'phone'].includes(kind)) throw new TypeError('kind must be email or phone');
   const address = kind === 'email' ? normalizeEmail(value) : normalizePhone(value);
   if (!address) throw new TypeError(`not a valid ${kind}`);
@@ -55,7 +61,17 @@ export async function erase(db, { kind, value, user, secret, note = null, clock 
       out.people_removed += 1;
     }
   }
+  // the person's replies: their ids in the labelled test set, and the notes written about them, before
+  // the sender is blanked (afterwards nothing links them to the person)
+  const theirs = await db.collection('inbound').find({ 'from.address': address }, { projection: { idem_key: 1 } }).toArray();
+  out.notes = (await db.collection('inbound').updateMany({ 'from.address': address, 'handled.note': { $type: 'string' } },
+    { $set: { 'handled.note': null } })).modifiedCount;
+  if (kind === 'phone') {
+    out.notes += (await db.collection('calls').updateMany({ to: address, 'handled.note': { $type: 'string' } }, { $set: { 'handled.note': null } })).modifiedCount;
+  }
+  out.labelled_replies = removeLabelledReplies(files.realReplies === undefined ? REAL : files.realReplies, new Set(theirs.map((d) => replyLineId(d.idem_key))));
   if (kind === 'email') {
+    out.outbox_files = removeOutboxCopies(files.outboxDir ?? null, address);
     out.messages = (await db.collection('messages').updateMany({ 'recipient.address': address },
       { $set: { 'recipient.address': null, 'recipient.erased_at': now, updated_at: now } })).modifiedCount;
     out.inbound = (await db.collection('inbound').updateMany({ 'from.address': address },
@@ -79,4 +95,38 @@ export async function erase(db, { kind, value, user, secret, note = null, clock 
   }
   await db.collection('audit_log').insertOne({ at: clock(), actor: user, role: 'admin', action: 'erasure', target: { type: kind, id: null }, fields: null, detail: { done: true, ...out } });
   return out;
+}
+
+const ADDRESS = /[^\s<>,;:"()[\]]+@[^\s<>,;:"()[\]]+/g;
+
+/** Deletes the outbox's .eml files addressed to `address` (their To: header); returns how many. */
+export function removeOutboxCopies(dir, address) {
+  if (!dir || !existsSync(dir)) return 0;
+  let n = 0;
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.eml')) continue;
+    const file = path.join(dir, name);
+    const head = readFileSync(file, 'utf8').split(/\r?\n\r?\n/, 1)[0];
+    const to = /^To:.*(?:\r?\n[ \t].*)*/im.exec(head)?.[0] ?? '';
+    if ((to.match(ADDRESS) ?? []).some((a) => normalizeEmail(a) === address)) {
+      rmSync(file);
+      n += 1;
+    }
+  }
+  return n;
+}
+
+/** Takes the person's replies out of the labelled test set, if it is on this server; returns how many. */
+export function removeLabelledReplies(file, ids) {
+  if (!file || !ids.size || !existsSync(file)) return 0;
+  const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  const kept = lines.filter((l) => {
+    try {
+      return !ids.has(JSON.parse(l).id);
+    } catch {
+      return true;
+    }
+  });
+  if (kept.length !== lines.length) writeFileSync(file, kept.length ? `${kept.join('\n')}\n` : '');
+  return lines.length - kept.length;
 }

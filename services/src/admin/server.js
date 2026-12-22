@@ -16,6 +16,7 @@ import { auditFilters, auditLog, auditView } from './audit.js';
 import { campaignResults, channels, costs, lift, shortlistMonths } from '../attribution/results.js';
 import { receiveEvents } from '../attribution/events.js';
 import { handleMcp } from '../mcp/server.js';
+import { openAlerts } from '../monitor/alerts.js';
 
 /**
  * The Admin pages and their JSON API (design 7.9): pipeline, companies, the match review queue and
@@ -63,6 +64,7 @@ export function istMonth(at = new Date()) {
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 
+
 /** The body hash a platform-signed request carries, kept per request until its body is read. */
 const signedBody = new WeakMap();
 
@@ -109,19 +111,22 @@ async function readForm(req) {
   return Object.fromEntries(new URLSearchParams(text));
 }
 
-/** Failed tokens per client address in the last minute. Addresses with nothing recent are forgotten. */
+/**
+ * Events (failed tokens, searches, claims) per key in a sliding window; keys with nothing recent are
+ * forgotten. `limit` may be given per call, for a key with its own allowance (a campaign's).
+ */
 export function failureCounter({ limit, windowMs = FAILURE_WINDOW_MS }) {
-  const seen = new Map();   // address -> times of its failures inside the window (at most `limit` kept)
+  const seen = new Map();   // key -> times of its events inside the window (at most the limit kept)
   let swept = -Infinity;
   const recent = (key, now) => (seen.get(key) ?? []).filter((t) => now - t < windowMs);
   return {
-    locked: (key, now) => recent(key, now).length >= limit,
-    add(key, now) {
+    locked: (key, now, max = limit) => recent(key, now).length >= max,
+    add(key, now, max = limit) {
       if (now - swept >= windowMs) {
         for (const [k, times] of seen) if (!times.some((t) => now - t < windowMs)) seen.delete(k);
         swept = now;
       }
-      seen.set(key, [...recent(key, now), now].slice(-limit));
+      seen.set(key, [...recent(key, now), now].slice(-max));
     },
     get size() { return seen.size; },
   };
@@ -132,6 +137,7 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
   allowedOrigins = [], signoutUrl = '', mcaInbox = null, banner = null }) {
   const css = readFileSync(new URL('./style.css', import.meta.url));
   const failures = failureCounter({ limit: loginLimit });
+  const eventFailures = failureCounter({ limit: loginLimit });
   const origins = new Set(allowedOrigins.map((o) => { try { return new URL(o).origin; } catch { return null; } }).filter(Boolean));
   const signedIn = new Map();   // "via|service|email|role" -> when it was last logged as a sign-in (platform and service only)
 
@@ -219,6 +225,8 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
     if (path === '/admin/login') {
       if (req.method === 'GET') return send(res, 200, String(loginPage({})));
       if (req.method !== 'POST') return send(res, 405, 'method not allowed', 'text/plain');
+      // another site must not be able to sign a person in to someone else's session (login CSRF)
+      if (!sameOrigin(req)) return send(res, 403, 'cross-origin request refused', 'text/plain');
       const form = await readForm(req);
       const user = auth.userForToken(typeof form.token === 'string' ? form.token : '');
       if (user) {                                      // a valid token is never refused, lockout or not
@@ -231,9 +239,10 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
 
     if (path === '/api/events') {
       if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
-      if (failures.locked(address, clock().getTime())) return json(res, 429, { error: 'too many failed attempts; wait a minute' });
+      // its own counter: people mistyping tokens behind the same address must not stop the platform's events
+      if (eventFailures.locked(address, clock().getTime())) return json(res, 429, { error: 'too many failed attempts; wait a minute' });
       const r = await receiveEvents(db, { rawBody: await readBody(req), signature: req.headers['x-signature'], secret: eventsSecret, address, ledger: outreach?.ledger ?? null, clock });
-      if (r.status === 401) failures.add(address, clock().getTime());
+      if (r.status === 401) eventFailures.add(address, clock().getTime());
       return json(res, r.status, r.body);
     }
 
@@ -465,10 +474,10 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
     }
     if (path === '/admin/health') {
       const p = await pipeline(db, { month });
-      p.alerts = await db.collection('alerts').find({ status: 'open' }).sort({ severity: 1, last_seen_at: -1 }).toArray();
+      p.alerts = await openAlerts(db);
       return send(res, 200, String(healthPage(p, await ctxFor(user))));
     }
-    if (path === '/api/alerts') return json(res, 200, { open: await db.collection('alerts').find({ status: 'open' }).sort({ severity: 1 }).toArray() });
+    if (path === '/api/alerts') return json(res, 200, { open: await openAlerts(db) });
     if (path === '/admin/inbox' || path === '/api/inbox') {
       const q = await inboxQueue(db);
       return isApi ? json(res, 200, q) : send(res, 200, String(inboxPage(q, await ctxFor(user, url.searchParams.get('saved') ? 'Saved.' : null))));
@@ -546,7 +555,7 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
         return isApi ? json(res, 400, { error: err.message }) : send(res, 400, String(errorPage(400, err.message, await ctxFor(user))));
       }
       await auditView(db, { user, filters, clock });
-      const log = await auditLog(db, filters);
+      const log = await auditLog(db, filters, { clock });
       return isApi ? json(res, 200, log) : send(res, 200, String(auditPage(log, await ctxFor(user))));
     }
     if (path === '/admin/labels' || path === '/api/labels') {

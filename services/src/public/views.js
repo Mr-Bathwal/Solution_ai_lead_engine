@@ -142,7 +142,7 @@ ${tooShort ? html`<p class="error" role="alert">Type at least three letters of t
 ${results && results.length ? html`<section class="card" aria-labelledby="found"><h2 id="found">Is it one of these?</h2><ul class="found">${results.map((c) => html`<li><form method="post" action="/j/${campaign.code}/open"><input type="hidden" name="company" value="${c.id}"><input type="hidden" name="sig" value="${c.sig}">
 <div><strong>${c.name}</strong><div class="small muted">${c.kind === 'llp' ? 'LLPIN' : 'CIN'} ${c.id}${c.incorporated ? ` · ${c.kind === 'llp' ? 'registered' : 'incorporated'} ${c.incorporated}` : ''}${c.district ? ` · ${c.district}` : ''}</div></div>
 <button>Open its page</button></form></li>`)}</ul></section>` : ''}
-${results && !results.length ? html`<section class="card"><p>We could not find "${query}". New companies registered in Uttar Pradesh appear here a few days after the Ministry of Corporate Affairs publishes its monthly list.${signupUrl ? html` You can <a href="${signupUrl}" rel="noreferrer">sign up with ${org.name}</a> directly.` : ''}</p></section>` : ''}`;
+${results && !results.length ? html`<section class="card"><p>We could not find "${query}". New companies registered in Uttar Pradesh appear here a few days after the Ministry of Corporate Affairs publishes its monthly list.${signupUrl ? html` You can <a href="${safeHref(signupUrl) ?? '#'}" rel="noreferrer">sign up with ${org.name}</a> directly.` : ''}</p></section>` : ''}`;
   return layout({ title: campaign.name, body, org });
 }
 

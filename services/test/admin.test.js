@@ -3,6 +3,7 @@ import { after, before, describe, test } from 'node:test';
 import { freshDb, startMongo } from './helpers/mongod.js';
 import { Auth, newServiceToken, newUser, parseServiceTokens, parseUsers, platformHeaders } from '../src/admin/auth.js';
 import { createAdminServer } from '../src/admin/server.js';
+import { openAlerts } from '../src/monitor/alerts.js';
 import { companyView, recordReview, registeredEmailIsPersonal, safeHref, startupView } from '../src/admin/queries.js';
 import { SHARED_MAIL_DOMAINS } from '../src/util/normalize.js';
 import { parseMultipart } from '../src/admin/mca.js';
@@ -171,6 +172,33 @@ describe('admin pages', () => {
     assert.deepEqual(row.fields, ['directors', 'registered_email']);
   });
 
+  test('a founder who claimed the page is shown as such, not counted as a director', async () => {
+    const now = new Date();
+    const { insertedId } = await db.collection('people').insertOne({ name: 'Ravi Gupta', role: 'Founder', company_ids: [CIN], contacts: [], created_at: now, updated_at: now });
+    try {
+      const masked = await (await get(`/api/companies/${CIN}`, bearer('viewer'))).json();
+      assert.deepEqual(masked.directors.map((d) => d.name), ['1 director(s), hidden']);
+      assert.deepEqual(masked.claimed_by.map((d) => d.name), ['1 person(s), hidden']);
+      const shown = await (await get(`/api/companies/${CIN}?personal=1`, bearer('admin'))).json();
+      assert.deepEqual(shown.directors.map((d) => d.name), ['Asha Verma']);
+      assert.deepEqual(shown.claimed_by, [{ name: 'Ravi Gupta', role: 'Founder' }]);
+      assert.match(await (await get(`/admin/companies/${CIN}?personal=1`, bearer('admin'))).text(), /Claimed the page: Ravi Gupta \(Founder\)/);
+    } finally {
+      await db.collection('people').deleteOne({ _id: insertedId });
+    }
+  });
+
+  test('open alerts come most severe first, not in the alphabetical order of the words', async () => {
+    const t = (h) => new Date(Date.UTC(2026, 10, 20, h));
+    const alert = (_id, severity, h) => ({ _id, kind: 'test', severity, status: 'open', message: _id, first_seen_at: t(h), last_seen_at: t(h) });
+    await db.collection('alerts').insertMany([alert('a.info', 'info', 9), alert('a.warn.old', 'warn', 1), alert('a.critical', 'critical', 2), alert('a.warn.new', 'warn', 5)]);
+    try {
+      assert.deepEqual((await openAlerts(db)).map((a) => a._id), ['a.critical', 'a.warn.new', 'a.warn.old', 'a.info']);
+    } finally {
+      await db.collection('alerts').deleteMany({ kind: 'test' });
+    }
+  });
+
   test('the review queue gives the number of team members, never their names', async () => {
     const reveals = await count({ action: 'view_personal' });
     for (const role of ['viewer', 'reviewer', 'admin']) {
@@ -265,6 +293,8 @@ describe('admin pages', () => {
     assert.equal((await postForm('/admin/review', form, { Cookie: cookie })).status, 403, 'no token');
     const csrf = await csrfFor(cookie);
     assert.equal((await postForm('/admin/review', { ...form, csrf }, { Cookie: cookie, Origin: 'http://evil.example' })).status, 403);
+    // nor may another site sign someone in to a session of its choosing (login CSRF)
+    assert.equal((await postForm('/admin/login', { token: tokens.reviewer }, { Origin: 'http://evil.example' })).status, 403);
     const r = await postForm('/admin/review', { ...form, csrf }, { Cookie: cookie });
     assert.equal(r.status, 303);
     assert.equal(r.headers.get('location'), '/admin/review?saved=1');
@@ -473,6 +503,20 @@ describe('signing in through the platform', () => {
     assert.match(plain.identify({ method: 'GET', url: '/api/pipeline', headers: lower(ph(who, 'viewer', 'GET', '/api/pipeline')) }).refused, /PLATFORM_SSO_SECRET/);
   });
 
+  test('a signed change is accepted once; reading again with the same signature is fine', () => {
+    const lower = (h) => Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v]));
+    const auth = new Auth({ users: [], secret: SECRET, clock, platformSecret: PSECRET });
+    const who = 'tara@solutionai.in';
+    const post = { method: 'POST', url: '/api/exports', headers: lower(ph(who, 'reviewer', 'POST', '/api/exports', {}, '{"reason":"camp"}')) };
+    assert.equal(auth.identify(post).user?.email, who);
+    const again = auth.identify(post);
+    assert.equal(again.status, 409);
+    assert.match(again.refused, /already used/);
+    const read = { method: 'GET', url: '/api/pipeline', headers: lower(ph(who, 'viewer', 'GET', '/api/pipeline')) };
+    assert.equal(auth.identify(read).user?.email, who);
+    assert.equal(auth.identify(read).user?.email, who, 'a GET may be retried');
+  });
+
   test('the role from the platform decides what the person may see, and reveals are logged against them', async () => {
     const target = `/api/companies/${CIN}?personal=1`;
     assert.equal((await get(target, ph('asha@solutionai.in', 'reviewer', 'GET', target), at)).status, 403);
@@ -487,14 +531,15 @@ describe('signing in through the platform', () => {
     const csrf = /name="csrf" value="([^"]+)"/.exec(page)[1];
     const out = (form, origin) => postForm('/admin/logout', form, ph(who, 'reviewer', 'POST', '/admin/logout', origin ? { Origin: origin } : {}, new URLSearchParams(form).toString()), at);
     // headers captured from one post cannot carry another body
-    const swapped = await postForm('/admin/logout', { csrf, extra: 'x' }, ph(who, 'reviewer', 'POST', '/admin/logout', { Origin: PORTAL }, new URLSearchParams({ csrf }).toString()), at);
+    const swapped = await postForm('/admin/logout', { csrf, extra: 'x' }, ph(who, 'reviewer', 'POST', '/admin/logout', { Origin: PORTAL }, new URLSearchParams({ csrf, extra: 'y' }).toString()), at);
     assert.equal(swapped.status, 401);
     assert.match(await swapped.text(), /does not match the platform signature/);
     assert.equal((await out({})).status, 403, 'no CSRF token');
-    assert.equal((await out({ csrf }, 'https://evil.example')).status, 403, 'another site');
+    assert.equal((await out({ csrf, from: 'elsewhere' }, 'https://evil.example')).status, 403, 'another site');
     const r = await out({ csrf }, PORTAL);
     assert.equal(r.status, 303);
     assert.equal(r.headers.get('location'), `${PORTAL}/logout`);
+    assert.equal((await out({ csrf }, PORTAL)).status, 409, 'the same signed post, sent again, is refused');
     assert.equal(await count({ action: 'sign_out', actor: who, 'detail.via': 'platform' }), 1);
   });
 
@@ -676,6 +721,9 @@ describe('bulk exports with a second admin', () => {
     assert.match((await short.json()).error, /at least 10 characters/);
     assert.equal((await ask('reviewer', { reason: 'for the November call list', cohort: 'Oct 2026' })).status, 400);
     assert.equal((await ask('reviewer', { reason: 'for the November call list', max_rows: 50000 })).status, 400);
+    const wide = await ask('reviewer', { reason: 'for the November call list', stage: { $ne: null } });
+    assert.equal(wide.status, 400, 'a filter that is not text is refused, never dropped');
+    assert.match((await wide.json()).error, /stage must be text/);
     const r = await ask('reviewer', { reason: 'for the November call list', shortlist_month: '2026-11', include_contacts: true });
     assert.equal(r.status, 201);
     const ex = await r.json();

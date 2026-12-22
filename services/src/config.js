@@ -2,6 +2,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkConfig } from './config_check.js';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const SCHEMA_PATH = path.join(ROOT, 'schema', 'collections.json');
@@ -35,7 +36,8 @@ function capsPath(env) {
 }
 
 export function loadConfig(env = { ...readDotEnv(), ...process.env }) {
-  return {
+  // the JSON files are checked against each other before anything starts (config_check.js)
+  return checkConfig({
     mongoUri: env.MONGODB_URI ?? 'mongodb://127.0.0.1:27017',
     dbName: env.LEAD_DB ?? 'solutionai_leads',
     workerId: env.WORKER_ID ?? `${os.hostname()}:${process.pid}`,
@@ -86,7 +88,7 @@ export function loadConfig(env = { ...readDotEnv(), ...process.env }) {
     // The rest (mailboxes, transport, the LLM gateway, the platform, WhatsApp, IMAP and Sarvam) is
     // read by outreach/index.js from the same merged environment, kept here once.
     env,
-  };
+  });
 }
 
 export function loadSchema() {

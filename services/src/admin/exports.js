@@ -34,6 +34,11 @@ const newId = () => `exp_${BigInt(`0x${randomBytes(8).toString('hex')}`).toStrin
 /** The filters a request may carry, checked; anything else is refused rather than ignored. */
 export function cleanFilters(input = {}) {
   const f = {};
+  // a filter given as anything but text ({"$ne": null}, a number, a list) would be dropped and widen
+  // the export to every company; it is refused instead
+  for (const k of ['stage', 'cohort', 'shortlist_month', 'district']) {
+    if (input?.[k] != null && typeof input[k] !== 'string') throw new RangeError(`${k.replace('_', ' ')} must be text`);
+  }
   const s = (v) => (typeof v === 'string' ? v.trim() : '');
   if (s(input.stage)) {
     if (!STAGES.includes(s(input.stage))) throw new RangeError(`stage must be one of ${STAGES.join(', ')}`);

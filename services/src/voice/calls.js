@@ -222,12 +222,17 @@ export function voiceHandlers(deps) {
   async function webhook(payload) {
     const meta = payload?.webhook_config?.metadata ?? {};
     const callId = String(meta.call_id ?? '');
-    if (!/^[0-9a-f]{24}$/.test(callId) || typeof meta.sig !== 'string' || meta.sig.length !== 64) return { status: 403, body: { error: 'unsigned' } };
+    // 64 hex characters exactly: anything else (64 multibyte characters) would make the comparison throw
+    if (!/^[0-9a-f]{24}$/.test(callId) || typeof meta.sig !== 'string' || !/^[0-9a-f]{64}$/.test(meta.sig)) return { status: 403, body: { error: 'unsigned' } };
     const want = sign(deps.pageSecret, callId);
     if (!timingSafeEqual(Buffer.from(want), Buffer.from(meta.sig))) return { status: 403, body: { error: 'bad signature' } };
     const call = await calls.findOne({ _id: new ObjectId(callId) });
-    if (!call || !call.provider_attempt_id || call.provider_attempt_id !== payload.attempt_id) return { status: 404, body: { error: 'no such call' } };
-    if (FINAL.has(call.status)) return { status: 200, body: { ok: true, already: call.status } };
+    // a call whose hand-over was interrupted ('unknown') has no attempt id: the signed report, which only the
+    // provider holds, shows it went out, and what was said on it (a "stop" included) is recorded
+    const attempt = typeof payload.attempt_id === 'string' && payload.attempt_id ? payload.attempt_id : null;
+    const late = call?.status === 'unknown' && !call.provider_attempt_id && attempt;
+    if (!call || !(late || (call.provider_attempt_id && call.provider_attempt_id === attempt))) return { status: 404, body: { error: 'no such call' } };
+    if (FINAL.has(call.status) && !late) return { status: 200, body: { ok: true, already: call.status } };
     const status = ['connected', 'no_answer', 'busy', 'failed'].includes(payload.status) ? payload.status : 'failed';
     const now = clock();
     const duration = Number.isFinite(Number(payload.duration)) && Number(payload.duration) >= 0 ? Math.round(Number(payload.duration)) : 0;
@@ -240,8 +245,8 @@ export function voiceHandlers(deps) {
       ? payload.interaction_transcript.slice(0, 200).map((t) => ({ role: t?.role === 'agent' ? 'agent' : 'user', text: String(t?.en_text ?? '').slice(0, 1000) }))
       : null;
     const costPaise = billed * cfg.price_paise_per_minute;
-    const updated = await calls.findOneAndUpdate({ _id: call._id, status: { $in: ['placed', 'placing'] } }, {
-      $set: { status, ended_at: now, duration_s: duration, outcome, transcript, failure_reason: payload.failure_reason ? String(payload.failure_reason).slice(0, 300) : null,
+    const updated = await calls.findOneAndUpdate({ _id: call._id, status: { $in: late ? ['unknown'] : ['placed', 'placing'] } }, {
+      $set: { status, ended_at: now, duration_s: duration, outcome, transcript, provider_attempt_id: attempt, failure_reason: payload.failure_reason ? String(payload.failure_reason).slice(0, 300) : null,
         cost_paise: costPaise, updated_at: now },
       $push: { history: { at: now, status, note: outcome ? `outcome: ${outcome}` : null } },
     }, { returnDocument: 'after' });

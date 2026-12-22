@@ -1,8 +1,8 @@
 {
  "meta": {
-  "at": "2026-12-22T01:29:08.107Z",
-  "ist": "2026-12-22 06:59",
-  "seconds": 15,
+  "at": "2026-12-22T02:07:24.465Z",
+  "ist": "2026-12-22 07:37",
+  "seconds": 17,
   "harnessErrors": [],
   "blocked": []
  },
@@ -1386,11 +1386,11 @@
     },
     "missed": {}
    },
-   "seconds": 2.1
+   "seconds": 2.8
   },
   "database": {
    "ok": true,
-   "seconds": 2.9
+   "seconds": 3.3
   },
   "gate": {
    "cases": 39,
@@ -1992,7 +1992,7 @@
     }
    ],
    "disagreements": [],
-   "seconds": 4.3
+   "seconds": 4.6
   },
   "privacy": {
    "paths": [
@@ -2127,7 +2127,7 @@
    "cfg_used": {
     "llm": true
    },
-   "seconds": 0.5
+   "seconds": 0.6
   },
   "docs": {
    "items": 248,
@@ -2163,20 +2163,20 @@
    },
    "tests": {
     "real": {
-     "node": 285,
+     "node": 296,
      "python": 353,
-     "total": 638,
+     "total": 649,
      "node_how": "static count of test( and it( calls in services/test/*.test.js",
      "python_how": "pytest --collect-only (collects, runs nothing)"
     },
     "quoted": [
      {
       "where": "README.md:13",
-      "total": 639
+      "total": 650
      },
      {
       "where": "docs/HANDOVER.md:158",
-      "node": 286
+      "node": 297
      },
      {
       "where": "docs/HANDOVER.md:159",
@@ -2185,7 +2185,7 @@
     ],
     "mismatches": []
    },
-   "seconds": 2.3
+   "seconds": 2.5
   },
   "matching": {
    "matching": {
@@ -3180,7 +3180,7 @@
     ],
     "leaked": []
    },
-   "seconds": 2.3,
+   "seconds": 2.4,
    "network_blocked": []
   }
  }

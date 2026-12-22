@@ -190,12 +190,14 @@ export const TEXT = {
 
 /**
  * Hindi's state from the outreach config: `live` once the lawyer's review is recorded
- * (claim.hindi.approved_by and approved_on), otherwise only a preview.
+ * (claim.hindi.approved_by and approved_on) and the wording has a version, otherwise only a preview.
  */
 export function hindiState(outreachCfg) {
   const h = outreachCfg?.claim?.hindi ?? {};
-  return { live: Boolean(String(h.approved_by ?? '').trim() && /^\d{4}-\d{2}-\d{2}$/.test(String(h.approved_on ?? ''))),
-    wordingVersion: h.wording_version ?? null };
+  const wordingVersion = String(h.wording_version ?? '').trim() || null;
+  // every consent is recorded against a wording version: without one, Hindi stays a preview
+  return { live: Boolean(wordingVersion && String(h.approved_by ?? '').trim() && /^\d{4}-\d{2}-\d{2}$/.test(String(h.approved_on ?? ''))),
+    wordingVersion };
 }
 
 /**

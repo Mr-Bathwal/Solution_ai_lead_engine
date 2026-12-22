@@ -85,6 +85,16 @@ The engine serves its own Admin pages today (`node services/src/cli.js admin`): 
 | `GET /api/exports/{id}/download` | The CSV, for the person who asked, for 24 hours after approval; every download logged |
 | `GET /api/mca` | The MCA files waiting, failed (with the reason) and loaded |
 | `POST /api/mca` | The month's workbook as the raw body, its name in `X-File-Name`. Admin role, with a token |
+| `GET /api/inbox` | Replies and auto-replies waiting for a person (`waiting`), the latest ones (`recent`), other mail (`other`) and counts by status |
+| `GET /api/inbox/{id}` | One reply: the engine's label, how sure it was and why, what it did, the email it answers. The text and sender's address are shown to reviewers and admins only; viewers see a masked address |
+| `POST /api/inbox/{id}` | `{"label": "interested" or "question" or "not_now" or "unsubscribe" or "wrong_person" or "unclear", "handled": true or false, "note": "..."}`; no label keeps the engine's. Opted out or Wrong address suppresses the sender. Reviewer role or higher; logged |
+| `GET /api/calls` | Call-backs waiting for a person (`open`) and the latest ones (`recent`) |
+| `GET /api/calls/{id}` | One call: status, outcome, attempts, history and the gate's reasons; the number and transcript for reviewers and admins only |
+| `POST /api/calls/{id}` | `{"note": "..."}` marks the call dealt with. Reviewer role or higher; logged |
+| `GET /api/results?month=YYYY-MM` | The month's lift over the holdout (with confidence intervals), costs per shortlisted, engaged and paying company, channel health (mailboxes, WhatsApp, calls, replies, page opens) and campaign results |
+| `GET /api/alerts` | Open alerts, most severe first: `_id`, `kind`, `severity` (`critical`, `warn`, `info`), `message`, first and last seen |
+| `POST /api/events` | The platform's sign-ups, service requests and payments, signed with `EVENTS_SECRET` (section 4.1); no sign-in |
+| `POST /mcp` | The MCP tools over JSON-RPC (section 4.2), one message in and one answer out; any role, with a token or the platform's headers (not a browser session) |
 
 **Sign-in today:** each person has a token (`node services/src/cli.js admin:user email role`), and the API takes it as `Authorization: Bearer <token>`. The roles are viewer, reviewer and admin. Every sign-in, sign-out, refused token, reveal of personal data and review decision is written to `audit_log`; wrong tokens are throttled per address, and signing out ends the session on the server, not just in the browser. Link targets in the JSON (`source_url`) are always http(s) or null.
 
@@ -100,7 +110,7 @@ The engine serves its own Admin pages today (`node services/src/cli.js admin`): 
    | `X-Platform-Body-SHA256` | hex SHA-256 of the request body exactly as forwarded (for a request with no body, of nothing: `e3b0c442…b855`) |
    | `X-Platform-Signature` | `sha256=` + hex HMAC-SHA256 of `v2`, time, METHOD, request target, user, role, body hash, joined by newlines (`\n`) |
 
-   The request target is the path and query exactly as the engine receives it (`/api/companies?q=agra`), and the body's hash is signed too (the engine checks the body it reads against it), so a captured set of headers works for that one request, with that body, for two minutes and nothing else. In Node:
+   The request target is the path and query exactly as the engine receives it (`/api/companies?q=agra`), and the body's hash is signed too (the engine checks the body it reads against it), so a captured set of headers works for that one request, with that body, for two minutes and nothing else; a request that changes something (any method but GET) is accepted once, and a repeat is refused with 409, so sign each request afresh. In Node:
 
    ```js
    const time = String(Math.floor(Date.now() / 1000));

@@ -212,7 +212,8 @@ export function outreachHandlers(deps) {
       pack.need = { type: need.type, id: need.id, ref: need.type === 'deadline' ? 'D1' : 'S1' };
     }
     const hash = packHash(pack);
-    const language = first?.language ?? cfg.default_language;
+    // the first message's language, if the engine still writes in it (outreach.json languages)
+    const language = cfg.languages?.includes(first?.language) ? first.language : cfg.default_language;
     const mb = mailboxes[mailbox] ?? {};
     const draft = await drafter.draft(pack, {
       kind, language, sender: { name: mb.name ?? deps.org.name, title: mb.title ?? null }, companyId: cid, leadId: lead._id, names: await knownNames(db, cid),
@@ -341,6 +342,14 @@ export function outreachHandlers(deps) {
       await store.move(msg._id, 'sending', 'blocked', { set: { send: { at: now, error: note } }, note: `refused by the mail server: ${note}` });
       await deps.budget.release(reservation, { sent: false });
       return { status: 'blocked', code: err.code };
+    }
+    if (smtp && (err.stage === 'auth' || err.stage === 'config')) {
+      // the server refused the mailbox's login, or it has no password: nothing was delivered, and every
+      // other message from this mailbox would fail the same way, so the mailbox waits (budget.check)
+      const until = await deps.budget.pauseLogin(msg.mailbox, note);
+      await store.move(msg._id, 'sending', 'approved', { note: `not sent: ${note}` });
+      await deps.budget.release(reservation, { sent: false });
+      throw new DeferError(`${msg.mailbox} cannot sign in to the mail server: ${note}`, until);
     }
     if (smtp && (err.code || err.stage !== 'message')) {
       // a temporary refusal, or a failure before the message was handed over (connection, login,

@@ -44,6 +44,9 @@ const CSP = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-ac
 const MAX_BODY = 16 * 1024;
 const MAX_HOOK_BODY = 512 * 1024;     // a call report carries its transcript
 const BAD_TOKEN_LIMIT = 20;
+const CLAIMS_PER_PAGE_HOUR = 10;        // claim attempts on one company's page from one address
+const CLAIMS_PER_ADDRESS_HOUR = 100;    // all claims from one address (a campus shares one)
+export const SEARCHES_PER_HOUR = 60;    // a campaign's searches and opened pages per address, unless it sets its own
 
 function readBody(req, max = MAX_BODY) {
   return new Promise((resolve, reject) => {
@@ -84,8 +87,11 @@ export function createPublicServer({
   if (!secret || secret.length < 32) throw new Error('PAGE_SECRET must be at least 32 characters');
   const css = readFileSync(new URL('./public.css', import.meta.url));
   const badTokens = failureCounter({ limit: BAD_TOKEN_LIMIT });
-  const claims = failureCounter({ limit: 10, windowMs: 3_600_000 });
-  const searches = failureCounter({ limit: 60, windowMs: 3_600_000 });   // campaign landing pages: searches and opened pages per address
+  // a campus shares one public address: claims are limited per company page and address, with a wider
+  // cap per address, and a campaign can raise its own search allowance (config/outreach.json campaigns)
+  const claims = failureCounter({ limit: CLAIMS_PER_PAGE_HOUR, windowMs: 3_600_000 });
+  const claimsByAddress = failureCounter({ limit: CLAIMS_PER_ADDRESS_HOUR, windowMs: 3_600_000 });
+  const searches = failureCounter({ limit: SEARCHES_PER_HOUR, windowMs: 3_600_000 });   // campaign landing pages: searches and opened pages per address
   const confirmations = failureCounter({ limit: 3, windowMs: 86_400_000 });   // confirmation emails to one address in a day
   const sign = (s) => createHmac('sha256', secret).update(s).digest('base64url');
   const csrfFor = (tokenDoc) => sign(`form:${tokenDoc._id}`);
@@ -148,6 +154,8 @@ export function createPublicServer({
     if (!campaign) return send(res, 404, notFoundPage({ org }));
     const who = address(req);
     const now = clock().getTime();
+    const allowance = campaign.per_connection_per_hour ?? SEARCHES_PER_HOUR;
+    const key = `${who}|${code}`;
     const signup = String(platform?.signupUrl || org.website || '');
     const signupUrl = signup ? `${signup}${signup.includes('?') ? '&' : '?'}ref=${encodeURIComponent(code)}` : null;
     const resultSig = (cid) => sign(`campaign:${code}:${cid}`);
@@ -155,8 +163,8 @@ export function createPublicServer({
       if (req.method !== 'GET') return send(res, 405, 'method not allowed', 'text/plain');
       const q = String(url.searchParams.get('q') ?? '').slice(0, 120);
       if (!q.trim()) return send(res, 200, campaignPage({ campaign, signupUrl }, { org }));
-      if (searches.locked(who, now)) return send(res, 429, 'Too many searches from this connection. Please try again in an hour.', 'text/plain; charset=utf-8');
-      searches.add(who, now);
+      if (searches.locked(key, now, allowance)) return send(res, 429, 'Too many searches from this connection. Please try again in an hour.', 'text/plain; charset=utf-8');
+      searches.add(key, now, allowance);
       const found = await findCompanies(db, q);
       return send(res, 200, campaignPage({ campaign, signupUrl, query: q, results: found?.map((c) => ({ ...c, sig: resultSig(c.id) })) ?? null, tooShort: found === null }, { org }));
     }
@@ -164,8 +172,8 @@ export function createPublicServer({
     const params = new URLSearchParams(await readBody(req));
     const cid = String(params.get('company') ?? '');
     if (!same(params.get('sig') ?? '', resultSig(cid))) return send(res, 403, 'This form has expired. Go back and search again.', 'text/plain; charset=utf-8');
-    if (searches.locked(who, now)) return send(res, 429, 'Too many requests from this connection. Please try again in an hour.', 'text/plain; charset=utf-8');
-    searches.add(who, now);
+    if (searches.locked(key, now, allowance)) return send(res, 429, 'Too many requests from this connection. Please try again in an hour.', 'text/plain; charset=utf-8');
+    searches.add(key, now, allowance);
     const lead = await db.collection('leads').findOne({ company_id: cid }, { projection: { _id: 1 } });
     const token = await tokens.issue({ purpose: 'company_page', companyId: cid, leadId: lead?._id ?? null, campaign: campaignKey(code) });
     return send(res, 303, '', 'text/plain', { Location: `/c/${token}` });
@@ -196,11 +204,13 @@ export function createPublicServer({
     }
     const who = address(req);
     const now = clock().getTime();
-    if (claims.locked(who, now)) {
+    const pageKey = `${who}|${view.company.id}`;   // per company: a fresh link must not reset it
+    if (claims.locked(pageKey, now) || claimsByAddress.locked(who, now)) {
       send(res, 429, 'Too many attempts from this connection. Please try again in an hour.', 'text/plain; charset=utf-8');
       return null;
     }
-    claims.add(who, now);
+    claims.add(pageKey, now);
+    claimsByAddress.add(who, now);
     const options = consentOptions(view.company.name, org, lang);
     const values = { name: String(form.name ?? '').trim(), role: String(form.role ?? ''), email: String(form.email ?? '').trim(),
       whatsapp: String(form.whatsapp ?? '').trim(), consent: [].concat(form.consent ?? []).filter((k) => options.some((o) => o.key === k)),
