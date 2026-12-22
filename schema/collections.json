@@ -1994,7 +1994,7 @@
                 "string",
                 "null"
               ],
-              "description": "For a new-need message, the need it is about: d:<deadline>:<date> or s:<scheme>."
+              "description": "For a new-need message, the need it is about: s:<scheme> (before 22 December 2026 also d:<deadline>:<date>)."
             },
             "channel": {
               "enum": [

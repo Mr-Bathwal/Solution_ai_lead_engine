@@ -1,0 +1,336 @@
+{
+  "_comment": "Step 2 of the outreach email: matching what we can offer to a business (services/src/outreach/match.js). Whether a scheme may be offered at all is decided by its verdict (config/rules/schemes.json, or the platform's rules engine) and, before any real email, by the CA who signs those rules; this file decides which of the allowed ones suit a kind of business, and the exact words. fits: how well it suits each group in config/business.json, 0 to 100 (a group not named is never offered it). min_innovation: only for a business the classifier scores at least this innovative (the startup schemes need an innovative product). family: the first email names two schemes of different families. first_step: the registration it needs first, by scheme id; any one of them is enough. notes: one extra sentence for a group (default: every group). aliases: other words for the scheme, so the quality check notices one that was not matched. recheck_by: after this day nothing here is offered until a person has checked every scheme against its source again and moved the date (schemes change with the Budget and the financial year).",
+  "version": "offers-v1",
+  "checked_on": "2026-12-22",
+  "recheck_by": "2027-03-31",
+  "schemes": [
+    {
+      "scheme_id": "up_prototype_grant",
+      "family": "up_startup_policy",
+      "first_step": ["dpiit_recognition"],
+      "min_innovation": 40,
+      "fits": {
+        "software": 95,
+        "research": 90,
+        "electronics": 90,
+        "health_products": 80,
+        "agriculture": 80,
+        "energy": 80,
+        "education": 74,
+        "healthcare": 60,
+        "manufacturing": 60,
+        "food": 50,
+        "logistics": 50,
+        "media": 40
+      },
+      "title": {"en": "UP prototype grant", "hi": "UP प्रोटोटाइप ग्रांट"},
+      "subject": {"en": "a UP startup grant worth checking", "hi": "UP की स्टार्टअप ग्रांट, जो आपके काम आ सकती है"},
+      "what": {
+        "en": "up to ₹10 lakh to build your first working version, with a recognised UP incubator backing you",
+        "hi": "अपना पहला काम करने वाला मॉडल बनाने के लिए ₹10 लाख तक, किसी मान्यता प्राप्त UP इनक्यूबेटर के साथ"
+      },
+      "notes": {
+        "software": {
+          "en": "Software counts when it is a product of its own, not a simple website or app.",
+          "hi": "सॉफ़्टवेयर तब माना जाता है जब वह अपने आप में एक उत्पाद हो, साधारण वेबसाइट या ऐप नहीं।"
+        }
+      },
+      "aliases": ["prototype grant", "प्रोटोटाइप ग्रांट"]
+    },
+    {
+      "scheme_id": "up_sustenance_allowance",
+      "family": "up_startup_policy",
+      "first_step": ["dpiit_recognition"],
+      "min_innovation": 40,
+      "fits": {"software": 88, "research": 80, "electronics": 80, "health_products": 68, "agriculture": 72, "energy": 72, "education": 66},
+      "title": {"en": "UP monthly startup allowance", "hi": "UP मासिक स्टार्टअप भत्ता"},
+      "subject": {"en": "a UP monthly startup allowance worth checking", "hi": "UP का मासिक स्टार्टअप भत्ता, जो आपके काम आ सकता है"},
+      "what": {
+        "en": "₹20,000 a month for up to two years until your prototype is ready, with a recognised UP incubator backing you",
+        "hi": "प्रोटोटाइप तैयार होने तक, दो साल तक हर महीने ₹20,000, किसी मान्यता प्राप्त UP इनक्यूबेटर के साथ"
+      },
+      "aliases": ["sustenance allowance", "monthly startup allowance", "मासिक स्टार्टअप भत्ता"]
+    },
+    {
+      "scheme_id": "up_seed_capital",
+      "family": "up_startup_policy",
+      "first_step": ["dpiit_recognition"],
+      "min_innovation": 40,
+      "fits": {"software": 62, "research": 62, "electronics": 66, "health_products": 66, "agriculture": 62, "energy": 62, "education": 58},
+      "title": {"en": "UP startup seed capital", "hi": "UP स्टार्टअप सीड कैपिटल"},
+      "subject": {"en": "UP startup seed capital worth checking", "hi": "UP की स्टार्टअप सीड कैपिटल, जो आपके काम आ सकती है"},
+      "what": {"en": "up to ₹15 lakh to refine your product and bring it to market", "hi": "अपना उत्पाद बेहतर बनाने और बाज़ार में लाने के लिए ₹15 लाख तक"},
+      "aliases": ["seed capital", "सीड कैपिटल"]
+    },
+    {
+      "scheme_id": "up_patent_quality_refund",
+      "family": "brand_and_patents",
+      "first_step": ["dpiit_recognition"],
+      "min_innovation": 40,
+      "fits": {"research": 88, "health_products": 82, "electronics": 74, "software": 45, "manufacturing": 56, "agriculture": 50, "energy": 60},
+      "title": {"en": "UP patent and certification refund", "hi": "UP पेटेंट और सर्टिफ़िकेशन रिफ़ंड"},
+      "subject": {"en": "a UP refund for patents and certificates, worth checking", "hi": "पेटेंट के ख़र्च की UP से वापसी, जो आपके काम आ सकती है"},
+      "what": {
+        "en": "what you spend on filing patents and getting quality certificates paid back, up to ₹50 lakh",
+        "hi": "पेटेंट फ़ाइल करने और क्वालिटी सर्टिफ़िकेट लेने का ख़र्च वापस, ₹50 लाख तक"
+      },
+      "aliases": ["patent and certification refund", "पेटेंट और सर्टिफ़िकेशन रिफ़ंड"]
+    },
+    {
+      "scheme_id": "up_food_processing_subsidy",
+      "family": "up_plant_subsidy",
+      "first_step": ["udyam_registration"],
+      "fits": {"food": 97},
+      "title": {"en": "UP food processing subsidy", "hi": "UP फ़ूड प्रोसेसिंग सब्सिडी"},
+      "subject": {"en": "a UP food processing subsidy worth checking", "hi": "UP की फ़ूड प्रोसेसिंग सब्सिडी, जो आपके काम आ सकती है"},
+      "what": {
+        "en": "35% of what a new unit spends on plant, machinery and civil work paid back, up to ₹5 crore",
+        "hi": "नई यूनिट के प्लांट, मशीनरी और सिविल काम के ख़र्च का 35% वापस, ₹5 करोड़ तक"
+      },
+      "aliases": ["food processing subsidy", "फ़ूड प्रोसेसिंग सब्सिडी"]
+    },
+    {
+      "scheme_id": "up_msme_capital_subsidy",
+      "family": "up_plant_subsidy",
+      "first_step": ["udyam_registration"],
+      "fits": {"manufacturing": 95, "health_products": 90, "electronics": 85},
+      "title": {"en": "UP MSME capital subsidy", "hi": "UP MSME कैपिटल सब्सिडी"},
+      "subject": {"en": "a UP subsidy for new manufacturing units, worth checking", "hi": "नई यूनिट के लिए UP की सब्सिडी, जो आपके काम आ सकती है"},
+      "what": {
+        "en": "10% to 25% of what a new unit spends on plant, machinery and building paid back, depending on its size and district",
+        "hi": "नई यूनिट के प्लांट, मशीनरी और बिल्डिंग के ख़र्च का 10% से 25% वापस, यूनिट के आकार और ज़िले के हिसाब से"
+      },
+      "aliases": ["msme capital subsidy", "MSME कैपिटल सब्सिडी"]
+    },
+    {
+      "scheme_id": "cgtmse_cover",
+      "family": "loan",
+      "first_step": ["udyam_registration"],
+      "fits": {
+        "trade": 85,
+        "manufacturing": 80,
+        "food": 76,
+        "logistics": 80,
+        "health_products": 75,
+        "electronics": 70,
+        "construction": 70,
+        "healthcare": 62,
+        "hospitality": 70,
+        "energy": 66,
+        "professional": 45,
+        "media": 45,
+        "software": 40
+      },
+      "title": {"en": "Bank loan without collateral (CGTMSE)", "hi": "बिना गिरवी बैंक लोन (CGTMSE)"},
+      "subject": {"en": "a bank loan route without collateral, worth checking", "hi": "बिना गिरवी बैंक लोन का रास्ता, जो आपके काम आ सकता है"},
+      "what": {
+        "en": "a government trust covers the bank's risk, so a small company can borrow without pledging property; the bank still decides on the loan",
+        "hi": "सरकारी ट्रस्ट बैंक का जोखिम उठाता है, इसलिए छोटी कंपनी बिना संपत्ति गिरवी रखे लोन ले सकती है; लोन का फ़ैसला बैंक ही करता है"
+      },
+      "notes": {"trade": {"en": "Traders are covered too.", "hi": "व्यापारी भी इसमें आते हैं।"}},
+      "aliases": ["cgtmse"]
+    },
+    {
+      "scheme_id": "trademark_concession",
+      "family": "brand_and_patents",
+      "first_step": ["udyam_registration", "dpiit_recognition"],
+      "fits": {
+        "trade": 75,
+        "hospitality": 76,
+        "education": 73,
+        "food": 70,
+        "media": 72,
+        "general": 70,
+        "health_products": 55,
+        "software": 60,
+        "electronics": 52,
+        "manufacturing": 55,
+        "agriculture": 60,
+        "healthcare": 55,
+        "professional": 56,
+        "finance": 60,
+        "real_estate": 62,
+        "logistics": 45,
+        "construction": 40,
+        "energy": 40,
+        "research": 35
+      },
+      "title": {"en": "Half-price trademark filing", "hi": "आधी फ़ीस में ट्रेडमार्क"},
+      "subject": {"en": "half-price trademark filing, worth checking", "hi": "आधी फ़ीस में ट्रेडमार्क, जो आपके काम आ सकता है"},
+      "what": {
+        "en": "₹4,500 instead of ₹9,000 a class to protect your brand name online, for recognised startups and Udyam-registered small companies",
+        "hi": "अपने ब्रांड का नाम सुरक्षित करने की ऑनलाइन फ़ीस हर क्लास में ₹9,000 की जगह ₹4,500, मान्यता प्राप्त स्टार्टअप और Udyam में पंजीकृत छोटी कंपनियों के लिए"
+      },
+      "aliases": ["trademark filing", "ट्रेडमार्क"]
+    },
+    {
+      "scheme_id": "pm_vbry_employer",
+      "family": "hiring",
+      "first_step": [],
+      "fits": {
+        "hospitality": 80,
+        "construction": 76,
+        "professional": 75,
+        "healthcare": 75,
+        "real_estate": 70,
+        "logistics": 74,
+        "education": 70,
+        "finance": 66,
+        "nonprofit": 60,
+        "media": 60,
+        "software": 70,
+        "electronics": 60,
+        "manufacturing": 62,
+        "health_products": 58,
+        "food": 58,
+        "energy": 62,
+        "agriculture": 55,
+        "trade": 50,
+        "general": 60,
+        "research": 45
+      },
+      "title": {"en": "PM Viksit Bharat Rozgar Yojana", "hi": "PM विकसित भारत रोज़गार योजना"},
+      "subject": {"en": "government support for new hires, worth checking", "hi": "नई भर्तियों पर सरकारी मदद, जो आपके काम आ सकती है"},
+      "what": {
+        "en": "up to ₹3,000 a month for two years for each extra person you hire and keep",
+        "hi": "हर अतिरिक्त कर्मचारी पर, जिसे आप रखें और बनाए रखें, दो साल तक हर महीने ₹3,000 तक"
+      },
+      "notes": {"default": {"en": "It needs EPFO registration and at least two extra hires.", "hi": "इसके लिए EPFO पंजीकरण और कम से कम दो अतिरिक्त भर्तियाँ चाहिए।"}},
+      "aliases": ["rozgar yojana", "रोज़गार योजना", "vbry"]
+    },
+    {
+      "scheme_id": "udyam_registration",
+      "family": "payments",
+      "first_step": [],
+      "fits": {
+        "professional": 80,
+        "construction": 72,
+        "manufacturing": 52,
+        "logistics": 66,
+        "media": 68,
+        "software": 58,
+        "electronics": 45,
+        "health_products": 45,
+        "food": 45,
+        "healthcare": 40,
+        "hospitality": 40,
+        "energy": 55,
+        "research": 40,
+        "general": 55
+      },
+      "title": {"en": "Udyam (MSME) registration", "hi": "Udyam (MSME) पंजीकरण"},
+      "subject": {"en": "free Udyam registration, worth checking", "hi": "मुफ़्त Udyam पंजीकरण, जो आपके काम आ सकता है"},
+      "what": {
+        "en": "it is free, and the law then gives a small supplier the right to be paid by buyers within 45 days",
+        "hi": "यह मुफ़्त है, और इसके बाद क़ानून छोटे सप्लायर को ख़रीदार से 45 दिन के भीतर भुगतान पाने का अधिकार देता है"
+      },
+      "aliases": ["udyam (msme) registration"]
+    },
+    {
+      "scheme_id": "gem_startup_relaxations",
+      "family": "government_buyers",
+      "first_step": ["dpiit_recognition"],
+      "min_innovation": 40,
+      "fits": {"software": 64, "electronics": 62, "energy": 58, "health_products": 50, "education": 50, "manufacturing": 48},
+      "title": {"en": "Easier government tenders (GeM)", "hi": "सरकारी टेंडर में छूट (GeM)"},
+      "subject": {"en": "easier government tenders for startups, worth checking", "hi": "स्टार्टअप के लिए सरकारी टेंडर में छूट, जो आपके काम आ सकती है"},
+      "what": {
+        "en": "a recognised startup can be excused from past experience, turnover and the earnest-money deposit when it bids, where the buyer allows it",
+        "hi": "जहाँ ख़रीदार अनुमति दे, वहाँ मान्यता प्राप्त स्टार्टअप को बोली लगाते समय पुराने अनुभव, टर्नओवर और बयाना राशि (EMD) से छूट मिल सकती है"
+      },
+      "aliases": ["easier government tenders", "सरकारी टेंडर में छूट"]
+    },
+    {
+      "scheme_id": "startup_tax_holiday",
+      "family": "tax",
+      "first_step": ["dpiit_recognition"],
+      "min_innovation": 40,
+      "fits": {"software": 50, "research": 42, "electronics": 42, "health_products": 40, "energy": 40, "education": 40},
+      "title": {"en": "Startup tax holiday", "hi": "स्टार्टअप टैक्स हॉलिडे"},
+      "subject": {"en": "the startup tax holiday, worth checking", "hi": "स्टार्टअप टैक्स हॉलिडे, जो आपके काम आ सकता है"},
+      "what": {
+        "en": "no income tax on profits for three years out of your first ten, once the startup board certifies you",
+        "hi": "स्टार्टअप बोर्ड का प्रमाणपत्र मिलने पर, पहले दस साल में से तीन साल के मुनाफ़े पर आयकर नहीं"
+      },
+      "aliases": ["tax holiday", "टैक्स हॉलिडे", "80-iac"]
+    },
+    {
+      "scheme_id": "dpiit_recognition",
+      "family": "recognition",
+      "first_step": [],
+      "min_innovation": 40,
+      "fits": {"general": 72, "software": 48, "research": 48, "electronics": 44, "agriculture": 48, "energy": 48, "education": 48, "health_products": 44, "media": 44},
+      "title": {"en": "DPIIT startup recognition", "hi": "DPIIT स्टार्टअप मान्यता"},
+      "subject": {"en": "DPIIT startup recognition, worth checking", "hi": "DPIIT स्टार्टअप मान्यता, जो आपके काम आ सकती है"},
+      "what": {
+        "en": "no government fee, and it opens lower patent fees and the UP startup grants",
+        "hi": "कोई सरकारी फ़ीस नहीं, और इसी से पेटेंट की कम फ़ीस और UP की स्टार्टअप ग्रांट का रास्ता खुलता है"
+      },
+      "aliases": ["dpiit"]
+    }
+  ],
+  "first_steps": {
+    "dpiit_recognition": {"en": "DPIIT startup recognition, which has no government fee", "hi": "DPIIT स्टार्टअप मान्यता, जिसकी कोई सरकारी फ़ीस नहीं है"},
+    "udyam_registration": {"en": "Udyam registration, which is free", "hi": "Udyam पंजीकरण, जो मुफ़्त है"}
+  },
+  "services": {
+    "_comment": "What we do for a founder, in the words of our own website (checked_on). An email says 'main' and one extra line, chosen by group. Change a line here when the service changes: an email must never offer something the team does not do today.",
+    "source_url": "https://solutionai.in",
+    "checked_on": "2026-12-22",
+    "main": {
+      "en": "SolutionAI does this work for new companies: we check what you qualify for, prepare the papers with you and follow the application through.",
+      "hi": "SolutionAI नई कंपनियों के लिए यही काम करता है: हम जाँचते हैं कि आपके लिए क्या सही है, आपके साथ काग़ज़ात तैयार करते हैं और आवेदन को आगे तक देखते हैं।"
+    },
+    "extra": {
+      "shop": {
+        "groups": ["trade", "food", "hospitality", "manufacturing", "agriculture"],
+        "en": "We can also set up your online shop, with UPI, delivery and GST bills.",
+        "hi": "हम आपकी ऑनलाइन दुकान भी बना सकते हैं, UPI, डिलीवरी और GST बिल के साथ।"
+      },
+      "filings": {
+        "groups": [
+          "software",
+          "electronics",
+          "health_products",
+          "research",
+          "construction",
+          "real_estate",
+          "energy",
+          "education",
+          "healthcare",
+          "logistics",
+          "professional",
+          "media",
+          "finance",
+          "nonprofit",
+          "general"
+        ],
+        "en": "We can also take care of the company filings and GST returns.",
+        "hi": "कंपनी की फ़ाइलिंग और GST रिटर्न भी हम सँभाल सकते हैं।"
+      }
+    }
+  },
+  "_never_comment": "Schemes founders ask about that an email must not offer, and why. The quality check fails a draft that names one.",
+  "never_offer": [
+    {
+      "name": "Startup India Seed Fund Scheme",
+      "aliases": ["seed fund", "sisfs", "सीड फंड", "सीड फ़ंड"],
+      "why": "No official notice says whether a call for startups is open (checked December 2026)."
+    },
+    {"name": "PMFME", "aliases": ["pmfme"], "why": "Its national term ended on 30 September 2026; only some states extended it, and Uttar Pradesh is not confirmed."},
+    {
+      "name": "Agriculture Infrastructure Fund",
+      "aliases": ["agriculture infrastructure fund"],
+      "why": "An extension to 31 March 2027 is reported in the press; no official notice was found."
+    },
+    {"name": "PM Mudra Yojana", "aliases": ["mudra", "pmmy", "मुद्रा"], "why": "For non-corporate businesses, so not for a company."},
+    {"name": "PMEGP", "aliases": ["pmegp"], "why": "Its term beyond the financial year 2025-26 is not confirmed."},
+    {
+      "name": "Stand-Up India",
+      "aliases": ["stand-up india", "standup india", "स्टैंड-अप इंडिया"],
+      "why": "Its term ended in 2025; the scheme meant to replace it is not confirmed as open."
+    },
+    {"name": "SAMRIDH", "aliases": ["samridh"], "why": "Closed on 31 January 2026."},
+    {"name": "SIPP", "aliases": ["sipp"], "why": "Its facilitator fees lapsed on 31 March 2026."}
+  ]
+}

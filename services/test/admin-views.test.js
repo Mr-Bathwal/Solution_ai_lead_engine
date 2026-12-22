@@ -314,6 +314,19 @@ describe('admin views: approvals (Phase 3)', () => {
     assert.match(one, /tone exclamations<div class="small warn-text">too many/);
   });
 
+  test('the evidence says what the business is, how sure we are, and what the email offers', () => {
+    const now = { ...pack, deadlines: undefined, business: { text: { en: 'software and IT services' }, focus: { en: 'AI' }, confidence: 'doubtful', why: ['registered with activity code 62099 <b>'] },
+      schemes: [{ ref: 'S1', name: 'x', title: { en: 'UP prototype grant' }, verdict: 'check_required', missing: ['turnover'], source_url: 'https://invest.up.gov.in/x.pdf' }] };
+    const page = String(approvalPage(message('awaiting_approval', { evidence: now }), ctx('reviewer')));
+    assert.match(page, /<dt>The business<\/dt><dd>software and IT services \(AI\) · may be wrong: the email asks to be corrected/);
+    assert.match(page, /62099 &lt;b&gt;/);
+    assert.match(page, /S1: UP prototype grant \(Check required\) · to check: turnover · <a [^>]*href="https:\/\/invest\.up\.gov\.in\/x\.pdf"/);
+    assert.doesNotMatch(page, /Deadlines it may mention/);
+    const unknown = String(approvalPage(message('awaiting_approval', { evidence: { ...now, business: { text: null, focus: null, confidence: 'unknown', why: ['no activity code is known'] } } }), ctx('reviewer')));
+    assert.match(unknown, /not known: the email does not say/);
+    assert.match(String(approvalPage(message(), ctx('reviewer'))), /Deadlines it may mention<\/dt>/, 'an email written before still shows its own evidence');
+  });
+
   test('viewers see the text but no decision controls; a sent message offers to record what came back', () => {
     const viewer = String(approvalPage(message(), ctx('viewer')));
     assert.ok(!viewer.includes('name="decision"'));

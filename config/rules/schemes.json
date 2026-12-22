@@ -1,9 +1,9 @@
 {
-  "version": "schemes-provisional-2026-12-22",
+  "version": "schemes-provisional-2026-12-22b",
   "provisional": true,
   "confirmed_by": null,
   "confirmed_on": null,
-  "status_note": "Stand-in until the platform's rules engine is connected (design 7.4: 'the same verdicts Mr. AI shows'). Built from the UP Startup Atlas scheme research (raw/L5_policy/schemes.csv), whose facts were checked on 1 October 2026 against the sources given; a review on 27-28 October 2026 corrected the schemes that carry a changed_on date (the change_note says what changed and why). The engine knows only public facts about a company, so most verdicts are 'check required' with the missing facts listed; it never says 'eligible' for a scheme with conditions it cannot see, and an unknown fact never makes a rule fire. A 'closed' verdict must carry valid_until: after that date it is shown as 'check required' until someone re-checks the scheme. Verdicts from this file are shown in the Admin pages and are never used in a message until confirmed_by is filled in or the platform endpoint replaces them.",
+  "status_note": "Stand-in until the platform's rules engine is connected (design 7.4: 'the same verdicts Mr. AI shows'). Built from the UP Startup Atlas scheme research (raw/L5_policy/schemes.csv), whose facts were checked on 1 October 2026 against the sources given; a review on 27-28 October 2026 corrected the schemes that carry a changed_on date (the change_note says what changed and why). Seven schemes were added on 22 December 2026, each read in its official source that day, so that businesses other than startups have something that fits them. The engine knows only public facts about a company, so most verdicts are 'check required' with the missing facts listed; it never says 'eligible' for a scheme with conditions it cannot see, and an unknown fact never makes a rule fire. A 'closed' verdict must carry valid_until: after that date it is shown as 'check required' until someone re-checks the scheme. Verdicts from this file are shown in the Admin pages and are never used in a message until confirmed_by is filled in or the platform endpoint replaces them.",
   "verdicts": {
     "eligible": "Every condition is met by facts we hold.",
     "check_required": "No condition fails on the facts we hold, but some can only be checked with the founder.",
@@ -164,7 +164,11 @@
       "name": "Udyam (MSME) registration",
       "level": "Central",
       "benefit": "Free registration that brings 45-day payment protection from buyers, collateral-free loan guarantees (CGTMSE) and public-procurement benefits.",
-      "rules": [],
+      "rules": [
+        {"if": {"activity_in": ["45", "46", "47"]}, "verdict": "check_required",
+         "benefit": "Free registration that lets a trader be counted under priority-sector lending, and opens collateral-free loan cover (CGTMSE).",
+         "reason": "Wholesale and retail traders may register, but for them the benefits are limited to priority-sector lending: the 45-day payment protection and procurement benefits are for manufacturers and service providers.", "missing": ["investment", "turnover"]}
+      ],
       "default": {"verdict": "check_required",
                   "reason": "Open to micro, small and medium enterprises (micro: investment up to ₹2.5 crore and turnover up to ₹10 crore). Registration is free and self-declared.",
                   "missing": ["investment", "turnover"]},
@@ -173,7 +177,9 @@
       "apply_url": "https://udyamregistration.gov.in/",
       "checked_on": "2026-10-01",
       "verified_on": "2026-10-27",
-      "verified_against": "PIB Budget 2025-26 release (limits raised 2.5 and 2 times)"
+      "verified_against": "PIB Budget 2025-26 release (limits raised 2.5 and 2 times); for traders, RBI circular of 7 July 2021 on the MSME ministry's memorandum of 2 July 2021",
+      "changed_on": "2026-12-22",
+      "change_note": "Traders were told they get the 45-day payment protection. The ministry's memorandum of 2 July 2021 lets them register for priority-sector lending only, so a trader now sees a benefit of its own."
     },
     {
       "id": "pm_vbry_employer",
@@ -195,6 +201,142 @@
       "verified_against": "PIB release of 25 July 2025 (jobs created 1 August 2025 to 31 July 2027; ₹3,000 a month; two more employees for employers under 50)",
       "changed_on": "2026-10-28",
       "change_note": "The 'closed' verdict now carries valid_until (three months after the scheme's end), after which it must be re-checked in case the scheme is extended."
+    },
+    {
+      "id": "up_seed_capital",
+      "name": "UP startup seed capital",
+      "level": "State (UP)",
+      "benefit": "Up to ₹15 lakh for refining the product, market research, trials and launch (50% more for women-led startups, Purvanchal or Bundelkhand offices, and agri, circular or climate sectors).",
+      "rules": [
+        {"if": {"type_code_in": ["PLC"]}, "verdict": "not_eligible",
+         "reason": "It needs DPIIT recognition, and a public limited company is not among the entities the 2026 framework recognises."}
+      ],
+      "default": {"verdict": "check_required",
+                  "reason": "Needs DPIIT recognition, StartinUP registration and incubation at a StartinUP-recognised incubator, with its recommendation. Paid in two halves, the second on milestones.",
+                  "missing": ["DPIIT recognition", "StartinUP registration", "incubation"]},
+      "law": "UP Startup Policy 2026 cl.7A.2(iii), 7A.2(v)",
+      "source_url": "https://invest.up.gov.in/wp-content/uploads/2026/08/UP-STARTUP-POLICY-EN_030826.pdf",
+      "apply_url": "https://www.startinup.up.gov.in/",
+      "checked_on": "2026-12-22",
+      "verified_on": "2026-12-22",
+      "verified_against": "UP Startup Policy 2026 cl.7A.2(iii) and (v)"
+    },
+    {
+      "id": "up_patent_quality_refund",
+      "name": "UP patent and quality certificate refund",
+      "level": "State (UP)",
+      "benefit": "The cost of filing patents and getting quality certificates paid back: all of it up to ₹50 lakh, and part of anything above that.",
+      "rules": [
+        {"if": {"type_code_in": ["PLC"]}, "verdict": "not_eligible",
+         "reason": "It needs DPIIT recognition, and a public limited company is not among the entities the 2026 framework recognises."}
+      ],
+      "default": {"verdict": "check_required",
+                  "reason": "Needs DPIIT recognition, StartinUP registration and an incubator's recommendation. The UP policy unit approves each claim on the advice of its review committee.",
+                  "missing": ["DPIIT recognition", "StartinUP registration", "incubation"]},
+      "law": "UP Startup Policy 2026 cl.7A.2(viii)",
+      "source_url": "https://invest.up.gov.in/wp-content/uploads/2026/08/UP-STARTUP-POLICY-EN_030826.pdf",
+      "apply_url": "https://www.startinup.up.gov.in/",
+      "checked_on": "2026-12-22",
+      "verified_on": "2026-12-22",
+      "verified_against": "UP Startup Policy 2026 cl.7A.2(viii): 100% up to ₹50 lakh, 75% of the part up to ₹1 crore"
+    },
+    {
+      "id": "gem_startup_relaxations",
+      "name": "Government tender relaxations for startups (GeM)",
+      "level": "Central",
+      "benefit": "A DPIIT-recognised startup can be excused from prior experience, turnover and the earnest-money deposit when it bids for government orders.",
+      "rules": [
+        {"if": {"type_code_in": ["PLC"]}, "verdict": "not_eligible",
+         "reason": "It needs DPIIT recognition, and a public limited company is not among the entities the 2026 framework recognises."}
+      ],
+      "default": {"verdict": "check_required",
+                  "reason": "Needs DPIIT recognition. Quality and technical requirements still apply, and each tender says whether the relaxation is given.",
+                  "missing": ["DPIIT recognition", "whether the tender gives the relaxation"]},
+      "law": "Department of Expenditure relaxations for startups, as stated in the UP Startup Policy 2026 and on startupindia.gov.in",
+      "source_url": "https://www.startupindia.gov.in/content/sih/en/startup-scheme.html",
+      "other_sources": ["https://invest.up.gov.in/wp-content/uploads/2026/08/UP-STARTUP-POLICY-EN_030826.pdf"],
+      "apply_url": "https://gem.gov.in/",
+      "checked_on": "2026-12-22",
+      "verified_on": "2026-12-22",
+      "verified_against": "Startup India scheme page (EMD, prior experience and turnover) and UP Startup Policy 2026, pillar on market access"
+    },
+    {
+      "id": "up_msme_capital_subsidy",
+      "name": "UP MSME capital subsidy",
+      "level": "State (UP)",
+      "benefit": "10% to 25% of a new unit's investment in plant, machinery and building paid back (micro, small and medium units: 25, 20 and 15% in Bundelkhand and Purvanchal, 20, 15 and 10% elsewhere), up to ₹4 crore.",
+      "rules": [
+        {"if": {"not": {"activity_in": ["10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33"]}}, "verdict": "not_eligible",
+         "reason": "The subsidy is for new manufacturing units, and the company is registered for another activity."},
+        {"if": {"as_of_after": "2027-08-31"}, "verdict": "check_required",
+         "reason": "The policy runs for five years from 2022 or until a new one; whether it is still in force must be checked first.", "missing": ["whether the policy is still in force"]}
+      ],
+      "default": {"verdict": "check_required",
+                  "reason": "Registered for manufacturing. The subsidy is for a new unit in UP; the rate depends on its size and district, and one investment can use only one policy.",
+                  "missing": ["Udyam registration", "planned investment in plant and machinery", "district of the unit"]},
+      "law": "UP MSME Promotion Policy 2022 cl.5.3.4, 7.2, 7.4",
+      "source_url": "https://invest.up.gov.in/wp-content/uploads/2023/06/English_MSME-Policy-2022.pdf",
+      "apply_url": "https://msme1connect.up.gov.in/",
+      "checked_on": "2026-12-22",
+      "verified_on": "2026-12-22",
+      "verified_against": "UP MSME Promotion Policy 2022 cl.5.3.4 (rates by size and area), 5.3.4.3 (₹4 crore ceiling), 7.2 (five years)"
+    },
+    {
+      "id": "up_food_processing_subsidy",
+      "name": "UP food processing subsidy",
+      "level": "State (UP)",
+      "benefit": "35% of a new unit's spending on plant, machinery and technical civil work paid back, up to ₹5 crore, and help with loan interest for five years, up to ₹50 lakh.",
+      "rules": [
+        {"if": {"not": {"activity_in": ["10", "11"]}}, "verdict": "not_eligible",
+         "reason": "The subsidy is for food processing units, and the company is registered for another activity."},
+        {"if": {"as_of_after": "2027-08-31"}, "verdict": "check_required",
+         "reason": "The policy is for 2022 to 2027; whether it is still in force must be checked first.", "missing": ["whether the policy is still in force"]}
+      ],
+      "default": {"verdict": "check_required",
+                  "reason": "Registered for food or beverages. The subsidy is for setting up a food processing unit in UP; which products count is set by the department.",
+                  "missing": ["product", "planned investment in plant and machinery"]},
+      "law": "UP Food Processing Industry Policy 2023 (2022-2027), capital subsidy (xiv) and interest subsidy (xviii)",
+      "source_url": "https://invest.up.gov.in/wp-content/uploads/2023/04/English_Final-Food-processing-policy_160423.pdf",
+      "apply_url": "https://invest.up.gov.in/uttar-pradesh-food-processing-industry-policy-2023/",
+      "checked_on": "2026-12-22",
+      "verified_on": "2026-12-22",
+      "verified_against": "Policy text: 35% of plant, machinery and technical civil work, at most ₹5 crore, in all districts; interest subsidy at most ₹50 lakh over five years"
+    },
+    {
+      "id": "cgtmse_cover",
+      "name": "Collateral-free bank loan (CGTMSE cover)",
+      "level": "Central",
+      "benefit": "A government-backed trust covers the lender's risk on loans to micro and small enterprises, on up to ₹10 crore for each borrower, so the bank need not ask for property as security.",
+      "rules": [
+        {"if": {"activity_in": ["01", "02", "03", "85"]}, "verdict": "check_required",
+         "reason": "Banks describe the cover for farming and for education differently; the lender must confirm that the activity is covered.", "missing": ["whether the lender covers this activity", "Udyam registration", "the bank's decision on the loan"]}
+      ],
+      "default": {"verdict": "check_required",
+                  "reason": "Open to new and existing micro and small enterprises with Udyam registration, retail and wholesale trade included. The bank decides on the loan, and charges a yearly fee for the cover.",
+                  "missing": ["Udyam registration", "the bank's decision on the loan"]},
+      "law": "CGTMSE scheme; circular 250/2024-25 of 18 March 2025 (ceiling raised to ₹10 crore from 1 April 2025)",
+      "source_url": "https://www.cgtmse.in/",
+      "other_sources": ["https://www.sidbi.in/blog/cgtmse-scheme-explained"],
+      "apply_url": "https://www.cgtmse.in/",
+      "checked_on": "2026-12-22",
+      "verified_on": "2026-12-22",
+      "verified_against": "cgtmse.in (ceiling of ₹10 crore) and SIDBI, which set the trust up with the Government (Udyam registration, traders included)"
+    },
+    {
+      "id": "trademark_concession",
+      "name": "Half-price trademark filing",
+      "level": "Central",
+      "benefit": "₹4,500 instead of ₹9,000 for each class when a startup or a small enterprise files a trademark online.",
+      "rules": [],
+      "default": {"verdict": "check_required",
+                  "reason": "For a DPIIT-recognised startup, or a micro or small enterprise with Udyam registration, shown when the application is filed.",
+                  "missing": ["DPIIT recognition or Udyam registration"]},
+      "law": "Trade Marks Rules 2017, First Schedule (form TM-A)",
+      "source_url": "https://www.ipindia.gov.in/pages/trade-marks/learn/forms-and-official-fees",
+      "apply_url": "https://ipindiaonline.gov.in/trademarkefiling/user/frmloginNew.aspx",
+      "checked_on": "2026-12-22",
+      "verified_on": "2026-12-22",
+      "verified_against": "IP India fee table, form TM-A: individual, startup or small enterprise ₹4,500 online, all others ₹9,000"
     }
   ]
 }

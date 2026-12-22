@@ -38,6 +38,7 @@ class Facts:
     incubated: bool | None = None          # None: no incubator known, which is not "No"
     women_led: bool | None = None
     dpiit_recognised: bool | None = None   # unknown until a founder tells us
+    activity_code: str | None = None       # the registered activity (NIC), as many digits as we hold
     extra: dict = field(default_factory=dict)
 
     @property
@@ -50,7 +51,7 @@ class Facts:
                 "incorporated": self.incorporated.isoformat() if self.incorporated else None,
                 "as_of": self.as_of.isoformat(), "district": self.district, "sector": self.sector, "stage": self.stage,
                 "startinup_listed": self.startinup_listed, "incubated": self.incubated,
-                "dpiit_recognised": self.dpiit_recognised}
+                "dpiit_recognised": self.dpiit_recognised, "activity_code": self.activity_code}
 
 
 def load_rules(path: Path = RULES_PATH) -> dict:
@@ -80,6 +81,8 @@ def _holds(pred: dict, f: Facts) -> bool | None:
         return None if f.incorporated is None else f.incorporated < date.fromisoformat(pred["incorporated_before"])
     if "incorporated_on_or_after" in pred:
         return None if f.incorporated is None else f.incorporated >= date.fromisoformat(pred["incorporated_on_or_after"])
+    if "activity_in" in pred:             # by the first digits of the activity code: "10" is every kind of food product
+        return None if not f.activity_code else f.activity_code.startswith(tuple(pred["activity_in"]))
     if "as_of_after" in pred:
         return f.as_of > date.fromisoformat(pred["as_of_after"])
     if "fact" in pred:
@@ -116,7 +119,8 @@ def evaluate(f: Facts, rules: dict | None = None) -> list[dict]:
         if hit["verdict"] == "closed":
             hit = _expired_closed(hit, f) or hit
         out.append({
-            "scheme_id": s["id"], "name": s["name"], "level": s["level"], "benefit": s["benefit"],
+            "scheme_id": s["id"], "name": s["name"], "level": s["level"],
+            "benefit": hit.get("benefit", s["benefit"]),
             "verdict": hit["verdict"], "reason": hit["reason"].replace("{stage}", f.stage or ""),
             "missing": hit.get("missing", []), "law": s["law"], "source_url": s["source_url"],
             "apply_url": s.get("apply_url"), "checked_on": s.get("checked_on"), "verified_on": s.get("verified_on"),

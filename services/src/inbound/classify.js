@@ -21,7 +21,7 @@ import { LlmUnavailable } from '../outreach/llm.js';
  * whatever its label; the label only orders the queue and suggests the next step.
  */
 
-export const CLASSIFIER_VERSION = 'reply-rules-v5';      // v5: "Stop!", "STOP please" and a STOP above a signature
+export const CLASSIFIER_VERSION = 'reply-rules-v6';      // v6: a "yes" that opens the reply, which is what our emails ask for
 export const LABELS = ['interested', 'question', 'not_now', 'unsubscribe', 'wrong_person', 'unclear'];
 
 const RULES = {
@@ -29,7 +29,7 @@ const RULES = {
     /\bun-?subscribe\b/, /\bopt[\s-]?out\b/, /\bremove (me|us|my|our|this|from)\b/, /\b(didn'?t|did not|never) (ask|asked|sign(ed)? up|subscribe[d]?|opt(ed)? in)\b/, /\btake (me|us) off\b/,
     /\b(stop|quit) (emailing|e-?mailing|sending|writing|contacting|spamming|mailing)\b/, /\bno more (e-?mails?|mails?|messages)\b/,
     /\b(do not|don't|dont|never) (e-?mail|mail|contact|write|message|send)\b/, /\bnot interested\b/, /\bspam(ming)?\b/,
-    /\bblock(ed)? (you|this)\b/, /^\s*((please|pls|plz|kindly|ok|okay|hi|hello)[\s,]+)*stop([\s,]+(it|this|that|these|them|now|all|please|pls|plz|e-?mails?|mails?|messages?|sending|writing|everything|immediately|stop))*[\s.!\p{Extended_Pictographic}\ufe0f]*$/mu, /\bleave (me|us) alone\b/, /\b(please|pls|plz|kindly) stop( (it|this|these|them|now|all of (it|this)))?\s*[.!]*\s*$/m,
+    /\bblock(ed)? (you|this)\b/, /^\s*((please|pls|plz|kindly|ok|okay|yes|no|sure|hi|hello)[\s,]+)*stop([\s,]+(it|this|that|these|them|now|all|please|pls|plz|e-?mails?|mails?|messages?|sending|writing|everything|immediately|stop))*[\s.!\p{Extended_Pictographic}\ufe0f]*$/mu, /\bleave (me|us) alone\b/, /\b(please|pls|plz|kindly) stop( (it|this|these|them|now|all of (it|this)))?\s*[.!]*\s*$/m,
     /\b(e-?mail|mail|message|msg|contact|call)\s+(mat|na|nahi)\s+(karo|karein|karen|kijiye|bhejo|bhejiye)\b/,
     /बंद कर/, /मत भेज/, /न भेज/, /(ई-?मेल|मेल) मत/, /हटा द/, /रुचि नहीं/, /दिलचस्पी नहीं/, /अनसब्सक्राइब/,
     /\bmat bhej/, /\bband kar/, /\bhata (do|dein|de)\b/, /\binterest nahi/, /\bnahi chahiye\b/,
@@ -75,6 +75,16 @@ const RULES = {
     /क्या /, /कैसे/, /कौन/, /कब/, /\bkya\b/, /\bkaise\b/, /\bkab\b/,
   ],
 };
+
+/**
+ * The "yes" our emails ask for, opening the reply. It is the weakest sign of interest: it counts only
+ * when nothing else in the reply says otherwise ("ok stop now", "yes, but we have a CA"), so it is
+ * kept out of RULES and read last.
+ */
+const OPENS_WITH_YES = [
+  /^\W*(yes|yep|yeah|yup|sure|ok(ay)?|ha+n?( ?ji)?|ji ha+n?)\b(?!,?\s+(but|we (have|did|are|already)|it is|already|i am|lekin|par|magar|noted|got it|i see|thanks|thank you)\b)/,
+  /^[\s"'“”.,!]*(जी,? )?(हाँ|हां|हा)( जी)?(?![\u0900-\u097F])(?!,?\s+(लेकिन|पर|मगर)(?![\u0900-\u097F]))/,
+];
 
 /** Negations that turn an "interested" phrase around ("not interested" is an opt-out above). */
 const NOT_INTERESTED = /\b(not|no longer|isn'?t|aren'?t) (really )?interested\b|रुचि नहीं|दिलचस्पी नहीं|interest nahi/;
@@ -140,6 +150,7 @@ export function classifyByRules({ subject = '', text = '' }) {
     if (found.length) hits[label] = found.length;
   }
   if (hits.interested && NOT_INTERESTED.test(body)) delete hits.interested;
+  if (!hits.unsubscribe && !hits.wrong_person && !hits.not_now && OPENS_WITH_YES.some((rx) => rx.test(body))) hits.interested = (hits.interested ?? 0) + 1;
   const reasons = Object.entries(hits).map(([k, n]) => `${k} (${n})`);
   const words = body.split(/\s+/).filter(Boolean).length;
   // the unsubscribe mailto in every email's List-Unsubscribe header sends exactly this: subject "unsubscribe", no text

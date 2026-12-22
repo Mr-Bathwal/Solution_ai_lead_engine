@@ -16,6 +16,11 @@ weeks), the CA's review of the rules (item 3), the lawyer's review (item 4) and 
 If the mailboxes start warming on 28 December (the DKIM key takes up to three days), the earliest day for
 real emails is **18 January 2027** (day 22 of the warm-up, 25 emails per mailbox, 30 from 25 January).
 
+**The owner's decision, 22 December: nothing is bought until every test has passed.** The outreach domain
+and the mailboxes (item 1) are then the last purchase. The 21 days of warm-up start on the day they are
+bought, so each week of waiting moves the first real email by a week. Items 2 to 5 cost no subscription
+and can go ahead at once.
+
 ---
 
 ## Stage A: the things only we can start (no server needed)
@@ -68,8 +73,11 @@ real emails is **18 January 2027** (day 22 of the warm-up, 25 emails per mailbox
 ### 3. A partner CA confirms the deadline and scheme rules
 - **Who:** Sujas asks the CA; Gourav sends the two files in `config/rules/`. **Time:** the CA's;
   about an hour of reading. **Cost:** the CA's fee, if any.
-- **Why:** every email states a filing deadline or a scheme. Until a CA has confirmed the rules,
+- **Why:** every email offers one or two of the 15 schemes in `config/rules/schemes.json`, and the company
+  page shows filing dates. Until a CA has confirmed the rules,
   the gate holds every message (preflight FAIL `CA sign-off`).
+- **Also:** SolutionAI confirms the two service sentences in `config/offers.json` (`services`): they come
+  from the company's website, and every email repeats them.
 - **How:** Week 2 actions, item 3. Our own open questions are in the file itself, marked
   `open_for_ca`: the CA answers each by correcting the rule, and the line is removed. Then the CA
   fills `confirmed_by` and `confirmed_on` in each file.
@@ -80,6 +88,8 @@ real emails is **18 January 2027** (day 22 of the warm-up, 25 emails per mailbox
 - **Why:** one review clears five gates at once: the first-email template and the claim form
   (Week 3, item 6), the privacy notice (item 5 below), the Hindi pages (item 28), writing to
   addresses on companies' own websites (item 29) and the call script (item 30).
+- **What changed:** since 22 December the first email offers our help with government schemes instead of
+  listing filing dates. It is more plainly an offer of services, and the pack asks the lawyer about that.
 - **How:** send the legal review pack (`docs/legal/`, kept out of the public repository).
 - **Done when:** the pack's questions are answered in writing.
 
@@ -243,6 +253,11 @@ real emails is **18 January 2027** (day 22 of the warm-up, 25 emails per mailbox
 
 ## What changed on 22 December
 
+- **The emails are about the founder's business**, no longer a list of filing dates. The engine names
+  what the company does, matches the schemes that suit it and are open to it, and offers our help with
+  them (README, "What Week 3 delivers"). Seven schemes were added to the rules, each with its official
+  source; the CA confirms all 15 with item 3.
+- **The schemes must be checked again by 31 March 2027** (`config/offers.json`, `recheck_by`), or emails stop.
 - **Names written in Devanagari** are romanized and compared with the English names by their
   consonants. A match is only ever sent to a reviewer, never linked automatically. The matching
   eval's one missed same-company pair now reaches a person (34 of 34), with no wrong links.

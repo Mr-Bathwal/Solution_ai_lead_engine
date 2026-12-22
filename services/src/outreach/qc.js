@@ -1,12 +1,16 @@
 import { PAGE_URL, UNSUBSCRIBE_URL, shortName } from './templates.js';
-import { formatDate, packFacts } from './evidence.js';
+import { packFacts } from './evidence.js';
 
 /**
- * The automatic quality check (design 7.5): rules a draft must pass before a person sees it in the
- * approval queue, and again on any edit the person makes. They are code, not AI, so they are the
- * same every time and an AI drafter cannot talk its way past them:
+ * Step 4 of an outreach email: checking it. The automatic quality check (design 7.5) is a list of
+ * rules a draft must pass before a person sees it in the approval queue, and again on any edit the
+ * person makes. They are code, not AI, so they are the same every time and an AI drafter cannot talk
+ * its way past them:
  *
- *   - every date, number, form name and identifier in the draft is in the evidence pack;
+ *   - the email says what the business does in our reviewed words, names the schemes that were matched
+ *     to it and no other scheme, offers them as "may fit" and never as a promise, asks one question,
+ *     and is not a list of dates;
+ *   - every date, number, amount, form name and identifier in the draft is in the evidence pack;
  *   - the company is named, the page link appears once, the unsubscribe link once, and no other link
  *     except the sender's own website;
  *   - the language is the one asked for;
@@ -19,7 +23,7 @@ import { formatDate, packFacts } from './evidence.js';
  * has been shown to agree with the reviewers.
  */
 
-export const QC_VERSION = 'qc-rules-v4';   // v4: a company's own name is never read as another company, a link or extra words, nor the sender's as a director's
+export const QC_VERSION = 'qc-rules-v5';   // v5: the business and the matched schemes, no promise, one question, no list of dates
 
 /** The body's word limit for a kind and language: config quality.body_max_words.<kind> is a number or { en, hi }. */
 export function maxWordsFor(cfg, kind, language) {
@@ -45,6 +49,10 @@ const PRESSURE_RX = /\bavoid (?:a |any )?(?:penalt(?:y|ies)|fines?|prosecution|a
 /** A section of an Act or a rule ("s.10A", "section 248", "ss.92(4)", "rule 12", "धारा 248"): the number itself is the fact. */
 const SECTION_RX = /\b(?:ss?|r)\.\s?(\d+[A-Z]{0,2}(?:\(\d+[a-z]?\))*)|\b(?:sec|section|sections|rule|rules)\.?\s(\d+[A-Z]{0,2}(?:\(\d+[a-z]?\))*)|धारा\s?(\d+[A-Z]{0,2}(?:\(\d+[a-z]?\))*)/gi;
 const sectionOf = (m) => (m[1] ?? m[2] ?? m[3]).toUpperCase();
+/** A promise: that the company qualifies, was chosen or will be paid. "What you qualify for" and "whether it qualifies" are not. */
+const PROMISE_RX = /(?<!\b(?:what|which|whether|if|that|schemes|anything) )\b(?:you|it|company|limited|llp|·)\s+(?:(?:now |already |fully )?qualif(?:y|ies)\b|(?:is|are|will be)\s+(?:now |already |fully )?(?:eligible|entitled|approved|selected)|will\s+(?:get|receive|be (?:paid|given)))|\b(?:has|have) been (?:approved|selected|chosen|shortlisted)\b|\bconfirmed (?:grant|subsidy|benefit)\b|के लिए (?:पात्र|योग्य) (?:है|हैं)(?!\s*(?:या|कि))|(?:ज़रूर|जरूर|निश्चित) मिल|मिल जाएग|चुना गया|चुनी गई|स्वीकृत हो/iu;
+/** The words that keep an offer an offer ("may fit", "काम आ सकती है"); "we can", "हम कर सकते हैं", is not one of them. */
+const HEDGE_RX = /\b(?:may|might|could)\b|सकत[ीा]/i;
 /** An amount of money: "₹20 lakh", "Rs. 50,000", "INR 2,000", "10 lakh", "₹2 करोड़". */
 const AMOUNT_RX = /(?:₹|\brs\.?|\binr)\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:lakh|crore|लाख|करोड़))?|\b\d[\d,]*(?:\.\d+)?\s?(?:lakh|crore)\b|\d[\d,]*(?:\.\d+)?\s?(?:लाख|करोड़)/gi;
 /** A link written without http or www ("offers.example/pricing"); an email address is not one. */
@@ -111,7 +119,7 @@ export function qualityCheck(draft, pack, { kind, language, cfg, org = {}, names
   rest = rest.replaceAll(PAGE_URL, ' ').replaceAll(UNSUBSCRIBE_URL, ' ');
   const forms = rest.match(FORM_RX) ?? [];
   // a whole form name, not part of one: INC-20 is not INC-20A
-  const strayForms = forms.filter((f) => !facts.forms.has(f) && !token(f, facts.text));
+  const strayForms = forms.filter((f) => !token(f, facts.text));
   add('facts.forms', !strayForms.length, `form names not in the evidence pack: ${strayForms.join(', ')}`);
   const packSections = new Set([...facts.text.matchAll(SECTION_RX)].map(sectionOf));
   const straySections = [...rest.matchAll(SECTION_RX)].map(sectionOf).filter((n) => !packSections.has(n));
@@ -120,38 +128,58 @@ export function qualityCheck(draft, pack, { kind, language, cfg, org = {}, names
   const packAmounts = new Set((facts.text.match(AMOUNT_RX) ?? []).map(amountKey));
   const strayAmounts = (rest.match(AMOUNT_RX) ?? []).filter((a) => !packAmounts.has(amountKey(a)));
   add('facts.amounts', !strayAmounts.length, `amounts not in the evidence pack: ${[...new Set(strayAmounts)].join(', ')}`);
-  // a date next to a deadline is that deadline's own date (two deadlines' dates swapped is two wrong facts)
-  const misdated = [];
-  // the first email's date (a follow-up mentions it) may stand beside any deadline
-  const sentOn = pack.thread?.first_sent_on ? [formatDate(pack.thread.first_sent_on, 'en'), formatDate(pack.thread.first_sent_on, 'hi')] : [];
-  for (const sentence of body.split(/\n|(?<=[.;।])\s+/)) {
-    const lower = sentence.toLowerCase();
-    const named = (pack.deadlines ?? []).filter((d) => (d.title && lower.includes(String(d.title).toLowerCase())) || (d.form && token(d.form, sentence)));
-    if (named.length !== 1 || !named[0].due) continue;
-    const own = new Set([formatDate(named[0].due, 'en'), formatDate(named[0].due, 'hi'), ...sentOn]);
-    for (const d of sentence.match(DATE_RX) ?? []) if (!own.has(d.replace(/\s+/g, ' ').trim())) misdated.push(`${named[0].title}: ${d}`);
-  }
-  add('facts.dates_match_deadlines', !misdated.length, `a date given for the wrong deadline: ${misdated.join('; ')}`);
-  // likewise an amount beside a scheme is that scheme's own (a real amount moved to another scheme is wrong)
+  // an amount beside a scheme is that scheme's own (a real amount moved to another scheme is wrong)
   const misplaced = [];
   for (const sentence of body.split(/\n|(?<=[.;।])\s+/)) {
     const lower = sentence.toLowerCase();
-    const named = (pack.schemes ?? []).filter((x) => x.name && lower.includes(String(x.name).toLowerCase()));
+    const named = (pack.schemes ?? []).filter((x) => [x.name, x.title?.en, x.title?.hi].some((n) => n && lower.includes(n.toLowerCase())));
     if (named.length !== 1) continue;
     const own = new Set((JSON.stringify(named[0]).match(AMOUNT_RX) ?? []).map(amountKey));
     for (const a of sentence.match(AMOUNT_RX) ?? []) if (!own.has(amountKey(a))) misplaced.push(`${named[0].name}: ${a}`);
   }
   add('facts.amounts_match_schemes', !misplaced.length, `an amount given for the wrong scheme: ${misplaced.join('; ')}`);
   const ids = rest.match(ID_RX) ?? [];
-  const strayIds = ids.filter((id) => id !== facts.companyId && !facts.forms.has(id) && !facts.text.includes(id));
+  const strayIds = ids.filter((id) => id !== facts.companyId && !facts.text.includes(id));
   add('facts.identifiers', !strayIds.length, `identifiers that are not this company's: ${strayIds.join(', ')}`);
   const numbers = (rest.match(/\d+(?:[.,]\d+)*/g) ?? []).filter((n) => !facts.numbers.has(n));
   add('facts.numbers', !numbers.length, `numbers not in the evidence pack: ${[...new Set(numbers)].join(', ')}`);
   add('facts.company_named', facts.companyName && text.includes(facts.companyName), `the company's name (${facts.companyName}) does not appear`);
   // any company named with its legal form is this one (or the sender): never another company
   const ownNames = [facts.companyName, shortName(facts.companyName)];
+  // a long name is cut short in the subject ("Saar.tek Systems and…"): that is still this company's name
+  const cutName = /^(?:Re:\s)?(.{3,}?)…/.exec(subject)?.[1];
+  if (cutName && facts.companyName.startsWith(cutName)) ownNames.push(`${cutName}…`);
   const otherCompanies = [...withoutNames(text, [...ownNames, org.legal_name, org.name]).matchAll(COMPANY_FORM_RX)].map((m) => m[0]);
   add('facts.no_other_company', !otherCompanies.length, `names another company: ${[...new Set(otherCompanies)].join(', ')}`);
+
+  // ---- the business and the offer ------------------------------------------------------------------
+  const squash = (s) => s.toLowerCase().replace(/\s+/g, ' ');
+  const says = (s) => Boolean(s) && squash(body).includes(squash(s));
+  const schemes = pack.schemes ?? [];
+  if (kind === 'first_touch') {
+    const does = pack.business?.text?.[language];
+    // read without the company's name and the schemes' words, which may hold the same ones ("Vidya Education", "UP food processing subsidy")
+    const said = schemes.flatMap((s) => [s.title, s.what, s.note]).map((x) => x?.[language]).filter(Boolean).reduce((s, x) => s.replaceAll(asciiDigits(x), ' '), withoutNames(body, ownNames));
+    add('business.named', !does || squash(said).includes(squash(does)), `does not say what the business does, in the pack's words: "${does}"`);
+  }
+  const titled = schemes.filter((s) => says(s.title?.[language]) || says(s.name));
+  const missing = schemes.filter((s) => !titled.includes(s)).map((s) => s.title?.[language] ?? s.name);
+  add('offers.named', kind === 'follow_up' ? titled.length > 0 : !missing.length, `does not name what was matched to the business: ${missing.join(', ')}`);
+  // any other scheme we know of, by any of its names: one that was not matched, or one no email may offer
+  const mayName = `${JSON.stringify([schemes.map((s) => [s.name, s.title, s.what, s.note]), pack.first_step, pack.service])} ${facts.companyName}`.toLowerCase();
+  const allOffers = [...(cfg.offers?.schemes ?? []).map((o) => [o.title.en, o.title.hi, ...(o.aliases ?? [])]), ...(cfg.offers?.never_offer ?? []).map((o) => [o.name, ...(o.aliases ?? [])])];
+  const strayOffers = allOffers.flat().map((a) => a.toLowerCase())
+    .filter((a) => !mayName.includes(a) && new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${escapeRx(a)}(?![\\p{L}\\p{M}\\p{N}])`, 'iu').test(text));
+  add('offers.no_other_scheme', !strayOffers.length, `names a scheme that was not matched to this business: ${[...new Set(strayOffers)].join(', ')}`);
+  const openText = withoutNames(text, [facts.companyName, shortName(facts.companyName)]).replace(/\s+/g, ' ');
+  add('offers.no_promise', !PROMISE_RX.test(openText), 'promises that the company qualifies or will be paid; every scheme still needs its conditions checked');
+  // read without our own words for the schemes and services: "the company can borrow" says nothing about whether it fits
+  const wording = [...schemes.flatMap((s) => [s.what?.[language], s.note?.[language]]), pack.service?.main?.[language], pack.service?.extra?.[language], closing?.why].filter(Boolean);
+  add('offers.hedged', !schemes.length || HEDGE_RX.test(wording.reduce((s, x) => s.replaceAll(asciiDigits(x), ' '), body)), 'must say that a scheme may fit, not that it does');
+  const maxDates = q.max_dates ?? 1;
+  add('style.no_date_list', dates.length <= maxDates, `${dates.length} dates; an email is about what we can do for the business, not a list of dates (at most ${maxDates})`);
+  const questions = count(closing ? body.replace(asciiDigits(closing.why), ' ') : body, '?');
+  add('style.one_question', questions === 1, `asks ${questions} questions; it must ask exactly one, so that the founder knows what to answer`);
 
   // ---- links and opt-out -------------------------------------------------------------------------
   add('links.page_once', count(body, PAGE_URL) === 1, `the page link must appear exactly once (found ${count(body, PAGE_URL)})`);
@@ -184,7 +212,8 @@ export function qualityCheck(draft, pack, { kind, language, cfg, org = {}, names
   add('tone.no_missed_claim', !MISSED_RX.test(text), 'says or implies that a filing was missed; the engine cannot see filings');
   add('tone.no_pressure', !PRESSURE_RX.test(text), 'threatens or hurries the founder in other words ("avoid penalties", "do not delay", "this week")');
   add('tone.exclamations', count(text, '!') <= q.max_exclamation_marks, `more than ${q.max_exclamation_marks} exclamation mark(s)`);
-  const subjectLetters = subject.replace(/[^A-Za-z]/g, '');
+  // the name as we write it is not shouting ("Peit AI"); the same name put in capitals is
+  const subjectLetters = ownNames.reduce((s, n) => s.replaceAll(n, ' '), subject).replace(/[^A-Za-z]/g, '');
   add('subject.not_shouted', subjectLetters.length < 8 || subjectLetters.replace(/[^A-Z]/g, '').length / subjectLetters.length <= 0.6, 'the subject is in capitals');
   add('subject.honest', kind === 'follow_up' || !/^\s*(re|fwd?|fw)\s*:/i.test(subject), 'a first email must not pretend to be a reply or a forward');
   add('subject.one_line', !/[\r\n]/.test(rawSubject), 'the subject must be one line');
@@ -197,10 +226,12 @@ export function qualityCheck(draft, pack, { kind, language, cfg, org = {}, names
   const companyLower = facts.companyName.toLowerCase();
   const nameParts = [...new Set(names.filter((n) => typeof n === 'string').flatMap((n) => [n.trim(), ...n.trim().split(/\s+/)])
     .filter((n) => n.replace(/[^\p{L}]/gu, '').length >= 4 && !companyLower.includes(n.toLowerCase())))];
-  // read without the text that is ours or the law's: the sender's name, the fixed closing, the titles of
-  // deadlines and schemes ("PM Viksit Bharat Rozgar Yojana" does not name a director called Bharat)
+  // read without the text that is ours: the sender's name, the fixed closing, our words for the business
+  // and the schemes ("PM Viksit Bharat Rozgar Yojana" does not name a director called Bharat)
   const sender = closing?.signature?.split('\n')[0];
-  const ours = [closing?.signature, closing?.why, sender, ...(pack.schemes ?? []).map((x) => x.name), ...(pack.deadlines ?? []).map((x) => x.title)].filter(Boolean).sort((a, b) => b.length - a.length);
+  const words3 = (x) => [x?.[language], x?.[language]?.replace(/^./u, (ch) => ch.toUpperCase())];
+  const ours = [closing?.signature, closing?.why, sender, ...schemes.flatMap((x) => [x.name, ...[x.title, x.what, x.note, x.subject].flatMap(words3)]),
+    ...[pack.business?.text, pack.business?.focus, pack.first_step, pack.service?.main, pack.service?.extra].flatMap(words3)].filter(Boolean).sort((a, b) => b.length - a.length);
   const aboutThem = ours.reduce((s, x) => s.replaceAll(asciiDigits(x), ' · '), text);
   const named = nameParts.filter((n) => new RegExp(`(?<![\\p{L}])${escapeRx(n)}(?![\\p{L}])`, 'iu').test(aboutThem));
   add('privacy.no_person_named', !named.length, `names a person at the company: ${named.join(', ')}`);

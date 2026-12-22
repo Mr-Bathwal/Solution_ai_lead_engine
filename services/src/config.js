@@ -8,6 +8,9 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 export const SCHEMA_PATH = path.join(ROOT, 'schema', 'collections.json');
 export const CAPS_PATH = path.join(ROOT, 'config', 'caps.json');
 export const OUTREACH_PATH = path.join(ROOT, 'config', 'outreach.json');
+export const BUSINESS_PATH = path.join(ROOT, 'config', 'business.json');
+export const OFFERS_PATH = path.join(ROOT, 'config', 'offers.json');
+export const SCHEMES_PATH = path.join(ROOT, 'config', 'rules', 'schemes.json');
 export const LLM_PATH = path.join(ROOT, 'config', 'llm.json');
 export const WA_TEMPLATES_PATH = path.join(ROOT, 'config', 'whatsapp_templates.json');
 export const VOICE_PATH = path.join(ROOT, 'config', 'voice.json');
@@ -34,6 +37,15 @@ function capsPath(env) {
   if (!env.CAPS_FILE) return CAPS_PATH;
   if (!/_(staging|demo)$/.test(env.LEAD_DB ?? '')) throw new Error('CAPS_FILE is only for a staging or demonstration database (LEAD_DB ending in _staging or _demo)');
   return path.resolve(ROOT, env.CAPS_FILE);
+}
+
+/**
+ * The outreach settings with the two tables an email is matched from: what each line of business is
+ * called (config/business.json) and what we can offer to whom (config/offers.json).
+ */
+export function loadOutreach() {
+  const read = (file) => JSON.parse(readFileSync(file, 'utf8'));
+  return { ...read(OUTREACH_PATH), business: read(BUSINESS_PATH), offers: read(OFFERS_PATH) };
 }
 
 export function loadConfig(env = { ...readDotEnv(), ...process.env }) {
@@ -69,10 +81,12 @@ export function loadConfig(env = { ...readDotEnv(), ...process.env }) {
     backupDir: path.resolve(ROOT, env.BACKUP_DIR || path.join('data', 'backups')),
     caps: JSON.parse(readFileSync(capsPath(env), 'utf8')),
     // ---- Phase 3: outreach, the company pages, reminders -----------------------------------------
-    outreach: JSON.parse(readFileSync(OUTREACH_PATH, 'utf8')),
+    outreach: loadOutreach(),
     llm: JSON.parse(readFileSync(LLM_PATH, 'utf8')),
     // The deadline rules the CA signs: the public calculator reads them (public/calculator.js).
     deadlineRules: JSON.parse(readFileSync(DEADLINES_PATH, 'utf8')),
+    // The scheme rules it signs too: every scheme an email may offer must be one of them (config_check.js).
+    schemeRules: JSON.parse(readFileSync(SCHEMES_PATH, 'utf8')),
     // Where founders reach the company pages and unsubscribe links (https, behind the platform's proxy).
     publicBaseUrl: env.PUBLIC_BASE_URL ?? '',
     publicHost: env.PUBLIC_HOST ?? '127.0.0.1',

@@ -64,6 +64,14 @@ Every draft goes to a person until the quality check has proved it agrees with t
 - **Deadline calculator:** `PUBLIC_BASE_URL/deadlines` gives anyone the first-year dates of a company from its type and date of incorporation, with a calendar file. It asks for nothing about a person and stores nothing. It opens only when `calculator.enabled` is true in `config/outreach.json`, a CA has signed `config/rules/deadlines.json`, and no `open_for_ca` question is left there; closed, the address says "not found". Its empty page is the only one a search engine may list. `demo:serve` shows it as a draft.
 - **AI check on unsure matches:** once the LLM gateway has the engine's key, `kb:ai-check` (daily at 05:45) puts the model's advice beside each candidate on the review queue. It never decides.
 
+## Checking the schemes again (every three months)
+
+Schemes open, close and change their amounts. `config/offers.json` says when they were last checked (`checked_on`) and until when that holds (`recheck_by`). Two weeks before that day the monitor warns; after it, no email is drafted and an approved one is stopped. To renew it:
+
+1. Open each scheme's `source_url` in `config/rules/schemes.json` and compare the amount, the conditions and the last date.
+2. Correct both files. A scheme that has closed gets the verdict `closed`; one that cannot be confirmed moves to `never_offer` in `config/offers.json`, with the reason.
+3. Move `checked_on` and `recheck_by`, run `npm test` and `eval:qc`, and have a second person read the change.
+
 ## Changing what the engine does
 
 Every rule is configuration, reviewed like code. Nothing here needs a programmer, but each change should be read by a second person.
@@ -72,7 +80,9 @@ Every rule is configuration, reviewed like code. Nothing here needs a programmer
 |---|---|---|
 | the deadline calendar or the scheme rules | `config/rules/*.json` (with the CA; `confirmed_by` is their sign-off) | the next nightly; restart the pages for the calculator |
 | caps, warm-up, send window, contact budget | `config/caps.json` | restart the worker |
-| what an email may say: evidence windows, banned phrases, word limits | `config/outreach.json` | `eval:qc` must still catch every fault |
+| what an email may say: how many schemes, banned phrases, word limits | `config/outreach.json` | `eval:qc` must still catch every fault |
+| what a line of business is called, and its group | `config/business.json` | `npm test` and `eval:qc` |
+| which schemes and services an email offers, to whom, in which words | `config/offers.json`; a scheme must also have its rule in `config/rules/schemes.json` | `npm test` and `eval:qc`; the engine refuses to start on a table that does not hold together |
 | the email templates | `services/src/outreach/templates.js` | `npm test` and `eval:qc` |
 | the reply rules | `services/src/inbound/classify.js` | `eval:replies`: wrong suppressions must stay 0 |
 | models, prompts, AI prices | `config/llm.json` | `eval:replies --ai` |
@@ -153,9 +163,9 @@ From the design (section 12), to be reset after the first full month:
 
 About 45 minutes, with Sujas and Murari's team, on 25 November. Bring the server open and one approver. Until real emails have gone out, run it on the demonstration database: `node src/cli.js demo:seed`, then `demo:serve` (`ops/WEEK4_ACTIONS.md`, section 11).
 
-1. **(5 min) The idea:** why a company's own deadlines rather than a sales email, and why the holdout is the only honest measure (design 4 and 7.4).
+1. **(5 min) The idea:** why an email about the founder's own business and the schemes that suit it rather than a sales email, and why the holdout is the only honest measure (design 4 and 7.4).
 2. **(10 min) The data:** the Pipeline page, a company's page (its facts, sources, needs and fit), the October shortlist and its sector cap, and Data health.
-3. **(10 min) An email from start to end:** a draft in Approvals beside its evidence and the 18 checks; an edit that fails the check; approval; the compliance gate's answer; the email in the outbox or Sent folder; the company page and unsubscribe link.
+3. **(10 min) An email from start to end:** a draft in Approvals beside what the engine understood of the business, what it offers and the quality check; an edit that fails the check; approval; the compliance gate's answer; the email in the outbox or Sent folder; the company page and unsubscribe link.
 4. **(5 min) The founder's side:** the company page, the claim with its consent choices and the call back, and the thank-you page, on a phone.
 5. **(5 min) What comes back:** a reply in the Inbox with its label and next step; a bounce handled by the engine; a call on the Calls page.
 6. **(5 min) Results and money:** the Results page (lift, cost per result, mailbox health) and the daily summary.

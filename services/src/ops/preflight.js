@@ -9,6 +9,8 @@ import { ConsentLedger } from '../consent/ledger.js';
 import { readAnchors } from '../consent/anchor.js';
 import { schemaState } from '../db/migrate.js';
 import { ContactBudget } from '../outreach/budget.js';
+import { istDate } from '../outreach/evidence.js';
+import { catalogueCurrent } from '../outreach/match.js';
 import { rehearsal } from '../outreach/index.js';
 import { verifySmtp } from '../outreach/smtp.js';
 import { ImapClient } from '../inbound/imap.js';
@@ -147,6 +149,9 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
   const confirmed = await db.collection('leads').findOne({ 'needs.rules_confirmed': true }, { projection: { _id: 1 } });
   add(confirmed ? ok('data', 'CA sign-off', 'the rules are confirmed')
     : fail('data', 'CA sign-off', 'no rule is confirmed by a CA: every message waits at the gate', `the CA answers the questions marked open_for_ca (${calculatorState(cfg.outreach, cfg.deadlineRules).open.length} in deadlines.json), then fills confirmed_by and confirmed_on in config/rules/*.json; the next nightly applies it`));
+  const { offers } = cfg.outreach;
+  add(catalogueCurrent(offers, istDate()) ? ok('data', 'offers', `${offers.schemes.length} schemes an email may offer, checked on ${offers.checked_on}, good until ${offers.recheck_by}`)
+    : fail('data', 'offers', `the schemes were to be checked again by ${offers.recheck_by}: no email is drafted or sent`, 'check each scheme in config/offers.json against its source, then move checked_on and recheck_by'));
   const withEmail = await db.collection('leads').aggregate([
     { $match: { 'shortlist.month': { $in: [month, prev] }, holdout: false } },
     { $lookup: { from: 'companies', localField: 'company_id', foreignField: '_id', as: 'c', pipeline: [{ $match: { 'attrs.registered_email.value': { $type: 'string' } } }, { $project: { _id: 1 } }] } },

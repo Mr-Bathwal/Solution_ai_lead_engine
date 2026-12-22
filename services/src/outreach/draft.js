@@ -14,30 +14,44 @@ import { PAGE_URL, TEMPLATE_VERSION, closingBlocks, templateDraft } from './temp
  * that matter legally are never paraphrased.
  */
 
-export const PROMPT_VERSION = 'draft-v1';
+export const PROMPT_VERSION = 'draft-v2';   // v2: about the business and the schemes matched to it
 
-const LANGUAGE = { en: 'English', hi: 'Hindi, in Devanagari script (deadline titles, form names and the law may stay in English)' };
+const LANGUAGE = { en: 'English', hi: 'Hindi, in Devanagari script (names of schemes and registrations as the pack writes them)' };
+
+/** The pack as the model sees it: only the language it writes in, without what is for the approver (refs, codes, sources). */
+export function packForPrompt(pack, language) {
+  const say = (v) => v?.[language] ?? null;
+  return {
+    company: { name: pack.company.name, incorporated: pack.company.incorporated, district: pack.company.district },
+    business: { does: say(pack.business?.text), known_from: pack.business?.basis === 'website' ? 'its own website' : 'the company register', also: say(pack.business?.focus),
+      may_be_wrong: pack.business?.confidence === 'doubtful' },
+    schemes: pack.schemes.map((s) => ({ title: say(s.title), brings: say(s.what), note: say(s.note), still_to_check: s.missing })),
+    first_step: pack.first_step ? { step: say(pack.first_step), for_every_scheme: pack.first_step.shared } : null,
+    what_we_do: [say(pack.service?.main), say(pack.service?.extra)].filter(Boolean),
+    ...(pack.thread ? { first_email_sent_on: pack.thread.first_sent_on } : {}),
+  };
+}
 
 export function draftPrompt(pack, { kind, language, fixed, maxWords, feedback = [] }) {
   const job = kind === 'follow_up'
-    ? `a short follow-up to the first email (subject "${fixed.firstSubject}", sent on ${fixed.firstSentOn}). The subject must be "Re: ${fixed.firstSubject}".`
+    ? `a short follow-up to the first email (subject "${fixed.firstSubject}", sent on ${fixed.firstSentOn}). The subject must be "Re: ${fixed.firstSubject}". Lead with the last scheme in the pack, which the first email did not name.`
     : kind === 'new_need'
-      ? `a short new email (not a reply) about the one new deadline or scheme in the pack's "need", mentioning that you first wrote on ${fixed.firstSentOn}.`
-      : 'a short first email to the company\'s team.';
+      ? `a short new email (not a reply) about the one scheme in the pack, mentioning that you first wrote on ${fixed.firstSentOn}.`
+      : 'a short first email to the company\'s team. The subject names the company and the first scheme\'s benefit.';
   const system = [
-    `You write ${job} It goes from SolutionAI, which helps new companies in Uttar Pradesh, India, with their filings, to a newly registered company.`,
-    'Use only the facts in the evidence pack. Do not add any other date, number, form, law, name, link or claim.',
-    `Write in ${LANGUAGE[language]}. Plain text, no markdown, no exclamation marks.`,
-    'Name the company exactly as written in the pack. Write each date as in the pack\'s examples ("13 November 2026"; in Hindi "13 नवंबर 2026").',
-    'For a deadline whose status is was_due, say it "was due by" the date and that the founder can ignore it if it is done; never say a filing was missed, overdue or late.',
-    'Schemes are things the company may qualify for, never promises. Never threaten penalties, never create urgency, never claim to write for the government or the MCA.',
-    `Put the line ${PAGE_URL} on its own line exactly once, as the only link in the text (the signature may carry the sender's website). End the body with the signature and then the opt-out paragraph below, copied exactly.`,
-    `At most ${maxWords} words in the body.`,
+    `You write ${job} It goes from SolutionAI to a newly registered company in Uttar Pradesh, India.`,
+    'The email is about the founder\'s business, not about us: say what the business does in the pack\'s own words ("does"), then the schemes and what each brings, why that suits this business, the first step, and what we would do for them. Sound like a person who looked at this one company.',
+    'Name every scheme by its title and mention no other scheme. If may_be_wrong is true, ask to be corrected about the line of work, without a question mark.',
+    'Use only the facts in the evidence pack. Do not add any other date, number, amount, form, law, name, link or claim, and do not list filing dates.',
+    'A scheme "may fit"; never say that the company qualifies, is eligible, was chosen or will be paid. Never threaten, never create urgency, never claim to write for the government or the MCA.',
+    'Ask exactly one question, near the end: whether we should check these for them, answered by replying "yes". No other question mark in the email.',
+    `Write in ${LANGUAGE[language]}. Plain text, no markdown, no exclamation marks. Name the company exactly as written in the pack at least once.`,
+    `Put the line ${PAGE_URL} on its own line exactly once, as the only link in the text (the signature may carry the sender's website): the page has the details and the official source of each scheme. End the body with the signature and then the opt-out paragraph below, copied exactly.`,
+    `At most ${maxWords} words in the body; fewer is better.`,
     'Answer with JSON only: {"subject": "...", "body": "..."}.',
   ].join('\n');
   const user = JSON.stringify({
-    evidence_pack: pack,
-    date_examples: Object.fromEntries((pack.deadlines ?? []).map((d) => [d.due, fixed.dateText(d.due)])),
+    evidence_pack: packForPrompt(pack, language),
     signature: fixed.signature,
     opt_out_paragraph: fixed.optOut,
     ...(feedback.length ? { your_last_draft_failed_these_checks: feedback } : {}),
@@ -84,8 +98,7 @@ export class Drafter {
     if (this.llm?.configured) {
       // the parts the AI must copy word for word
       const fixed = {
-        signature: closing.signature, optOut: closing.why, firstSubject: ctx.firstSubject, firstSentOn: ctx.firstSentOn,
-        dateText: (iso) => formatDate(iso, language) ?? iso,
+        signature: closing.signature, optOut: closing.why, firstSubject: ctx.firstSubject, firstSentOn: formatDate(ctx.firstSentOn, language) ?? ctx.firstSentOn,
       };
       let feedback = [];
       for (let i = 0; i < (this.cfg.drafting?.max_ai_attempts ?? 2); i += 1) {
@@ -129,12 +142,13 @@ export class Drafter {
           { role: 'system', content: [
             'You check an email before a person approves it. Answer each question with true or false, judging only from the email and the evidence pack.',
             'facts_only: does every fact in the email appear in the evidence pack?',
+            'about_them: is it about this company\'s own business and what the schemes would bring it, rather than about the sender?',
             'no_false_claims: is it free of promises, threats, urgency and any claim to speak for the government?',
             'polite: is the tone polite and plain?',
             'one_next_step: does it ask for one clear next step?',
-            'Answer with JSON only: {"facts_only": true, "no_false_claims": true, "polite": true, "one_next_step": true, "note": "at most one sentence"}.',
+            'Answer with JSON only: {"facts_only": true, "about_them": true, "no_false_claims": true, "polite": true, "one_next_step": true, "note": "at most one sentence"}.',
           ].join('\n') },
-          { role: 'user', content: JSON.stringify({ evidence_pack: pack, email: { subject: draft.subject, body: draft.body } }) },
+          { role: 'user', content: JSON.stringify({ evidence_pack: packForPrompt(pack, ctx.language), email: { subject: draft.subject, body: draft.body } }) },
         ],
       });
       const v = parseDraftReview(res.content);
@@ -146,7 +160,7 @@ export class Drafter {
   }
 }
 
-const REVIEW_KEYS = ['facts_only', 'no_false_claims', 'polite', 'one_next_step'];
+const REVIEW_KEYS = ['facts_only', 'about_them', 'no_false_claims', 'polite', 'one_next_step'];
 
 function parseDraftReview(content) {
   let v;

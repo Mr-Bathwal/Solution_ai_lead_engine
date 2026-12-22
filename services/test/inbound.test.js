@@ -6,6 +6,9 @@ import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { TEST_SECRET, freshDb, startMongo } from './helpers/mongod.js';
 import { loadConfig } from '../src/config.js';
+import { businessProfile } from '../src/outreach/business.js';
+import { matchOffers } from '../src/outreach/match.js';
+import { sampleSchemes } from '../src/util/sample_schemes.js';
 import { buildOutreach } from '../src/outreach/index.js';
 import { JOB_DRAFT, JOB_SEND, planOutreach } from '../src/outreach/sequence.js';
 import { decideApproval } from '../src/admin/approvals.js';
@@ -51,7 +54,7 @@ const deadlines = [
 ];
 const leadDoc = () => ({
   company_id: CID, stage: 'shortlisted', holdout: false, eligible: true, cohort: '2026-10', shortlist: { month: '2026-11', rank: 1 },
-  needs: { rules_confirmed: true, rules_version: 't', deadlines, schemes: [{ scheme_id: 'udyam_registration', name: 'Udyam (MSME) registration', verdict: 'eligible', missing: [] }] },
+  needs: { rules_confirmed: true, rules_version: 't', deadlines, schemes: sampleSchemes('62099') },
   created_at: new Date('2026-11-01T00:00:00Z'), updated_at: new Date('2026-11-01T00:00:00Z'),
 });
 
@@ -217,6 +220,21 @@ describe('reading an email', () => {
     assert.notEqual(c('Please stop by our office on Monday').label, 'unsubscribe', 'only a bare "please stop" is an opt-out');
   });
 
+  test('the "yes" our emails ask for is read as interest, and as nothing more than that', () => {
+    const c = (text) => classifyByRules({ subject: 'Re: Vezras Technologies: a UP startup grant worth checking', text });
+    for (const yes of ['Yes', 'yes.', 'YES!', '"Yes"', 'Yes sir', 'Yes, both', 'Sure', 'Ok', 'Haan ji', 'ji haan', 'हाँ', 'जी हाँ', 'हां जी', 'हाँ, जाँच लीजिए', 'Yes\n\nRahul Verma\nDirector']) {
+      assert.deepEqual([c(yes).label, c(yes).confidence >= 0.8], ['interested', true], yes);
+    }
+    // an opt-out stays one, at the confidence that acts by itself
+    for (const no of ['ok stop now', 'Yes stop', 'Ok, please remove us', 'Yes, unsubscribe me', 'हाँ, बंद कर दीजिए']) {
+      assert.deepEqual([c(no).label, c(no).confidence >= 0.8], ['unsubscribe', true], no);
+    }
+    assert.equal(c('Yes, I am the CA of this company').label, 'wrong_person');
+    assert.equal(c('Yes, but we already have a CA').label, 'not_now');
+    assert.equal(c('ok noted, thanks').label, 'unclear');
+    for (const other of ['Yesterday we moved office', 'हाल ही में बंद हुआ', 'Hardware shop']) assert.notEqual(c(other).label, 'interested', other);
+  });
+
   test('the reply test set: no wrong suppression, and the tuned rules still pass', async () => {
     const r = await evalReplies();
     assert.ok(r.summary.cases >= 161);
@@ -265,7 +283,8 @@ describe('reading an email', () => {
     const r = evalQc(setup().cfg, { companies: 10 });
     assert.equal(r.summary.false_positives, 0, JSON.stringify(r.summary.false_positive_checks));
     assert.equal(r.summary.missed, 0, JSON.stringify(r.misses.slice(0, 3)));
-    assert.equal(r.summary.fault_types, 20);
+    assert.ok(r.summary.fault_types >= 40, String(r.summary.fault_types));
+    assert.deepEqual(r.summary.checks_without_a_fault, [], 'every check is shown to catch something');
   });
 });
 
@@ -642,12 +661,15 @@ describe('replies in the Spam folder', () => {
 });
 
 describe('new-need messages', () => {
-  test('a deadline no message mentioned starts to apply: one message about it, once, 30 days after the last', async () => {
+  test('a scheme no message mentioned opens to the company: one message about it, once, 30 days after the last', async () => {
     const { o } = setup();
+    const only = (...ids) => sampleSchemes('62099').filter((s) => ids.includes(s.scheme_id));
+    await db.collection('leads').updateOne({ company_id: CID }, { $set: { 'score.theme': { innovation: 60, evidence: [] }, 'needs.schemes': only('pm_vbry_employer', 'trademark_concession', 'udyam_registration') } });
     const sent = await sendFirst(o);
-    // a new firm deadline appears after the first email (say the rules gained ADT-1 for this company)
-    const adt = { id: 'adt_1', title: 'Tell the registrar about the auditor', form: 'ADT-1', due: '2027-02-15', status: 'upcoming', law: 'Companies Act 2013 s.139(1)' };
-    await db.collection('leads').updateOne({ company_id: CID }, { $set: { stage: 'contacted', 'needs.deadlines': [...deadlines.map((d) => (d.id === 'first_board_meeting' ? { ...d, status: 'past' } : d)), adt] } });
+    assert.deepEqual(sent.evidence.pack.schemes.map((s) => s.id), ['pm_vbry_employer', 'trademark_concession']);
+    // easier government tenders open to it after the first email (say it was recognised as a startup); Udyam, already open, ranks behind it
+    await db.collection('leads').updateOne({ company_id: CID }, { $set: { stage: 'contacted',
+      'needs.schemes': only('pm_vbry_employer', 'trademark_concession', 'udyam_registration', 'gem_startup_relaxations') } });
     at('2026-12-02T06:00:00Z');
     let plan = await planOutreach(o, { month: '2026-11' });
     assert.equal(plan.new_need_queued, 0, 'not within 30 days of the last message');
@@ -658,40 +680,39 @@ describe('new-need messages', () => {
     plan = await planOutreach(o, { month: '2026-11' });
     assert.equal(plan.new_need_queued, 1);
     const job = await o.queue.claim('t', { types: [JOB_DRAFT] });
-    assert.equal(job.payload.need_id, 'd:adt_1:2027-02-15');
+    assert.equal(job.payload.need_id, 's:gem_startup_relaxations');
     await o.handlers[JOB_DRAFT](job);
     await o.queue.complete(job, null);
     const msg = await db.collection('messages').findOne({ kind: 'new_need' });
     assert.equal(msg.status, 'awaiting_approval', JSON.stringify(msg.qc.checks.filter((c) => !c.ok)));
-    assert.deepEqual(msg.evidence.pack.deadlines.map((d) => d.id), ['adt_1'], 'the message is about the one new need');
-    assert.equal(msg.need_id, 'd:adt_1:2027-02-15');
+    assert.deepEqual(msg.evidence.pack.schemes.map((s) => s.id), ['gem_startup_relaxations'], 'the message is about the one new scheme');
+    assert.equal(msg.need_id, 's:gem_startup_relaxations');
     assert.equal(msg.mailbox, sent.mailbox);
     assert.doesNotMatch(msg.draft.subject, /^Re:/);
-    assert.match(msg.draft.body, /I wrote to you on 20 November 2026/);
-    assert.match(msg.draft.body, /ADT-1\): due by 15 February 2027/);
+    assert.match(msg.draft.body, /I wrote to you on 20 November 2026 about government schemes for Vezras Technologies\. One more may fit:\n- Easier government tenders/);
     await decideApproval(db, { id: String(msg._id), decision: 'approve', user: REVIEWER, cfg: o.cfg, org: o.org, queue: o.queue, clock });
     const send = await o.queue.claim('t', { types: [JOB_SEND] });
     const r = await o.handlers[JOB_SEND](send);
     assert.equal(r.status, 'sent', JSON.stringify(r));
     await o.queue.complete(send, r);
-    assert.equal((await db.collection('activities').findOne({ type: 'sent', 'data.kind': 'new_need' })).data.need_id, 'd:adt_1:2027-02-15');
+    assert.equal((await db.collection('activities').findOne({ type: 'sent', 'data.kind': 'new_need' })).data.need_id, 's:gem_startup_relaxations');
+    await db.collection('leads').updateOne({ company_id: CID }, { $set: { 'needs.schemes': only('pm_vbry_employer', 'trademark_concession', 'gem_startup_relaxations') } });
     at('2027-01-25T06:00:00Z');
     plan = await planOutreach(o, { month: '2026-11' });
-    assert.equal(plan.new_need_queued, 0, 'a need is mentioned once');
+    assert.equal(plan.new_need_queued, 0, 'a scheme is mentioned once');
   });
 
   test('a new-need email a reviewer rejected is not drafted again, and the need behind it still gets its turn', async () => {
     const { o } = setup();
     await sendFirst(o);
-    const adt = { id: 'adt_1', title: 'Tell the registrar about the auditor', form: 'ADT-1', due: '2027-02-15', status: 'upcoming', law: 'Companies Act 2013 s.139(1)' };
-    const mgt = { id: 'mgt_7a', title: 'File the annual return', form: 'MGT-7A', due: '2027-03-30', status: 'upcoming', law: 'Companies Act 2013 s.92(4)' };
-    await db.collection('leads').updateOne({ company_id: CID }, { $set: { stage: 'contacted', 'needs.deadlines': [...deadlines.map((d) => (d.id === 'first_board_meeting' ? { ...d, status: 'past' } : d)), adt, mgt] } });
+    await db.collection('leads').updateOne({ company_id: CID }, { $set: { stage: 'contacted' } });
     at('2026-12-21T06:00:00Z');
     await o.queue.cancel(`draft:${CID}:follow_up`, 'this test is about new needs');
     assert.equal((await planOutreach(o, { month: '2026-11' })).new_need_queued, 1);
     let job = await o.queue.claim('t', { types: [JOB_DRAFT] });
     if (job.payload.kind === 'follow_up') job = await o.queue.claim('t', { types: [JOB_DRAFT] });
-    assert.equal(job.payload.need_id, 'd:adt_1:2027-02-15');
+    const [rejected, behind] = matchOffers(businessProfile(company(), leadDoc(), o.cfg), leadDoc(), o.cfg, { asOf: '2026-12-21' }).slice(2, 4).map((m) => `s:${m.offer.scheme_id}`);
+    assert.equal(job.payload.need_id, rejected);
     await o.handlers[JOB_DRAFT](job);
     await o.queue.complete(job, null);
     const first = await db.collection('messages').findOne({ kind: 'new_need' });
@@ -700,10 +721,10 @@ describe('new-need messages', () => {
     at('2026-12-22T06:00:00Z');
     assert.equal((await planOutreach(o, { month: '2026-11' })).new_need_queued, 1);
     job = await o.queue.claim('t', { types: [JOB_DRAFT] });
-    assert.equal(job.payload.need_id, 'd:mgt_7a:2027-03-30');
+    assert.equal(job.payload.need_id, behind);
     await o.handlers[JOB_DRAFT](job);
-    const second = await db.collection('messages').findOne({ kind: 'new_need', need_id: 'd:mgt_7a:2027-03-30' });
+    const second = await db.collection('messages').findOne({ kind: 'new_need', need_id: behind });
     assert.ok(second, 'a second need gets its own message');
-    assert.deepEqual(second.evidence.pack.deadlines.map((d) => d.id), ['mgt_7a']);
+    assert.deepEqual(second.evidence.pack.schemes.map((s) => `s:${s.id}`), [behind]);
   });
 });

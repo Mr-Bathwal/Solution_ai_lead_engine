@@ -5,6 +5,7 @@ import { failureCounter } from '../admin/server.js';
 import { parseMultipart } from '../admin/mca.js';
 import { maskEmail } from '../admin/queries.js';
 import { datesConfirmed, displayName, istDate, schemesConfirmed } from '../outreach/evidence.js';
+import { offersFor } from '../outreach/match.js';
 import { stopOutreach } from '../outreach/stop.js';
 import { tokenId } from '../outreach/tokens.js';
 import { queueCallback } from '../voice/calls.js';
@@ -137,6 +138,11 @@ export function createPublicServer({
         law: d.law ?? null, source_url: d.source_url ?? null, note: d.note ?? null }));
     const schemes = (needs.schemes ?? []).filter((s) => ['eligible', 'check_required'].includes(s.verdict))
       .map((s) => ({ id: s.scheme_id ?? s.id ?? null, name: s.name, verdict: s.verdict, benefit: s.benefit ?? null, missing: s.missing ?? [], source_url: s.source_url ?? null }));
+    // the ones that suit the business come first, in the order an email would offer them
+    const best = lead?.needs ? offersFor(company, lead, cfg, today).offers.map((o) => o.scheme_id) : [];
+    const rank = (s) => (best.includes(s.id) ? best.indexOf(s.id) : best.length);
+    for (const s of schemes) s.fits = best.includes(s.id);
+    schemes.sort((x, y) => rank(x) - rank(y));
     const confirmed = datesConfirmed(needs);
     const schemesShown = confirmed && schemesConfirmed(needs);
     const a = (k) => company.attrs?.[k]?.value ?? null;

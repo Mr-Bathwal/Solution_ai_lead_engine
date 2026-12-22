@@ -12,6 +12,8 @@ import { MAX_UPLOAD, mcaState, parseMultipart, saveMcaFile } from './mca.js';
 import { decideExport, downloadExport, exportList, requestExport } from './exports.js';
 import { labelQueue } from './labels.js';
 import { decideSignal, signalQueue } from './signals.js';
+import { istDate } from '../outreach/evidence.js';
+import { offersFor } from '../outreach/match.js';
 import { samplingState } from '../outreach/sampling.js';
 import { auditFilters, auditLog, auditView } from './audit.js';
 import { campaignResults, channels, costs, lift, shortlistMonths } from '../attribution/results.js';
@@ -547,6 +549,7 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
       if (wantPersonal && v.personal_fields.length) {
         await auditPersonalView(db, { user, target: { type: 'company', id }, fields: v.personal_fields, clock });
       }
+      if (outreach?.cfg && v.lead?.needs) v.fits = offersFor(v.company, v.lead, outreach.cfg, istDate(clock()));   // what the business does, and what we could offer it
       return isApi ? json(res, 200, v) : send(res, 200, String(companyPage(v, await ctxFor(user))));
     }
     if (path === '/admin/approvals' || path === '/api/approvals') {

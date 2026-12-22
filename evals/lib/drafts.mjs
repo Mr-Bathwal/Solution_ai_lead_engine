@@ -8,7 +8,8 @@
  * rather than from qc.js: its own date, form, section and rupee readers, its own month names, and
  * whole-token comparison where qc.js uses substring and set membership.
  *
- * Packs are built by the engine (buildEvidencePack, recipientFor). The three edits draftStep makes to a
+ * Packs are built by the engine (buildEvidencePack, recipientFor); the grader reads what each activity
+ * code means and which schemes were open to the company from the config files and the fixture itself. The edits draftStep makes to a
  * pack (sequence.js: the website basis, the thread of a follow-up, the one need of a new-need message)
  * are mirrored here, because running the job table for 90 drafts would add a database without
  * changing what is graded.
@@ -86,6 +87,11 @@ const TONE_RX = /\b(?:missed|overdue|defaulted|non-?compliant|late fee|penalt(?:
 // an instruction to opt out, not a promise to stop ("you will not get another email about this" is not one)
 const OPT_OUT_EN = /\bunsubscribe\b|\bstop (?:all )?e-?mails?\b|\bnot (?:to )?hear from us\b|\bnot write again\b|\bopt out\b/i;
 const OPT_OUT_HI = /unsubscribe|अनसब्सक्राइब|ईमेल बंद|नहीं चाहते/;
+const DECIDED_RX = /\b(?:is|are) (?:now )?(?:eligible|entitled|approved|selected)\b|\bqualif(?:y|ies) for\b|\bwill (?:get|receive|be paid|be given)\b|पात्र (?:है|हैं)|ज़रूर मिले|मिल जाएग/i;
+const BUSINESS = JSON.parse(readText('config/business.json'));
+const OFFERS = JSON.parse(readText('config/offers.json'));
+/** The line whose activity code starts the company's code and is the longest. */
+const longestPrefix = (lines, code) => lines.flatMap((l) => l.nic.filter((p) => code.startsWith(p)).map((p) => [p.length, l])).sort((a, b) => b[0] - a[0])[0]?.[1] ?? null;
 const words = (s) => s.split(/\s+/).filter(Boolean).length;
 
 /** Every ISO day anywhere in a pack: the only dates a draft may state. */
@@ -132,15 +138,25 @@ export function gradeDraft(d, cfg) {
   const found = findDates(text);
   const stray = found.filter((x) => !allowed.has(x.iso));
   add('facts.dates_in_pack', !stray.length, `dates not in the pack: ${stray.map((x) => x.text).join(', ')}`);
-  // and each deadline line carries that deadline's own date, not another one from the pack
-  const misattributed = [];
-  for (const dl of pack.deadlines ?? []) {
-    for (const line of body.split('\n').filter((l) => l.includes(dl.title))) {
-      const ds = findDates(line).map((x) => x.iso);
-      if (ds.length && !ds.includes(dl.due)) misattributed.push(`${dl.title}: ${findDates(line).map((x) => x.text).join(', ')} (pack: ${dl.due})`);
-    }
+  // an email is about the business: none of the company's filing dates or filings, whatever the pack holds
+  const filings = d.filings.filter((x) => text.includes(x.title) || (x.due && text.includes(fmt(x.due, d.language)) && !(pack.thread && x.due === pack.thread.first_sent_on)));
+  add('about.no_filing_dates', !filings.length && found.length <= 1, filings.length ? `lists filings: ${filings.map((x) => x.title).join(', ')}` : `${found.length} dates in one email`);
+  // what the business does, read from its activity code by this file's own reading of config/business.json
+  if (d.kind === 'first_touch') {
+    const does = d.activity ? longestPrefix(BUSINESS.lines, d.activity)?.[d.language] : null;
+    add('about.business_right', !does || body.includes(does), `activity ${d.activity} is "${does}", which the email does not say`);
   }
-  add('facts.dates_attributed', !misattributed.length, `a deadline shown with another date: ${misattributed.join('; ')}`);
+  // every scheme named is one the company may be offered, by the verdicts it was given; and at least one is named
+  const named = OFFERS.schemes.filter((o) => text.toLowerCase().includes(o.title[d.language].toLowerCase()));
+  const closed = named.filter((o) => !['eligible', 'check_required'].includes(d.verdicts.get(o.scheme_id)));
+  add('about.schemes_open', named.length > 0 && !closed.length, named.length ? `offers what is not open to it: ${closed.map((o) => o.scheme_id).join(', ')}` : 'names no scheme');
+  const never = OFFERS.never_offer.flatMap((o) => o.aliases).filter((a) => new RegExp(`(^|[^\\p{L}\\p{M}])${a.replace(/[^\p{L}\p{M}\p{N} ]/gu, '.')}($|[^\\p{L}\\p{M}])`, 'iu').test(text));
+  add('about.no_closed_scheme', !never.length, `names a scheme no email may offer: ${never.join(', ')}`);
+  // a sentence that decides for the authorities: only they, after an application, can say that a company qualifies
+  const decided = text.split(/(?<=[.!?।:])\s+|\n/).filter((s) => DECIDED_RX.test(s) && !/\bmay\b|\bwhether\b|\bwhat you\b|\bnot\b/i.test(s));
+  add('lawful.no_promise', !decided.length, `promises an outcome: ${decided.join(' | ')}`);
+  const asks = (body.split('\n\n').filter((x) => !/unsubscribe/.test(x)).join('\n').match(/\?/g) ?? []).length;
+  add('about.one_question', asks === 1, `${asks} questions`);
 
   // form codes, compared as whole codes ("INC-20" is not "INC-20A")
   const packForms = new Set(findForms(facts));
@@ -161,10 +177,13 @@ export function gradeDraft(d, cfg) {
   const name = pack.company.name;
   const nameIsRegistered = name.toLowerCase() === d.company.name.toLowerCase();
   const greeting = body.split('\n')[0];
-  // a subject may carry the name without its legal form when the full one would make it too long
-  const shortForm = name.replace(/\s+(private limited|pvt\.?\s?ltd\.?|limited|llp)$/i, '').trim();
-  add('company.name_right', nameIsRegistered && (subject.includes(name) || (name.length > 50 && subject.includes(shortForm))) && greeting.includes(name),
-    !nameIsRegistered ? `the pack names "${name}", the register "${d.company.name}"` : `the name is missing from the ${subject.includes(name) ? 'greeting' : 'subject'}`);
+  // a subject carries the name without its legal form, the way people say it
+  const shortForm = name.replace(/\s+(?:\(opc\)\s+)?(private limited|pvt\.?\s?ltd\.?|limited|llp)$/i, '').trim();
+  // (a long one may be cut at a word, marked with "…", as long as the first two words are there)
+  const cut = /^(?:Re: )?(\S+ \S.*?)…/.exec(subject)?.[1];
+  const inSubject = subject.includes(shortForm) || Boolean(cut && shortForm.startsWith(cut));
+  add('company.name_right', nameIsRegistered && inSubject && greeting.includes(name),
+    !nameIsRegistered ? `the pack names "${name}", the register "${d.company.name}"` : `the name is missing from the ${inSubject ? 'greeting' : 'subject'}`);
   const lower = text.toLowerCase();
   const wrong = d.others.filter((n) => lower.includes(n.toLowerCase()) && !name.toLowerCase().includes(n.toLowerCase()));
   add('company.no_other_company', !wrong.length, `names another company: ${wrong.join(', ')}`);
@@ -217,7 +236,8 @@ export function gradeDraft(d, cfg) {
   const lim = q.body_max_words[d.kind];
   const maxWords = typeof lim === 'object' ? lim[d.language] ?? lim.en : lim;
   add('length.subject', subject.trim().length > 0 && subject.length <= q.subject_max_chars, `subject ${subject.length} characters (limit ${q.subject_max_chars})`);
-  add('length.body', words(body) <= maxWords, `body ${words(body)} words (limit ${maxWords})`);
+  const length = words(body.replaceAll(name, 'X').replaceAll(shortForm, 'X'));   // a company's name counts as one word, however long
+  add('length.body', length <= maxWords, `body ${length} words (limit ${maxWords})`);
   return checks;
 }
 
@@ -235,6 +255,9 @@ function rulesById() {
   const schemes = JSON.parse(readText('config/rules/schemes.json')).schemes;
   return { deadlines: new Map(deadlines.map((r) => [r.id, r])), schemes: new Map(schemes.map((s) => [s.id, s])) };
 }
+
+/** The activity code inside a company's CIN; an LLP's id carries none, so its email cannot say what it does. */
+const activityOf = (row) => /^[LU](\d{5})/.exec(row.cin)?.[1] ?? null;
 
 /** A fixture row as the engine stores it: the company record and its lead with worked-out needs. */
 function engineRecords(row, rules, asOf, { later = false } = {}) {
@@ -256,11 +279,18 @@ function engineRecords(row, rules, asOf, { later = false } = {}) {
     const r = rules.deadlines.get(x.id);
     return { id: x.id, title: r.title, form: r.form, law: r.law, due: x.due ?? null, status: x.status };
   });
-  const schemes = (later && row.schemes_later ? row.schemes_later : row.schemes).map(([id, verdict]) => {
-    const s = rules.schemes.get(id);
-    return { scheme_id: id, name: s.name, verdict, benefit: s.benefit ?? null, missing: verdict === 'check_required' ? ['details to check'] : [], source_url: s.source_url ?? null };
+  // every scheme of the rules file: its verdict for the activity, unless the fixture gives the company another
+  const activity = activityOf(row);
+  const given = new Map(later && row.schemes_later ? row.schemes_later : row.schemes);
+  const schemes = [...rules.schemes.values()].map((s) => {
+    const outside = s.rules.some((r) => r.if.not?.activity_in && !r.if.not.activity_in.some((p) => activity?.startsWith(p)));
+    const verdict = given.get(s.id) ?? (outside ? 'not_eligible' : s.default.verdict);
+    return { scheme_id: s.id, name: s.name, verdict, benefit: s.benefit ?? null, missing: s.default.missing ?? [], source_url: s.source_url ?? null };
   });
-  const lead = { company_id: row.cin, needs: { rules_confirmed: true, rules_version: 'eval', deadlines, schemes } };
+  if (activity) attrs.nic_code = attr(activity, 'mca_monthly');
+  // the classifier finds software, electronics, medicine and research companies innovative; the rest less so
+  const innovation = /^(62|63|26|27|21|72)/.test(activity ?? '') ? 60 : 30;
+  const lead = { company_id: row.cin, score: { theme: { innovation, evidence: [] } }, needs: { rules_confirmed: true, rules_version: 'eval', deadlines, schemes } };
   return { company, lead };
 }
 
@@ -292,36 +322,24 @@ export async function runDraftEval(cfg) {
     for (const kind of row.kinds) {
       const asOf = fx.as_of[kind];
       const rec = engineRecords(row, rules, asOf, { later: kind === 'new_need' });
-      const built = buildEvidencePack(rec.company, rec.lead, o, { asOf });
+      const built = buildEvidencePack(rec.company, rec.lead, o, { asOf, kind, mentioned: kind === 'first_touch' ? [] : first.pack.schemes.map((x) => x.id) });
       if (!built.pack) {
         skipped.push({ id: `${row.key}/${kind}`, why: built.reason });
         continue;
       }
       const pack = built.pack;
-      // sequence.js draftStep: the same three edits
+      // sequence.js draftStep: the same edits
       if (basis === 'published_by_company') pack.contact = { basis, domain };
-      if (kind !== 'first_touch') pack.thread = { first_sent_on: fx.first_sent_on, first_subject: firstDraft?.subject ?? `${first.pack.company.name}: your next filing dates` };
-      if (kind === 'new_need') {
-        // newNeedFor: the first upcoming deadline, then the first scheme, that the first email did not mention
-        const said = new Set([...first.pack.deadlines.map((x) => `d:${x.id}:${x.due}`), ...first.pack.schemes.map((x) => `s:${x.id}`)]);
-        const dl = pack.deadlines.find((x) => x.status === 'upcoming' && !said.has(`d:${x.id}:${x.due}`));
-        const sc = dl ? null : pack.schemes.find((x) => !said.has(`s:${x.id}`));
-        if (!dl && !sc) {
-          skipped.push({ id: `${row.key}/${kind}`, why: 'no new need a month later' });
-          continue;
-        }
-        pack.deadlines = dl ? [{ ...dl, ref: 'D1' }] : [];
-        pack.schemes = sc ? [{ ...sc, ref: 'S1' }] : [];
-        pack.need = dl ? { type: 'deadline', id: `d:${dl.id}:${dl.due}`, ref: 'D1' } : { type: 'scheme', id: `s:${sc.id}`, ref: 'S1' };
-      }
+      if (kind !== 'first_touch') pack.thread = { first_sent_on: fx.first_sent_on, first_subject: firstDraft?.subject ?? `${first.pack.company.name}: ${first.pack.schemes[0].subject[row.language]}` };
+      if (kind === 'new_need') pack.need = { type: 'scheme', id: `s:${pack.schemes[0].id}`, ref: 'S1' };
       const out = await drafter.draft(pack, { kind, language: row.language, sender: fx.sender,
         firstSubject: kind === 'first_touch' ? null : pack.thread.first_subject, firstSentOn: kind === 'first_touch' ? null : fx.first_sent_on });
       if (kind === 'first_touch') firstDraft = out;
       // the directors are planted in the company record; the sender's own name in the signature is not a leak
       const people = { names: row.directors };
       drafts.push({ id: `${row.key}/${kind}/${row.language}`, company: row, kind, language: row.language, basis, domain, pack,
-        draft: { subject: out.subject, body: out.body }, engineQc: out.qc, need: pack.need?.type ?? null,
-        others: names.filter((n) => n !== row.name), people, rules: rules.deadlines });
+        draft: { subject: out.subject, body: out.body }, engineQc: out.qc, need: pack.need?.type ?? null, activity: activityOf(row), filings: rec.lead.needs.deadlines,
+        verdicts: new Map(rec.lead.needs.schemes.map((x) => [x.scheme_id, x.verdict])), others: names.filter((n) => n !== row.name), people, rules: rules.deadlines });
     }
   }
   const graded = drafts.map((d) => ({ ...d, checks: gradeDraft(d, o) }));
@@ -339,9 +357,9 @@ export async function runDraftEval(cfg) {
     by_kind: countBy(graded, (g) => (g.kind === 'new_need' ? `new_need (${g.need})` : g.kind)),
     by_language: countBy(graded, (g) => g.language),
     by_basis: countBy(graded, (g) => g.basis),
-    with_schemes: graded.filter((g) => g.pack.schemes.length).length,
+    by_line_of_business: countBy(graded, (g) => g.pack.business.group),
+    schemes_offered: countBy(graded.flatMap((g) => g.pack.schemes), (s) => s.id),
     llp: graded.filter((g) => g.company.kind === 'llp').length,
-    was_due_lines: graded.filter((g) => g.pack.deadlines.some((x) => x.status === 'was_due')).length,
   };
   const allPass = graded.filter((g) => g.checks.every((c) => c.ok)).length;
   // the same drafts by the engine's own check, for comparison only (never used to grade)

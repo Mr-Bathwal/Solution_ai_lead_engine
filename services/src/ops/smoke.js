@@ -12,7 +12,7 @@ import { STAGING_CID, assertStaging, seedStaging } from './staging.js';
  * database: `lead-engine staging:smoke`. With the two real mailboxes it proves, in about five minutes:
  *
  *   1. the staging company is seeded, addressed to the other outreach mailbox
- *   2. the email is drafted and passes the 18 checks
+ *   2. the email is drafted for its line of business and passes every quality check
  *   3. it is approved (as "staging:smoke": staging only, to our own mailbox) and the compliance gate
  *      lets it through
  *   4. it really leaves through the mailbox's own SMTP server
@@ -84,7 +84,7 @@ export async function runSmoke(deps, { dbName, caps, root, buildDeps, sendReply 
     await o.queue.complete(job, null);
     msg = await o.db.collection('messages').findOne({ company_id: STAGING_CID, kind: 'first_touch' });
     if (msg?.status !== 'awaiting_approval') throw new Error(`the draft is ${msg?.status}: ${JSON.stringify(msg?.qc?.checks?.filter((c) => !c.ok) ?? [])}`);
-    return `"${msg.draft.subject}" (${msg.draft.drafter}), 18 checks passed`;
+    return `"${msg.draft.subject}" (${msg.draft.drafter}), offering ${msg.evidence.pack.schemes.map((s) => s.title.en).join(' and ')}; all ${msg.qc.checks.length} quality checks passed`;
   })) return done();
 
   if (!await step('approve and gate', async () => {

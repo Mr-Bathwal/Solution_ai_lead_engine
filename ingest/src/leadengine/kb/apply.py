@@ -82,6 +82,7 @@ def apply_links(db, startups: dict[str, Startup], *, log=print) -> dict:
     ops, reread, stats = [], [], defaultdict(int)
     stats["shared_domains_refused"] = len(shared)
     projection = {"sources": 1, "ids": 1, "attrs.website_email.ref.domain": 1, "attrs.website_email.erased_at": 1,
+                  "attrs.website_about.ref.domain": 1,
                   "attrs.contact_form.value": 1, **{f"attrs.{a}.source": 1 for a in PORTAL_ATTRS}}
     for c in db.companies.find({"_id": {"$in": list(touched)}}, projection):
         keys = sorted(links.get(c["_id"], []))
@@ -118,6 +119,8 @@ def apply_links(db, startups: dict[str, Startup], *, log=print) -> dict:
                 stale.append("website_email")
             if "contact_form" in current and company_domain((current["contact_form"] or {}).get("value")) != domain:
                 stale.append("contact_form")
+            if ((current.get("website_about") or {}).get("ref") or {}).get("domain") not in (None, domain):
+                stale.append("website_about")
             if stale:
                 unset |= {f"attrs.{k}": "" for k in stale}
                 reread.append(cache._id("web", "contacts", c["_id"]))

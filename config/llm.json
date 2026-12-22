@@ -7,15 +7,11 @@
     "strong": {"name": "strong", "inr_per_mtok_in": 150, "inr_per_mtok_out": 600}
   },
   "tasks": {
-    "draft": {"model": "strong", "prompt_version": "draft-v1", "max_output_tokens": 900, "max_output_tokens_by_language": {"hi": 2400}, "temperature": 0.3},
-    "quality_check": {"model": "small", "prompt_version": "qc-v1", "max_output_tokens": 300, "temperature": 0},
-    "match_check": {
-   "model": "small",
-   "prompt_version": "match-v1",
-   "max_output_tokens": 300,
-   "temperature": 0
-  },
-  "reply_classify": {"model": "small", "prompt_version": "reply-v1", "max_output_tokens": 120, "temperature": 0}
+    "draft": {"model": "strong", "prompt_version": "draft-v2", "max_output_tokens": 900, "max_output_tokens_by_language": {"hi": 2400}, "temperature": 0.3},
+    "quality_check": {"model": "small", "prompt_version": "qc-v2", "max_output_tokens": 300, "temperature": 0},
+    "business_profile": {"model": "small", "prompt_version": "business-v1", "max_output_tokens": 150, "temperature": 0},
+    "match_check": {"model": "small", "prompt_version": "match-v1", "max_output_tokens": 300, "temperature": 0},
+    "reply_classify": {"model": "small", "prompt_version": "reply-v1", "max_output_tokens": 120, "temperature": 0}
   },
   "per_lead_token_budget": 12000
 }

@@ -299,6 +299,11 @@ ${lead ? html`<section class="grid2">
   <div class="card"><h2>Next action</h2><p class="next-action">${label(ACTION_LABEL, lead.next_action?.type ?? 'none')}</p>${lead.next_action?.why ? html`<p class="muted">${sentence(lead.next_action.why)}</p>` : ''}
     ${lead.holdout_draw ? html`<p class="muted small">Holdout draw ${lead.holdout_draw.method} · u = ${lead.holdout_draw.u?.toFixed(4)}</p>` : ''}</div>
 </section>
+${v.fits ? html`<section class="card"><h2>What we could offer</h2>
+  <p>${v.fits.business.text ? html`Business: <strong>${v.fits.business.text.en}</strong>${v.fits.business.focus ? ` (${v.fits.business.focus.en})` : ''}. ` : 'The business is not known. '}<span class="muted small">${sentence(v.fits.business.why.join('; '))}</span></p>
+  ${v.fits.offers.length ? html`<ol class="plain">${v.fits.offers.map((o) => html`<li><strong>${o.title}</strong> ${badge(`fit ${o.fit}`, o.first_email ? 'stage-shortlisted' : 'muted')}${o.first_email ? html` <span class="small">in the first email</span>` : ''}<div class="muted small">${sentence(o.what)}</div></li>`)}</ol>`
+    : html`<p class="muted empty">Nothing in the catalogue suits this business and is open to it today.</p>`}
+  <p class="muted small">From config/business.json and config/offers.json. Whether a scheme is open to the company comes from its verdict below.</p></section>` : ''}
 <section class="card"><div class="card-head"><h2 id="deadlines">First-year deadlines</h2>${needs?.rules_version ? html`<span class="muted small">${needs.rules_version}</span>` : ''}</div>
   ${needs?.deadlines?.length ? html`<table class="dense deadlines" aria-labelledby="deadlines"><thead><tr><th scope="col">What</th><th scope="col">Due</th><th scope="col">Status</th></tr></thead><tbody>
   ${needs.deadlines.map((d) => html`<tr><td><strong>${d.title}</strong>${d.note ? html`<div class="muted small">${d.note}</div>` : ''}${d.penalty ? html`<div class="muted small">${d.penalty}</div>` : ''}<div class="muted small">${d.form ? html`${d.form} · ` : ''}${extLink(d.source_url, d.law ?? (webUrl(d.source_url) ? 'Source' : ''))}</div></td><td class="date">${d.due ? day(d.due) : '—'}${d.days_left != null && d.days_left >= 0 ? html`<div class="muted small">${d.days_left === 0 ? 'today' : `in ${d.days_left} days`}</div>` : ''}</td><td>${badge(DUE_LABEL[d.status] ?? d.status, `due-${d.status}`)}</td></tr>`)}
@@ -547,8 +552,9 @@ ${q.recent.map((m) => html`<tr><td><a class="co" href="/admin/approvals/${m.id}"
 function evidenceList(p) {
   return html`<dl class="evidence">
 <dt>Company</dt><dd>${p.company.name} · ${p.company.id}${p.company.legal_form ? ` · ${p.company.legal_form}` : ''} · incorporated ${day(p.company.incorporated)}${p.company.district ? ` · ${p.company.district}` : ''}</dd>
-<dt>Deadlines it may mention</dt><dd>${p.deadlines.length ? html`<ul class="plain">${p.deadlines.map((d) => html`<li>${d.ref}: ${d.title}${d.form ? ` (${d.form})` : ''}, ${d.status === 'was_due' ? 'was due by' : 'due by'} ${day(d.due)}${d.law ? ` · ${d.law}` : ''}</li>`)}</ul>` : 'none'}</dd>
-<dt>Schemes it may mention</dt><dd>${p.schemes.length ? html`<ul class="plain">${p.schemes.map((s) => html`<li>${s.ref}: ${s.name} (${label(VERDICT_LABEL, s.verdict)})${s.missing?.length ? ` · to check: ${s.missing.join(', ')}` : ''}</li>`)}</ul>` : 'none'}</dd>
+${p.business ? html`<dt>The business</dt><dd>${p.business.text ? html`${p.business.text.en}${p.business.focus ? ` (${p.business.focus.en})` : ''}${p.business.confidence === 'doubtful' ? ' · may be wrong: the email asks to be corrected' : ''}` : 'not known: the email does not say'}<div class="muted small">${sentence(p.business.why.join('; '))}</div></dd>` : ''}
+${p.deadlines?.length ? html`<dt>Deadlines it may mention</dt><dd><ul class="plain">${p.deadlines.map((d) => html`<li>${d.ref}: ${d.title}${d.form ? ` (${d.form})` : ''}, ${d.status === 'was_due' ? 'was due by' : 'due by'} ${day(d.due)}${d.law ? ` · ${d.law}` : ''}</li>`)}</ul></dd>` : ''}
+<dt>What it offers</dt><dd>${p.schemes.length ? html`<ul class="plain">${p.schemes.map((s) => html`<li>${s.ref}: ${s.title?.en ?? s.name} (${label(VERDICT_LABEL, s.verdict)})${s.missing?.length ? ` · to check: ${s.missing.join(', ')}` : ''}${s.source_url ? html` · ${extLink(s.source_url, 'official source')}` : ''}</li>`)}</ul>` : 'none'}</dd>
 <dt>Rules</dt><dd>${p.rules.confirmed ? `confirmed (${p.rules.version})` : `not yet confirmed by a CA (${p.rules.version ?? '—'}): this message waits at the gate until they are`}</dd>
 </dl>`;
 }

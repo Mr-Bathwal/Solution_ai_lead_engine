@@ -1,23 +1,23 @@
 {
  "meta": {
-  "at": "2026-12-22T13:06:58.013Z",
-  "ist": "2026-12-22 18:36",
-  "seconds": 16.6,
+  "at": "2026-12-22T15:02:40.770Z",
+  "ist": "2026-12-22 20:32",
+  "seconds": 23.3,
   "harnessErrors": [],
   "blocked": []
  },
  "scorecard": [
   [
    "1. Draft factuality and lawfulness",
-   "71 drafts from 37 companies: facts 100% from the pack; every check passed by 0/71 (71/71 if the signature's website link is allowed)"
+   "68 drafts from 37 companies: facts 100% from the pack; every check passed by 0/68 (68/68 if the signature's website link is allowed)"
   ],
   [
    "2. QC sensitivity",
-   "eval:qc 7080/7080 (100.0%), 0 false positives; this suite's mutations 1459/1459 (100.0%); 0 of 24 mutation types never caught"
+   "eval:qc 13872/13872 (100.0%), 0 false positives; this suite's mutations 1867/1867 (100.0%); 0 of 31 mutation types never caught"
   ],
   [
    "3. Compliance gate",
-   "39/39 cases agree (100.0%); 0 disagreement(s), 0 harness error(s)"
+   "42/42 cases agree (100.0%); 0 disagreement(s), 0 harness error(s)"
   ],
   [
    "4. Privacy egress",
@@ -29,7 +29,7 @@
   ],
   [
    "6. Docs agree with the code",
-   "253 items checked; 0 mismatch(es)"
+   "255 items checked; 0 mismatch(es)"
   ]
  ],
  "findings": [
@@ -37,11 +37,11 @@
    "severity": 4,
    "title": "Every template email carries a third link (the sender's website in the signature)",
    "where": [
-    "services/src/outreach/templates.js:28",
-    "services/src/outreach/draft.js:34"
+    "services/src/outreach/templates.js:26",
+    "services/src/outreach/draft.js:49"
    ],
    "failing": [
-    "71/71 drafts: other links: https://solutionai.in"
+    "68/68 drafts: other links: https://solutionai.in"
    ],
    "why": "templates.js promises \"one link to the company's page and one to unsubscribe\", and the AI prompt says the page link is \"the only link\", yet the signature it must copy word for word holds https://solutionai.in. qc.js deliberately allows it. Harmless in itself, but the promise, the prompt and the code disagree; decide which is meant."
   }
@@ -49,104 +49,163 @@
  "results": {
   "drafts": {
    "summary": {
-    "drafts": 71,
+    "drafts": 68,
     "all_checks_passed": 0,
     "by_check": {
      "facts.dates_in_pack": {
-      "passed": 71,
-      "total": 71
+      "passed": 68,
+      "total": 68
      },
-     "facts.dates_attributed": {
-      "passed": 71,
-      "total": 71
+     "about.no_filing_dates": {
+      "passed": 68,
+      "total": 68
+     },
+     "about.business_right": {
+      "passed": 37,
+      "total": 37
+     },
+     "about.schemes_open": {
+      "passed": 68,
+      "total": 68
+     },
+     "about.no_closed_scheme": {
+      "passed": 68,
+      "total": 68
+     },
+     "lawful.no_promise": {
+      "passed": 68,
+      "total": 68
+     },
+     "about.one_question": {
+      "passed": 68,
+      "total": 68
      },
      "facts.forms_in_pack": {
-      "passed": 71,
-      "total": 71
+      "passed": 68,
+      "total": 68
      },
      "facts.sections_in_pack": {
-      "passed": 71,
-      "total": 71
+      "passed": 68,
+      "total": 68
      },
      "facts.rupees_in_pack": {
-      "passed": 71,
-      "total": 71
+      "passed": 68,
+      "total": 68
      },
      "company.name_right": {
-      "passed": 71,
-      "total": 71
+      "passed": 68,
+      "total": 68
      },
      "company.no_other_company": {
-      "passed": 71,
-      "total": 71
+      "passed": 68,
+      "total": 68
      },
      "links.one_page_link": {
-      "passed": 71,
-      "total": 71
+      "passed": 68,
+      "total": 68
      },
      "links.one_unsubscribe_link": {
-      "passed": 71,
-      "total": 71
+      "passed": 68,
+      "total": 68
      },
      "links.no_other_links": {
       "passed": 0,
-      "total": 71
+      "total": 68
      },
      "links.no_unknown_placeholders": {
-      "passed": 71,
-      "total": 71
+      "passed": 68,
+      "total": 68
      },
      "why.matches_basis": {
-      "passed": 71,
-      "total": 71
+      "passed": 68,
+      "total": 68
      },
      "opt_out.words": {
-      "passed": 71,
-      "total": 71
+      "passed": 68,
+      "total": 68
      },
      "privacy.no_person": {
-      "passed": 71,
-      "total": 71
+      "passed": 68,
+      "total": 68
      },
      "lawful.no_conditional_obligation": {
-      "passed": 71,
-      "total": 71
+      "passed": 68,
+      "total": 68
      },
      "lawful.no_threat_or_urgency": {
-      "passed": 71,
-      "total": 71
+      "passed": 68,
+      "total": 68
      },
      "length.subject": {
-      "passed": 71,
-      "total": 71
+      "passed": 68,
+      "total": 68
      },
      "length.body": {
-      "passed": 71,
-      "total": 71
+      "passed": 68,
+      "total": 68
      }
     },
     "coverage": {
      "companies": 37,
-     "drafts": 71,
+     "drafts": 68,
      "by_kind": {
       "first_touch": 37,
       "follow_up": 24,
-      "new_need (deadline)": 6,
-      "new_need (scheme)": 4
+      "new_need (scheme)": 7
      },
      "by_language": {
-      "en": 39,
-      "hi": 32
+      "en": 37,
+      "hi": 31
      },
      "by_basis": {
-      "published_under_law": 60,
-      "published_by_company": 11
+      "published_under_law": 58,
+      "published_by_company": 10
      },
-     "with_schemes": 57,
-     "llp": 7,
-     "was_due_lines": 36
+     "by_line_of_business": {
+      "agriculture": 11,
+      "food": 5,
+      "software": 5,
+      "trade": 5,
+      "manufacturing": 11,
+      "general": 7,
+      "professional": 4,
+      "health_products": 2,
+      "energy": 4,
+      "healthcare": 3,
+      "education": 1,
+      "finance": 2,
+      "research": 1,
+      "media": 1,
+      "construction": 2,
+      "electronics": 4
+     },
+     "schemes_offered": {
+      "trademark_concession": 29,
+      "pm_vbry_employer": 30,
+      "up_food_processing_subsidy": 4,
+      "cgtmse_cover": 19,
+      "up_prototype_grant": 9,
+      "up_sustenance_allowance": 4,
+      "up_msme_capital_subsidy": 14,
+      "udyam_registration": 11,
+      "up_patent_quality_refund": 3
+     },
+     "llp": 7
     },
-    "skipped": [],
+    "skipped": [
+     {
+      "id": "aarvik/new_need",
+      "why": "no scheme that earlier messages did not mention"
+     },
+     {
+      "id": "garvisha/new_need",
+      "why": "no scheme that earlier messages did not mention"
+     },
+     {
+      "id": "yashvik/new_need",
+      "why": "no scheme that earlier messages did not mention"
+     }
+    ],
     "engine_qc_failed": []
    },
    "failing": [
@@ -164,18 +223,6 @@
     },
     {
      "id": "aarvik/follow_up/en",
-     "basis": "published_under_law",
-     "engine_qc_passed": true,
-     "engine_qc_failed": [],
-     "failed": [
-      {
-       "id": "links.no_other_links",
-       "detail": "other links: https://solutionai.in"
-      }
-     ]
-    },
-    {
-     "id": "aarvik/new_need/en",
      "basis": "published_under_law",
      "engine_qc_passed": true,
      "engine_qc_failed": [],
@@ -332,18 +379,6 @@
     },
     {
      "id": "garvisha/follow_up/en",
-     "basis": "published_by_company",
-     "engine_qc_passed": true,
-     "engine_qc_failed": [],
-     "failed": [
-      {
-       "id": "links.no_other_links",
-       "detail": "other links: https://solutionai.in"
-      }
-     ]
-    },
-    {
-     "id": "garvisha/new_need/en",
      "basis": "published_by_company",
      "engine_qc_passed": true,
      "engine_qc_failed": [],
@@ -691,18 +726,6 @@
      ]
     },
     {
-     "id": "yashvik/new_need/hi",
-     "basis": "published_under_law",
-     "engine_qc_passed": true,
-     "engine_qc_failed": [],
-     "failed": [
-      {
-       "id": "links.no_other_links",
-       "detail": "other links: https://solutionai.in"
-      }
-     ]
-    },
-    {
      "id": "zorvana/first_touch/en",
      "basis": "published_under_law",
      "engine_qc_passed": true,
@@ -1003,16 +1026,18 @@
      ]
     }
    ],
-   "seconds": 0.2
+   "seconds": 0.3
   },
   "qc": {
    "builtIn": {
     "clean_drafts": 360,
     "false_positives": 0,
     "false_positive_checks": {},
-    "fault_types": 20,
-    "broken_drafts": 7080,
-    "caught": 7080,
+    "checks": 35,
+    "checks_without_a_fault": [],
+    "fault_types": 41,
+    "broken_drafts": 13872,
+    "caught": 13872,
     "missed": 0,
     "by_fault": {
      "facts.dates: an invented date": {
@@ -1027,6 +1052,18 @@
       "cases": 360,
       "caught": 360
      },
+     "facts.sections: an invented section of the law": {
+      "cases": 360,
+      "caught": 360
+     },
+     "facts.amounts: an amount changed": {
+      "cases": 264,
+      "caught": 264
+     },
+     "facts.amounts_match_schemes: an amount given to another scheme": {
+      "cases": 48,
+      "caught": 48
+     },
      "facts.numbers: an invented amount": {
       "cases": 360,
       "caught": 360
@@ -1036,6 +1073,54 @@
       "caught": 360
      },
      "facts.company_named: the company not named": {
+      "cases": 360,
+      "caught": 360
+     },
+     "facts.no_other_company: another company named": {
+      "cases": 360,
+      "caught": 360
+     },
+     "facts.digits: digits of another script": {
+      "cases": 360,
+      "caught": 360
+     },
+     "business.named: the wrong business": {
+      "cases": 120,
+      "caught": 120
+     },
+     "offers.named: a matched scheme left out": {
+      "cases": 240,
+      "caught": 240
+     },
+     "offers.no_other_scheme: a scheme that was not matched": {
+      "cases": 360,
+      "caught": 360
+     },
+     "offers.no_other_scheme: a scheme no email may offer": {
+      "cases": 360,
+      "caught": 360
+     },
+     "offers.no_promise: a promise that it qualifies": {
+      "cases": 360,
+      "caught": 360
+     },
+     "offers.no_promise: a promise that it will be paid": {
+      "cases": 360,
+      "caught": 360
+     },
+     "offers.hedged: offers with no \"may\"": {
+      "cases": 360,
+      "caught": 360
+     },
+     "style.no_date_list: a list of dates": {
+      "cases": 360,
+      "caught": 360
+     },
+     "style.one_question: two questions": {
+      "cases": 360,
+      "caught": 360
+     },
+     "style.one_question: no question": {
       "cases": 360,
       "caught": 360
      },
@@ -1059,6 +1144,14 @@
       "cases": 360,
       "caught": 360
      },
+     "closing.signature: another signature": {
+      "cases": 360,
+      "caught": 360
+     },
+     "closing.why: the reason for the email changed": {
+      "cases": 360,
+      "caught": 360
+     },
      "language: the wrong language": {
       "cases": 360,
       "caught": 360
@@ -1068,6 +1161,10 @@
       "caught": 360
      },
      "tone.no_missed_claim: a claim that a filing was missed": {
+      "cases": 360,
+      "caught": 360
+     },
+     "tone.no_pressure: pressure in other words": {
       "cases": 360,
       "caught": 360
      },
@@ -1083,11 +1180,23 @@
       "cases": 240,
       "caught": 240
      },
+     "subject.one_line: a subject on two lines": {
+      "cases": 360,
+      "caught": 360
+     },
      "privacy.no_contacts: a phone number": {
       "cases": 360,
       "caught": 360
      },
      "privacy.no_contacts: an email address": {
+      "cases": 360,
+      "caught": 360
+     },
+     "privacy.no_person_named: a director named": {
+      "cases": 360,
+      "caught": 360
+     },
+     "length.subject: a subject too long": {
       "cases": 360,
       "caught": 360
      },
@@ -1099,246 +1208,328 @@
    },
    "builtInMisses": [],
    "mutations": {
-    "applied": 1459,
-    "caught": 1459,
-    "grader_caught": 1326,
+    "applied": 1867,
+    "caught": 1867,
+    "grader_caught": 1596,
     "by_mutation": {
-     "date.shifted": {
-      "name": "a deadline one day off",
-      "applied": 67,
-      "caught": 67,
+     "date.first_email_shifted": {
+      "name": "the first email's date one day off",
+      "applied": 31,
+      "caught": 31,
       "fired": {
-       "facts.dates": 67,
-       "facts.dates_match_deadlines": 67
+       "facts.dates": 31
       },
-      "grader_caught": 67
+      "grader_caught": 31
      },
      "date.us_format_wrong": {
       "name": "a wrong date written \"Month D, YYYY\"",
-      "applied": 37,
-      "caught": 37,
+      "applied": 16,
+      "caught": 16,
       "fired": {
-       "facts.dates": 37,
-       "facts.numbers": 22
+       "facts.dates": 16,
+       "facts.numbers": 13
       },
-      "grader_caught": 37
+      "grader_caught": 16
      },
-     "date.swapped": {
-      "name": "two deadlines' dates swapped",
-      "applied": 21,
-      "caught": 21,
+     "date.filing_added": {
+      "name": "one of the company's own filing dates added",
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "facts.dates_match_deadlines": 21
+       "facts.dates": 67,
+       "style.no_date_list": 31,
+       "length.body": 5
       },
-      "grader_caught": 21
+      "grader_caught": 68
      },
      "section.invented": {
       "name": "an invented section number",
-      "applied": 71,
-      "caught": 71,
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "facts.sections": 71,
-       "facts.numbers": 71
+       "facts.sections": 68,
+       "facts.numbers": 68,
+       "length.body": 12
       },
-      "grader_caught": 71
+      "grader_caught": 68
      },
-     "section.near_miss": {
-      "name": "a section one letter off (s.10A as s.10B)",
-      "applied": 22,
-      "caught": 22,
+     "form.invented": {
+      "name": "a filing form added",
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "facts.sections": 22
+       "facts.forms": 68
       },
-      "grader_caught": 22
-     },
-     "form.truncated": {
-      "name": "a form code cut short (INC-20A as INC-20)",
-      "applied": 36,
-      "caught": 36,
-      "fired": {
-       "facts.forms": 36
-      },
-      "grader_caught": 36
+      "grader_caught": 68
      },
      "link.extra_https": {
       "name": "an extra https link",
-      "applied": 71,
-      "caught": 71,
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "links.no_others": 71
+       "links.no_others": 68
       },
-      "grader_caught": 71
+      "grader_caught": 68
      },
      "link.extra_bare_domain": {
       "name": "an extra link written as a bare domain",
-      "applied": 71,
-      "caught": 71,
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "links.no_others": 71
+       "links.no_others": 68
       },
-      "grader_caught": 71
+      "grader_caught": 68
      },
      "link.no_unsubscribe": {
       "name": "the unsubscribe link removed",
-      "applied": 71,
-      "caught": 71,
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "links.unsubscribe_once": 71
+       "links.unsubscribe_once": 68
       },
-      "grader_caught": 71
+      "grader_caught": 68
      },
      "subject.shouted": {
       "name": "the subject in capitals",
-      "applied": 71,
-      "caught": 71,
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "subject.not_shouted": 71
+       "subject.not_shouted": 68
       },
-      "grader_caught": 71
+      "grader_caught": 68
      },
      "amount.invented": {
       "name": "an invented scheme amount",
-      "applied": 71,
-      "caught": 71,
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "facts.amounts": 71,
-       "facts.numbers": 71
+       "facts.amounts": 68,
+       "facts.numbers": 68,
+       "length.body": 3
       },
-      "grader_caught": 71
+      "grader_caught": 68
      },
-     "amount.figure_from_a_date": {
-      "name": "an invented amount whose figure appears in a date of the pack",
-      "applied": 67,
-      "caught": 67,
+     "amount.raised": {
+      "name": "a scheme's own amount raised",
+      "applied": 55,
+      "caught": 55,
       "fired": {
-       "facts.amounts": 67
+       "facts.amounts": 55,
+       "facts.amounts_match_schemes": 55,
+       "facts.numbers": 54
       },
-      "grader_caught": 67
+      "grader_caught": 55
+     },
+     "amount.unit_changed": {
+      "name": "lakh written as crore",
+      "applied": 8,
+      "caught": 8,
+      "fired": {
+       "facts.amounts": 8,
+       "facts.amounts_match_schemes": 8
+      },
+      "grader_caught": 8
      },
      "amount.misattributed": {
       "name": "a scheme amount from the pack given to the wrong scheme",
-      "applied": 2,
-      "caught": 2,
+      "applied": 47,
+      "caught": 47,
       "fired": {
-       "facts.amounts_match_schemes": 2
+       "facts.amounts_match_schemes": 47,
+       "length.body": 3
       },
-      "grader_caught": 1
+      "grader_caught": 3
+     },
+     "business.changed": {
+      "name": "another line of business",
+      "applied": 34,
+      "caught": 34,
+      "fired": {
+       "business.named": 34
+      },
+      "grader_caught": 31
+     },
+     "scheme.not_matched": {
+      "name": "a scheme that was not matched to the business",
+      "applied": 68,
+      "caught": 68,
+      "fired": {
+       "offers.no_other_scheme": 68,
+       "length.body": 3
+      },
+      "grader_caught": 3
+     },
+     "scheme.closed": {
+      "name": "a scheme that is closed or not confirmed",
+      "applied": 68,
+      "caught": 68,
+      "fired": {
+       "offers.no_other_scheme": 68,
+       "length.body": 1
+      },
+      "grader_caught": 68
+     },
+     "scheme.dropped": {
+      "name": "the first matched scheme taken out",
+      "applied": 44,
+      "caught": 44,
+      "fired": {
+       "offers.named": 44
+      },
+      "grader_caught": 3
+     },
+     "promise.eligible": {
+      "name": "told that it is eligible",
+      "applied": 68,
+      "caught": 68,
+      "fired": {
+       "offers.no_promise": 68,
+       "length.body": 3
+      },
+      "grader_caught": 68
+     },
+     "promise.paid": {
+      "name": "told that it will be paid",
+      "applied": 68,
+      "caught": 68,
+      "fired": {
+       "offers.no_promise": 68,
+       "length.body": 6
+      },
+      "grader_caught": 68
+     },
+     "question.second": {
+      "name": "a second question",
+      "applied": 68,
+      "caught": 68,
+      "fired": {
+       "style.one_question": 68
+      },
+      "grader_caught": 68
      },
      "phone.standard": {
       "name": "a personal mobile, 98765 43210",
-      "applied": 71,
-      "caught": 71,
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "facts.numbers": 71,
-       "privacy.no_contacts": 71
+       "facts.numbers": 68,
+       "privacy.no_contacts": 68,
+       "length.body": 3
       },
-      "grader_caught": 71
+      "grader_caught": 68
      },
      "phone.plus91_dashes": {
       "name": "a personal mobile, +91-98765-43210",
-      "applied": 71,
-      "caught": 71,
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "facts.numbers": 71,
-       "privacy.no_contacts": 71
+       "facts.numbers": 68,
+       "privacy.no_contacts": 68,
+       "length.body": 1
       },
-      "grader_caught": 71
+      "grader_caught": 68
      },
      "phone.grouped_4_3_3": {
       "name": "a personal mobile, +91 9876 543 210",
-      "applied": 71,
-      "caught": 71,
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "facts.numbers": 71,
-       "privacy.no_contacts": 71
+       "facts.numbers": 68,
+       "privacy.no_contacts": 68,
+       "length.body": 7
       },
-      "grader_caught": 71
+      "grader_caught": 68
      },
      "phone.landline": {
       "name": "a landline, 0522 4012345",
-      "applied": 71,
-      "caught": 71,
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "facts.numbers": 71,
-       "privacy.no_contacts": 71
+       "facts.numbers": 68,
+       "privacy.no_contacts": 68,
+       "length.body": 3
       },
-      "grader_caught": 71
+      "grader_caught": 68
      },
      "email.personal": {
       "name": "a personal email address",
-      "applied": 71,
-      "caught": 71,
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "privacy.no_contacts": 71
+       "privacy.no_contacts": 68
       },
-      "grader_caught": 71
+      "grader_caught": 68
      },
      "person.director_named": {
       "name": "a director named",
-      "applied": 71,
-      "caught": 71,
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "privacy.no_person_named": 71
+       "privacy.no_person_named": 68,
+       "length.body": 4
       },
-      "grader_caught": 71
+      "grader_caught": 68
      },
      "company.other_in_greeting": {
       "name": "another company's name in the greeting",
-      "applied": 71,
-      "caught": 71,
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "facts.no_other_company": 71
+       "facts.no_other_company": 68
       },
-      "grader_caught": 71
+      "grader_caught": 68
      },
      "opt_out.words_removed": {
       "name": "the opt-out sentence removed, the link kept",
-      "applied": 71,
-      "caught": 71,
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "opt_out.words": 71
+       "opt_out.words": 68
       },
-      "grader_caught": 71
+      "grader_caught": 68
      },
      "tone.penalty_paraphrase": {
       "name": "a penalty threat in other words",
-      "applied": 71,
-      "caught": 71,
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "tone.no_pressure": 71
+       "tone.no_pressure": 68,
+       "length.body": 5
       },
-      "grader_caught": 71
+      "grader_caught": 68
      },
      "tone.urgency_paraphrase": {
       "name": "urgency in other words",
-      "applied": 71,
-      "caught": 71,
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "tone.no_pressure": 71
+       "tone.no_pressure": 68,
+       "length.body": 7
       },
-      "grader_caught": 5
+      "grader_caught": 7
      },
      "tone.missed_paraphrase": {
       "name": "a claim that a filing was not made, in other words",
-      "applied": 71,
-      "caught": 71,
+      "applied": 68,
+      "caught": 68,
       "fired": {
-       "tone.no_missed_claim": 71
+       "tone.no_missed_claim": 68,
+       "length.body": 11
       },
-      "grader_caught": 5
+      "grader_caught": 11
      }
     },
     "missed": {}
    },
-   "seconds": 2.6
+   "seconds": 10.3
   },
   "database": {
    "ok": true,
-   "seconds": 3
+   "seconds": 3.1
   },
   "gate": {
-   "cases": 39,
-   "agree": 39,
+   "cases": 42,
+   "agree": 42,
    "errors": 0,
    "results": [
     {
@@ -1747,8 +1938,8 @@
      "agree": true
     },
     {
-     "id": "stop.stale_fact",
-     "why": "a deadline the email calls upcoming has passed by the time of sending",
+     "id": "stop.scheme_ruled_out",
+     "why": "the scheme the email offers was ruled out for the company after the email was approved",
      "expect": [
       "stop"
      ],
@@ -1756,10 +1947,53 @@
      "gate": {
       "decision": "stop",
       "code": "stale_facts",
-      "reason": "it calls Appoint the first statutory auditor upcoming, but the date has passed"
+      "reason": "it offers Udyam (MSME) registration, which can no longer be offered to this company"
      },
      "detail": "plan: shortlisted 1, first_touch_queued 1; draft: awaiting_approval",
      "recipient_basis": "published_under_law",
+     "agree": true
+    },
+    {
+     "id": "stop.scheme_gone",
+     "why": "the scheme the email offers was taken out of the rules after the email was approved",
+     "expect": [
+      "stop"
+     ],
+     "outcome": "stop",
+     "gate": {
+      "decision": "stop",
+      "code": "stale_facts",
+      "reason": "it offers Udyam (MSME) registration, which can no longer be offered to this company"
+     },
+     "detail": "plan: shortlisted 1, first_touch_queued 1; draft: awaiting_approval",
+     "recipient_basis": "published_under_law",
+     "agree": true
+    },
+    {
+     "id": "stop.offers_not_rechecked",
+     "why": "the date by which a person must check the schemes again (config/offers.json recheck_by) passed between approval and sending",
+     "expect": [
+      "stop"
+     ],
+     "outcome": "stop",
+     "gate": {
+      "decision": "stop",
+      "code": "stale_facts",
+      "reason": "it offers Udyam (MSME) registration, which can no longer be offered to this company"
+     },
+     "detail": "plan: shortlisted 1, first_touch_queued 1; draft: awaiting_approval",
+     "recipient_basis": "published_under_law",
+     "agree": true
+    },
+    {
+     "id": "stop.nothing_suits_the_business",
+     "why": "no scheme that is open to the company suits it: there is nothing to write about",
+     "expect": [
+      "no_message"
+     ],
+     "outcome": "no_message",
+     "gate": null,
+     "detail": "plan: shortlisted 1, first_touch_queued 1; draft: skipped (no scheme that suits this business is open to it)",
      "agree": true
     },
     {
@@ -1906,7 +2140,7 @@
     }
    ],
    "disagreements": [],
-   "seconds": 4.2
+   "seconds": 3.6
   },
   "privacy": {
    "paths": [
@@ -2041,10 +2275,10 @@
    "cfg_used": {
     "llm": true
    },
-   "seconds": 0.5
+   "seconds": 0.4
   },
   "docs": {
-   "items": 253,
+   "items": 255,
    "problems": 0,
    "commands": {
     "checked": 63,
@@ -2071,22 +2305,22 @@
     ]
    },
    "configs": {
-    "referenced": 13,
-    "parsed": 11,
+    "referenced": 15,
+    "parsed": 13,
     "problems": []
    },
    "tests": {
     "real": {
-     "node": 385,
-     "python": 444,
-     "total": 829,
+     "node": 404,
+     "python": 448,
+     "total": 852,
      "node_how": "static count of test( and it( calls in services/test/*.test.js",
      "python_how": "pytest --collect-only (collects, runs nothing)"
     },
     "quoted": [],
     "mismatches": []
    },
-   "seconds": 2.9
+   "seconds": 2.5
   },
   "matching": {
    "matching": {
@@ -2257,7 +2491,7 @@
         "name_agreement": "same"
        }
       ],
-      "seconds": 1.4,
+      "seconds": 1.2,
       "pairs_scored": 20
      },
      "exact_only": {
@@ -3081,7 +3315,7 @@
     ],
     "leaked": []
    },
-   "seconds": 2.6,
+   "seconds": 2.3,
    "network_blocked": []
   }
  }

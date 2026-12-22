@@ -13,6 +13,9 @@
             (robots.txt, one request every few seconds), for a role address on the company's own
             domain (info@, contact@ ...) and a contact form. A person's address is never kept.
             Looked at again after 30 days.
+  about     the home page's own title and description, with any address or phone number taken out: what
+            the company says it does, in its words. The outreach engine reads it to understand the
+            business (services/src/outreach/business.js); it is data to read, never put in an email.
 
 Search APIs are licensed services called through their APIs; search engines' result pages are never
 fetched. Without a provider configured the search step is skipped and says so; the contacts step
@@ -31,7 +34,7 @@ from bs4 import BeautifulSoup
 
 from ..net.fetcher import BudgetExhausted, Disallowed, Unreachable
 from ..net.urls import canonical_url
-from ..privacy import EMAIL_RX, is_role_address
+from ..privacy import EMAIL_RX, is_role_address, redact_text
 from ..web import company_domain, shared_host
 from . import cache
 from .caps import Meter
@@ -176,6 +179,18 @@ def contacts_in(html: str, page_url: str, domain: str) -> dict:
     return {"emails": own, "form": form, "links": list(dict.fromkeys(links))[:3]}
 
 
+def about_in(html: str) -> str | None:
+    """What the home page says the company does: its title, description and main heading, at most 600
+    characters, with email addresses and phone numbers taken out. None when it says next to nothing."""
+    soup = BeautifulSoup(html, "lxml")
+    metas = [soup.find("meta", attrs=a) for a in ({"name": "description"}, {"property": "og:title"}, {"property": "og:description"})]
+    parts = [soup.title.get_text(" ") if soup.title else "", *((m.get("content") or "") if m else "" for m in metas)]
+    parts += [h.get_text(" ") for h in soup.find_all(["h1", "h2"])[:4]]
+    said = list(dict.fromkeys(p for p in (" ".join(p.split()) for p in parts) if p))
+    text = redact_text(". ".join(said))[0][:600].strip()
+    return text if len(text) >= 40 else None
+
+
 def best_email(emails: list[str]) -> str | None:
     def rank(e):
         local = e.split("@")[0]
@@ -269,7 +284,7 @@ class Websites:
             domain = c["attrs"]["website_email"]["ref"]["domain"]
             if not excluded(domain):
                 continue
-            unset = {"attrs.website_email": ""}
+            unset = {"attrs.website_email": "", "attrs.website_about": ""}
             if company_domain((c["attrs"].get("contact_form") or {}).get("value")) is None:
                 unset["attrs.contact_form"] = ""
             self.db.companies.update_one({"_id": c["_id"]}, {"$unset": unset, "$set": {"updated_at": self.clock()}})
@@ -352,7 +367,7 @@ class Websites:
     def _contacts_one(self, c: dict):
         now = self.clock()
         domain = c["domain"]
-        seen, emails, form_url, pages = set(), [], None, [f"https://{domain}/"]
+        seen, emails, form_url, about, pages = set(), [], None, None, [f"https://{domain}/"]
         while pages and len(seen) < 4:
             url = pages.pop(0)
             if url in seen:
@@ -368,6 +383,8 @@ class Websites:
             if r is None:
                 continue
             found = contacts_in(r.text, url, domain)
+            if len(seen) == 1:
+                about = about_in(r.text)
             emails += [e for e in found["emails"] if e not in emails]
             if found["form"] and not form_url:
                 form_url = url
@@ -383,6 +400,9 @@ class Websites:
         if form_url:
             sets["attrs.contact_form"] = {"value": form_url, "source": "company_website", "confidence": "medium", "seen_at": now}
             self.stats["contact_forms_found"] += 1
+        if about:
+            sets["attrs.website_about"] = {"value": about, "source": "company_website", "confidence": "medium", "seen_at": now, "ref": {"domain": domain}}
+            self.stats["about_found"] += 1
         if "attrs.website_email" in sets:
             cur = self.db.companies.find_one({"_id": c["_id"]}, {"attrs.website_email.erased_at": 1}) or {}
             if ((cur.get("attrs") or {}).get("website_email") or {}).get("erased_at"):

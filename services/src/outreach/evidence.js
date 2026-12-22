@@ -1,3 +1,5 @@
+import { businessProfile } from './business.js';
+import { firstStep, matchOffers, offerFacts, serviceFor } from './match.js';
 import { canonicalJson, sha256 } from '../util/canonical.js';
 import { normalizeEmail, emailIsPersonal } from '../util/normalize.js';
 
@@ -6,20 +8,16 @@ import { normalizeEmail, emailIsPersonal } from '../util/normalize.js';
  * Drafts are written only from it, the quality check holds every date, number and form name in a
  * draft against it, and the person who approves a draft sees it beside the draft.
  *
- * It holds company-level facts only (name, identifier, incorporation date, legal form, district),
- * the company's next firm deadlines and the schemes it may qualify for, each with its law and
- * source. Never a director, a portal team member or a person's contact details. Conditional and
- * ongoing obligations are left out, because a message must not tell a founder that something
- * applies when it may not.
+ * It holds company-level facts only (name, identifier, incorporation date, legal form, district), what
+ * the company does (business.js), the schemes that suit it and are open to it, each with its verdict
+ * and official source (match.js), and what we would do about them. Never a director, a portal team
+ * member or a person's contact details, and never a filing date: those are on the company's page.
  *
  * The pack carries whether the rules it uses are confirmed by a CA; the compliance gate refuses to
  * send a message whose pack says they are not (design 7.4).
  */
 
-export const PACK_VERSION = 'pack-v1';
-const DAY = 86_400_000;
-const FIRM = new Set(['due_soon', 'upcoming', 'was_due']);
-const SCHEME_ORDER = { eligible: 0, check_required: 1 };
+export const PACK_VERSION = 'pack-v2';   // v2: the business and the schemes that suit it; no longer the filing dates
 
 const MONTHS = {
   en: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
@@ -60,10 +58,6 @@ export function displayName(company) {
   }).join('');
 }
 
-/** "Companies Act 2013 s.173(1), s.122(5)" stays; "LLP Act 2008 s.35; LLP Rules 2009 r.25" -> the part before ";". */
-const lawShort = (law) => (typeof law === 'string' && law.trim() ? law.split(';')[0].trim() : null);
-/** A form worth naming: "INC-20A", "Form 11"; not "Minutes (no MCA form)" or "Board resolution". */
-const formName = (form) => (typeof form === 'string' && /\d/.test(form) && !/no MCA/i.test(form) ? form.trim() : null);
 const attr = (c, k) => c?.attrs?.[k]?.value ?? null;
 
 /**
@@ -101,37 +95,25 @@ export function recipientFor(company, recipientCfg = {}, { registeredUnusable = 
 
 /**
  * Builds the pack for one company from its record and its lead. Returns { pack, hash } or
- * { pack: null, reason } when there is nothing a message could truthfully say.
+ * { pack: null, reason } when there is nothing a message could truthfully offer.
+ *
+ * `business` is the profile from understandBusiness (business.js); without one the records give it.
+ * `mentioned` are the scheme ids earlier messages named. A first email offers the best
+ * evidence.first_email_schemes. A follow-up recalls the best of those and adds the next one, and a
+ * new-need message is about the next one alone; both look no further than evidence.max_schemes down
+ * the list, so a scheme that barely fits is never the reason to write again.
  */
-export function buildEvidencePack(company, lead, cfg, { asOf = istDate() } = {}) {
+export function buildEvidencePack(company, lead, cfg, { asOf = istDate(), kind = 'first_touch', business = null, mentioned = [] } = {}) {
   if (!company) return { pack: null, reason: 'no company record' };
   if (!lead?.needs) return { pack: null, reason: 'no needs worked out for this company yet' };
-  const ev = cfg.evidence;
-  const today = Date.parse(`${asOf}T00:00:00Z`);
-  const upcoming = [];
-  const past = [];
-  for (const d of lead.needs.deadlines ?? []) {
-    if (!FIRM.has(d.status) || !d.due) continue;
-    const due = Date.parse(`${d.due}T00:00:00Z`);
-    const days = Math.round((due - today) / DAY);
-    if (days >= 0 && days <= ev.deadline_window_days) upcoming.push({ d, days });
-    else if (days < 0 && -days <= ev.past_window_days) past.push({ d, days });
-  }
-  upcoming.sort((a, b) => a.days - b.days);
-  past.sort((a, b) => b.days - a.days);
-  const chosen = [...upcoming, ...past].slice(0, ev.max_deadlines).sort((a, b) => a.days - b.days);
-  const deadlines = chosen.map(({ d, days }, i) => ({
-    ref: `D${i + 1}`, id: d.id, title: d.title, form: formName(d.form), due: d.due,
-    status: days < 0 ? 'was_due' : 'upcoming', law: lawShort(d.law), source_url: d.source_url ?? null,
-  }));
-  const schemes = (lead.needs.schemes ?? [])
-    .filter((s) => s.verdict in SCHEME_ORDER)
-    .map((s, i) => ({ s, i }))
-    .sort((a, b) => SCHEME_ORDER[a.s.verdict] - SCHEME_ORDER[b.s.verdict] || (a.s.missing?.length ?? 0) - (b.s.missing?.length ?? 0) || a.i - b.i)
-    .slice(0, ev.max_schemes)
-    .map(({ s }, i) => ({ ref: `S${i + 1}`, id: s.scheme_id ?? s.id ?? null, name: s.name, verdict: s.verdict, benefit: s.benefit ?? null,
-      missing: s.missing ?? [], source_url: s.source_url ?? null }));
-  if (!deadlines.length && !schemes.length) return { pack: null, reason: 'no firm deadline in the window and no scheme to mention' };
+  const profile = business ?? businessProfile(company, lead, cfg);
+  const matches = matchOffers(profile, lead, cfg, { asOf });
+  const said = new Set(mentioned);
+  const next = matches.slice(0, cfg.evidence.max_schemes).find((m) => !said.has(m.offer.scheme_id));
+  const recalled = matches.find((m) => said.has(m.offer.scheme_id));
+  const chosen = kind === 'first_touch' ? matches.slice(0, cfg.evidence.first_email_schemes)
+    : kind === 'follow_up' ? [recalled, next].filter(Boolean) : [next].filter(Boolean);
+  if (!chosen.length) return { pack: null, reason: kind === 'new_need' ? 'no scheme that earlier messages did not mention' : 'no scheme that suits this business is open to it' };
   const pack = {
     version: PACK_VERSION,
     as_of: asOf,
@@ -143,8 +125,10 @@ export function buildEvidencePack(company, lead, cfg, { asOf = istDate() } = {})
       incorporated: attr(company, 'incorporation_date'),
       district: attr(company, 'registered_district') ?? attr(company, 'district'),
     },
-    deadlines,
-    schemes,
+    business: { line: profile.line, group: profile.group, text: profile.text, focus: profile.focus, basis: profile.basis, confidence: profile.confidence, why: profile.why },
+    schemes: chosen.map((m, i) => offerFacts(m, `S${i + 1}`, profile.group)),
+    first_step: firstStep(chosen, lead, cfg.offers),
+    service: serviceFor(profile.group, cfg.offers),
     rules: { confirmed: lead.needs.rules_confirmed === true, version: lead.needs.rules_version ?? null },
   };
   return { pack, hash: packHash(pack) };
@@ -153,8 +137,8 @@ export function buildEvidencePack(company, lead, cfg, { asOf = istDate() } = {})
 export const packHash = (pack) => sha256(canonicalJson(pack));
 
 /**
- * What a draft may contain, from its pack: the dates (written as messages write them), the form
- * names and identifiers, and every number that appears anywhere in the pack's text.
+ * What a draft may contain, from its pack: the dates (written as messages write them), and every number
+ * and identifier that appears anywhere in the pack's text.
  */
 export function packFacts(pack) {
   const dates = new Set();
@@ -169,6 +153,5 @@ export function packFacts(pack) {
   walk(pack);
   const text = [...strings, ...dates].join('\n');
   const numbers = new Set(text.match(/\d+(?:[.,]\d+)*/g) ?? []);
-  const forms = new Set((pack.deadlines ?? []).map((d) => d.form).filter(Boolean));
-  return { dates, numbers, forms, text, companyName: pack.company?.name ?? '', companyId: pack.company?.id ?? '' };
+  return { dates, numbers, text, companyName: pack.company?.name ?? '', companyId: pack.company?.id ?? '' };
 }

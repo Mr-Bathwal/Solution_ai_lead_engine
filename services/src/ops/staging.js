@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { normalizeEmail, normalizePhone } from '../util/normalize.js';
+import { sampleSchemes } from '../util/sample_schemes.js';
 
 /**
  * The end-to-end run on staging (design 12; ops/WEEK4_ACTIONS.md, item 4): one fictional company
@@ -20,6 +21,8 @@ import { normalizeEmail, normalizePhone } from '../util/normalize.js';
  */
 
 export const STAGING_CID = 'U99999UP2026PTC000001';
+/** Software: the staging company's line of business, for the wording of its email. */
+const STAGING_ACTIVITY = '62011';
 const DAY = 86_400_000;
 const istDay = (at) => new Date(at.getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10);
 const addDays = (day, n) => istDay(new Date(Date.parse(`${day}T00:00:00+05:30`) + n * DAY));
@@ -42,7 +45,7 @@ export async function seedStaging(db, { dbName, email, phone = null, caps, root,
     _id: STAGING_CID, kind: 'company', state: 'UP', name: 'SOLUTIONAI STAGING TEST PRIVATE LIMITED', name_norm: 'solutionai staging test',
     ids: { cin: STAGING_CID, uplc: [] }, cohort: addDays(today, -20).slice(0, 7), sources: ['staging'], first_seen_at: now, updated_at: now,
     schema_version: 2, former_names: [],
-    attrs: { incorporation_date: attr(addDays(today, -20)), company_type: attr('Private Limited Company'), registered_district: attr('Lucknow'),
+    attrs: { incorporation_date: attr(addDays(today, -20)), company_type: attr('Private Limited Company'), registered_district: attr('Lucknow'), nic_code: attr(STAGING_ACTIVITY),
       registered_email: attr(address) },
   };
   const needs = {
@@ -53,13 +56,12 @@ export async function seedStaging(db, { dbName, email, phone = null, caps, root,
       { id: 'inc_20a', title: 'File the declaration for commencement of business', form: 'INC-20A', due: addDays(today, 160), status: 'upcoming',
         law: 'Companies Act 2013 s.10A', source_url: 'https://www.mca.gov.in/' },
     ],
-    schemes: [{ scheme_id: 'udyam_registration', name: 'Udyam (MSME) registration', verdict: 'eligible', benefit: 'Free registration.', missing: [],
-      source_url: 'https://udyamregistration.gov.in/' }],
+    schemes: sampleSchemes(STAGING_ACTIVITY),
   };
   await db.collection('companies').replaceOne({ _id: STAGING_CID }, company, { upsert: true });
   await db.collection('leads').updateOne({ company_id: STAGING_CID }, {
     $set: { stage: 'shortlisted', holdout: false, eligible: true, eligibility_reasons: [], cohort: company.cohort, needs,
-      shortlist: { month, rank: 1 }, score: { fit: 90, components: [], version: 'staging' }, updated_at: now },
+      shortlist: { month, rank: 1 }, score: { fit: 90, components: [], version: 'staging', theme: { id: 'T02', name: 'SaaS, IT & Cloud', innovation: 60, evidence: [] } }, updated_at: now },
     $setOnInsert: { company_id: STAGING_CID, created_at: now },
   }, { upsert: true });
   // today's caps with the warm-up over, so the staging email is not held until the real warm-up ends

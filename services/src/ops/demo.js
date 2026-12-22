@@ -18,6 +18,7 @@ import { heldOut } from '../admin/labels.js';
 import { decideSignal } from '../admin/signals.js';
 import { aiCheckPairs } from '../admin/ai_check.js';
 import { LlmGateway } from '../outreach/llm.js';
+import { sampleSchemes } from '../util/sample_schemes.js';
 
 /**
  * A demonstration database (`lead-engine demo:seed`, then `demo:serve`): fictional companies in a
@@ -56,14 +57,14 @@ const FIRST = ['Gomti', 'Awadh', 'Sangam', 'Kashi', 'Doab', 'Tarai', 'Bundel', '
   'Naimish', 'Shravasti', 'Kalpi', 'Hastin', 'Ayodhya Path', 'Mathura Road', 'Chunar', 'Sarnath', 'Dudhwa', 'Kannauj', 'Firozabad Glassline', 'Moradabad Brass',
   'Bhadohi Loom', 'Khurja Clay', 'Saharan', 'Meerut Sports', 'Aligarh Lock', 'Agra Marble', 'Noida Byte', 'Hapur Grain', 'Etawah', 'Basti'];
 const LINES = [
-  { nic: '62099', theme: 'SaaS, IT & Cloud', word: 'TECHNOLOGIES', sector: 'Software & IT services' },
-  { nic: '10799', theme: 'Food processing', word: 'FOODS', sector: 'Food products' },
-  { nic: '13999', theme: 'Textiles & handicrafts', word: 'CRAFTS', sector: 'Textiles' },
-  { nic: '01119', theme: 'Agritech', word: 'AGRITECH', sector: 'Agriculture' },
-  { nic: '86900', theme: 'Healthcare', word: 'HEALTHCARE', sector: 'Health' },
-  { nic: '85499', theme: 'Education', word: 'LEARNING', sector: 'Education' },
-  { nic: '25999', theme: 'Manufacturing', word: 'INDUSTRIES', sector: 'Fabricated metal products' },
-  { nic: '49231', theme: 'Logistics', word: 'LOGISTICS', sector: 'Land transport' },
+  { nic: '62099', innovation: 60, theme: 'SaaS, IT & Cloud', word: 'TECHNOLOGIES', sector: 'Software & IT services' },
+  { nic: '10799', innovation: 25, theme: 'Food processing', word: 'FOODS', sector: 'Food products' },
+  { nic: '13999', innovation: 25, theme: 'Textiles & handicrafts', word: 'CRAFTS', sector: 'Textiles' },
+  { nic: '01119', innovation: 50, theme: 'Agritech', word: 'AGRITECH', sector: 'Agriculture' },
+  { nic: '86900', innovation: 35, theme: 'Healthcare', word: 'HEALTHCARE', sector: 'Health' },
+  { nic: '85499', innovation: 30, theme: 'Education', word: 'LEARNING', sector: 'Education' },
+  { nic: '25999', innovation: 25, theme: 'Manufacturing', word: 'INDUSTRIES', sector: 'Fabricated metal products' },
+  { nic: '49231', innovation: 25, theme: 'Logistics', word: 'LOGISTICS', sector: 'Land transport' },
 ];
 const DISTRICTS = ['Lucknow', 'Kanpur Nagar', 'Gautam Buddha Nagar', 'Ghaziabad', 'Varanasi', 'Prayagraj', 'Agra', 'Meerut', 'Gorakhpur', 'Bareilly'];
 const FOUNDERS = [['Aarav', 'Mishra'], ['Ishita', 'Rastogi'], ['Kabir', 'Tripathi'], ['Meera', 'Saxena'], ['Vihaan', 'Pandey'], ['Ananya', 'Shukla']];
@@ -94,7 +95,7 @@ function companyDoc(c, now) {
     schema_version: 2, former_names: [],
     attrs: {
       incorporation_date: attr(c.incorporated), company_type: attr('Private Limited Company'), class: attr('Private'),
-      registered_district: attr(c.district, 'infyner'), registrar: attr('ROC Uttar Pradesh'), sector: attr(c.line.sector), activity_code: attr(c.line.nic.slice(0, 2)),
+      registered_district: attr(c.district, 'infyner'), registrar: attr('ROC Uttar Pradesh'), sector: attr(c.line.sector), nic_code: attr(c.line.nic), nic_division: attr(c.line.nic.slice(0, 2)),
       ...(c.email ? { registered_email: attr(c.email, 'infyner') } : {}),
     },
   };
@@ -114,12 +115,8 @@ function needsFor(c, now) {
       { id: 'inc_20a', title: 'File the declaration for commencement of business', form: 'INC-20A', due: due(180), status: status(due(180)),
         law: 'Companies Act 2013 s.10A', source_url: 'https://www.mca.gov.in/' },
     ],
-    schemes: [
-      { scheme_id: 'udyam_registration', name: 'Udyam (MSME) registration', verdict: 'eligible', benefit: 'Free registration; access to MSME schemes.', missing: [],
-        source_url: 'https://udyamregistration.gov.in/' },
-      { scheme_id: 'startup_india', name: 'Startup India recognition', verdict: c.i % 3 === 0 ? 'eligible' : 'check_required', benefit: 'Tax and compliance benefits.',
-        missing: c.i % 3 === 0 ? [] : ['innovation statement'], source_url: 'https://www.startupindia.gov.in/' },
-    ],
+    // the real catalogue, as the rules would give it to a company in this line of business
+    schemes: sampleSchemes(c.line.nic, c.i % 3 === 0 ? { udyam_registration: 'eligible' } : {}),
   };
 }
 
@@ -128,7 +125,7 @@ function leadDoc(c, now, { month, rank, holdout }) {
   return {
     company_id: c.cin, stage: shortlisted && !holdout ? 'shortlisted' : 'discovered', holdout: Boolean(holdout), eligible: true, eligibility_reasons: [],
     cohort: c.cohort, needs: needsFor(c, now), shortlist: shortlisted ? { month, rank, fit: c.fit, as_of: now } : null,
-    score: { fit: c.fit, version: 'fit-v1', theme: { name: c.line.theme }, components: [
+    score: { fit: c.fit, version: 'fit-v1', theme: { name: c.line.theme, innovation: c.line.innovation, evidence: [] }, components: [
       { key: 'recency', points: 30, reason: `incorporated ${c.incorporated}` }, { key: 'sector', points: Math.round(c.fit / 4), reason: c.line.theme },
       { key: 'contact', points: c.email ? 15 : 0, reason: c.email ? 'a company email in the register' : 'no company email' }] },
     created_at: now, updated_at: now,
@@ -351,7 +348,7 @@ export async function seedDemo(db, { cfg, log = () => {}, now: realNow = new Dat
   const decide = (m, decision, note) => decideApproval(db, { id: String(m._id), decision, user: reviewer, note, cfg: o.cfg, org: o.org, queue: o.queue, clock });
   const drafts = await db.collection('messages').find({ status: 'awaiting_approval' }).sort({ created_at: 1, _id: 1 }).toArray();
   const toApprove = drafts.slice(0, 9);
-  for (const m of toApprove) await decide(m, 'approve', 'checked the deadlines');
+  for (const m of toApprove) await decide(m, 'approve', 'checked the business and the schemes');
   if (drafts[9]) await decide(drafts[9], 'reject', 'the company already has a CA (told us by phone)');
   await drain(o, JOB_SEND);
   const sent = await db.collection('messages').find({ status: 'sent' }).sort({ 'send.at': 1, _id: 1 }).toArray();

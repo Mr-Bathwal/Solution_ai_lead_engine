@@ -20,6 +20,7 @@ import { buildOutreach } from '../src/outreach/index.js';
 import { JOB_REMINDER } from '../src/outreach/reminders.js';
 import { JOB_DRAFT, JOB_SEND, planOutreach } from '../src/outreach/sequence.js';
 import { erase } from '../src/privacy/erase.js';
+import { sampleSchemes } from '../src/util/sample_schemes.js';
 
 /**
  * Nothing is lost and nothing is misread: replies in the shapes real mail programs give them, delivery
@@ -79,7 +80,7 @@ beforeEach(async () => {
     first_seen_at: new Date('2026-11-01T00:00:00Z'), updated_at: new Date('2026-11-01T00:00:00Z'), schema_version: 2, former_names: [],
     attrs: { incorporation_date: attr('2026-10-14'), company_type: attr('Private Limited Company'), registered_email: attr('info@vezras.in', 'infyner') } });
   await db.collection('leads').insertOne({ company_id: CID, stage: 'shortlisted', holdout: false, eligible: true, cohort: '2026-10', shortlist: { month: '2026-11', rank: 1 },
-    needs: { rules_confirmed: true, rules_version: 't', schemes: [], deadlines: [{ id: 'inc_20a', title: 'File the declaration for commencement of business', form: 'INC-20A', due: '2027-03-12', status: 'upcoming' }] },
+    needs: { rules_confirmed: true, rules_version: 't', schemes: sampleSchemes('62099'), deadlines: [{ id: 'inc_20a', title: 'File the declaration for commencement of business', form: 'INC-20A', due: '2027-03-12', status: 'upcoming' }] },
     created_at: new Date('2026-11-01T00:00:00Z'), updated_at: new Date('2026-11-01T00:00:00Z') });
 });
 

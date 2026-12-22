@@ -1,4 +1,5 @@
 import { WAIT_CODES } from './budget.js';
+import { withdrawnOffers } from './match.js';
 import { approvedHash } from './messages.js';
 
 /**
@@ -6,7 +7,7 @@ import { approvedHash } from './messages.js';
  * after every AI step, so nothing can go around them. In order:
  *
  *   1. the message is approved, and its text is exactly what the person approved;
- *   2. it has not expired, and no date it calls upcoming has passed since it was drafted;
+ *   2. it has not expired, and every scheme it offers may still be offered to this company;
  *   3. the rules behind its facts are confirmed by a CA (design 7.4);
  *   4. the recipient has a legal basis this channel accepts (config/outreach.json recipient);
  *   5. the sending mailbox is configured, and today is a sending day;
@@ -92,12 +93,12 @@ export class ComplianceGate {
       return stop('approval_stale', 'the text changed after it was approved');
     }
     if (!(message.expires_at > now)) return stop('expired', 'the message is too old to send; its facts may have changed');
-    const today = istParts(now).day;
-    const passed = (message.evidence.pack.deadlines ?? []).filter((d) => d.status === 'upcoming' && d.due < today);
-    if (passed.length) return stop('stale_facts', `it calls ${passed.map((d) => d.title).join(', ')} upcoming, but the date has passed`);
     if (!message.evidence.pack.rules?.confirmed || lead?.needs?.rules_confirmed !== true) {
       return wait('rules_unconfirmed', "the deadline and scheme rules are not yet confirmed by a CA", waitUntil('rules', now, this.caps, sendDays, this.budget));
     }
+    // a scheme that closed, or was ruled out for the company, after the email was approved
+    const gone = withdrawnOffers(message.evidence.pack, lead, this.cfg.offers, istParts(now).day);
+    if (gone.length) return stop('stale_facts', `it offers ${gone.map((s) => s.name).join(', ')}, which can no longer be offered to this company`);
     // UP only: a company's CIN carries the state it was registered in, whatever its record says
     const cin = /^[LU]\d{5}([A-Z]{2})\d{4}[A-Z]{3}\d{6}$/.exec(String(message.company_id ?? ''));
     if (cin && cin[1] !== 'UP') return stop('not_up', `the company's CIN was issued in ${cin[1]}, not Uttar Pradesh`);

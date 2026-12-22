@@ -6,6 +6,18 @@ What changed for the people who use or run the engine. The commits have the deta
 
 A review of the whole codebase, start to end. The most important corrections:
 
+**The emails**
+- An email is now about the founder's business: what it does, the one or two government schemes that suit it,
+  what they bring, and what we would do. It no longer lists filing dates; those are on the company's page.
+- The engine works out the business from the registered activity (and the company's own website, once the AI
+  gateway is on), then matches it with a catalogue of 13 schemes. When it is unsure, the email says so.
+- The quality check has 35 rules for a first email: among the new ones, no scheme that was not matched, no
+  promise, and exactly one question. An email whose scheme closes after approval is stopped.
+- A reply that is just "yes" (or "haan", "हाँ") is read as interest.
+- Seven more schemes have rules. All must be checked again by 31 March 2027, or no email goes out.
+- Admin shows what the engine understood of each business and what it would offer. The company page shows the
+  schemes that suit it first.
+
 **Reaching people**
 - An email is neither lost nor sent twice when the worker stops half-way.
 - A founder's reply that the mail server puts in Spam is read like any other, so nobody has to look for it

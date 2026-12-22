@@ -35,11 +35,10 @@
   "_shortlist_carry_months": "A company shortlisted this many months ago and never written to (the warm-up, the CA's sign-off, an address shared with another company, nobody approved in time) still gets its first email.",
   "send_days_ist": ["Mon", "Tue", "Wed", "Thu", "Fri"],
   "evidence": {
-    "_comment": "What a message may mention. Only firm obligations (never conditional or ongoing ones), upcoming within deadline_window_days or due within the last past_window_days, and schemes whose verdict is eligible or check_required.",
-    "deadline_window_days": 120,
-    "past_window_days": 45,
-    "max_deadlines": 3,
-    "max_schemes": 2
+    "_comment": "What a message may offer: schemes whose verdict is eligible or check_required and that suit the company's line of business (config/business.json, config/offers.json). A first email names the best first_email_schemes; a follow-up and later messages may add the next ones, no further down the list than max_schemes. No message lists filing dates: the company page does, with those due within the last past_window_days still shown.",
+    "first_email_schemes": 2,
+    "max_schemes": 4,
+    "past_window_days": 45
   },
   "recipient": {
     "_comment": "Who a first email may go to. A company's registered email is published under the Companies Act (MCA master data); an address on the company's own website is published by the company. Anything else needs consent.",
@@ -53,9 +52,10 @@
   },
   "quality": {
     "subject_max_chars": 90,
-    "_body_max_words_comment": "Per kind, and per language where Hindi needs more words for the same text (postpositions are words of their own). Raised in Phase 4 from 230 for a first email: a full evidence pack (three dates, two schemes) makes the reviewed template 237 words in English and 260 in Hindi, which the old limit sent to the failed pile.",
-    "body_max_words": {"first_touch": {"en": 250, "hi": 285}, "follow_up": {"en": 120, "hi": 140}, "new_need": {"en": 170, "hi": 195}},
+    "_body_max_words_comment": "Per kind, and per language where Hindi needs more words for the same text (postpositions are words of their own). Set in December 2026 just above the longest email the reviewed templates write for any of 12,706 real companies (220 words in English, 252 in Hindi for a first email, about a third of it the signature and the paragraph saying why the founder is getting it).",
+    "body_max_words": {"first_touch": {"en": 230, "hi": 262}, "follow_up": {"en": 135, "hi": 152}, "new_need": {"en": 162, "hi": 190}},
     "max_exclamation_marks": 1,
+    "max_dates": 1,
     "banned_phrases": [
       "guarantee", "guaranteed", "100%", "risk-free", "act now", "last chance", "urgent", "immediately",
       "final notice", "legal action", "you will be fined", "penalty notice", "government approved",

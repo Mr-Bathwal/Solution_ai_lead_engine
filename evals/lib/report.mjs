@@ -62,9 +62,9 @@ export function buildFindings(r) {
   const q = r.qc?.mutations;
   if (q) {
     const missedRows = Object.entries(q.by_mutation).filter(([, v]) => v.applied && v.caught < v.applied);
-    const factual = missedRows.filter(([id]) => /^(date|section|form|amount)\./.test(id));
+    const factual = missedRows.filter(([id]) => /^(date|section|form|amount|business|scheme|promise)\./.test(id));
     const sumd = r.drafts?.summary;
-    const templateFactErrors = sumd ? ['facts.dates_in_pack', 'facts.dates_attributed', 'facts.forms_in_pack', 'facts.sections_in_pack', 'facts.rupees_in_pack']
+    const templateFactErrors = sumd ? ['facts.dates_in_pack', 'facts.forms_in_pack', 'facts.sections_in_pack', 'facts.rupees_in_pack']
       .reduce((n, k) => n + (sumd.by_check[k].total - sumd.by_check[k].passed), 0) : null;
     if (factual.length) {
       add(2, 'The quality check misses wrong facts whose digits appear elsewhere in the evidence pack',
@@ -72,7 +72,7 @@ export function buildFindings(r) {
         factual.map(([id, v]) => `${id} (${v.name}): caught ${v.caught}/${v.applied}`),
         `facts.numbers checks each number in a draft against the set of every digit string in the pack, without context, and facts.forms accepts any form that is a substring of the pack\'s text. So "₹13 lakh" passes when a date in the pack is the 13th, two deadlines\' dates can be swapped, "INC-20A" can become "INC-20" and "s.10A" "s.10B". ${templateFactErrors === 0 ? 'The templates make none of these mistakes (Eval 1: no factual error in any draft), but the AI drafter could,' : `Eval 1 found ${templateFactErrors} factual error(s) in the templates' own drafts, and the AI drafter could add more,`} and once approval.mode becomes "sample" (HANDOVER, design 7.5) 80% of drafts that pass this check are sent without a person reading them.`);
     }
-    const words = missedRows.filter(([id]) => /^(tone\.|link\.extra_bare|person\.|company\.|phone\.|email\.)/.test(id));
+    const words = missedRows.filter(([id]) => /^(tone\.|question\.|link\.extra_bare|person\.|company\.|phone\.|email\.)/.test(id));
     if (words.length) {
       add(3, `The quality check misses ${list(words.map(([, v]) => v.name), 10)}`,
         [cite('services/src/outreach/qc.js', 'const MISSED_RX'), cite('services/src/outreach/qc.js', 'const URL_RX'), cite('config/outreach.json', '"banned_phrases"')],
@@ -91,9 +91,9 @@ export function buildFindings(r) {
     const len = [...fails('length.subject'), ...fails('length.body')];
     if (len.length) {
       add(4, 'Long company names make the reviewed templates fail their own length limits',
-        [cite('services/src/outreach/templates.js', 'firstSubject: (p) =>'), cite('services/src/outreach/templates.js', 'followSubject:'), cite('config/outreach.json', '"subject_max_chars"')],
+        [cite('services/src/outreach/templates.js', 'const subjectWith'), cite('config/outreach.json', '"subject_max_chars"')],
         [...new Set(len.map((x) => `${x.id}: ${x.failed.filter((c) => c.id.startsWith('length')).map((c) => c.detail).join('; ')}`))],
-        'The first subject is "<name>: your next filing dates" and a follow-up adds "Re: ", so a name over 66 characters (62 for a follow-up) breaks the 90-character limit, and a long name repeated in a full pack pushes the body past 250 words. Such a draft is stored as qc_failed: a person must shorten it by hand before it can be approved, every time, and under sample approval it never goes by the engine\'s route. MCA allows names this long; the templates could shorten the subject instead (for example without "Private Limited").');
+        'The subject is the name and the first offer, and a follow-up adds "Re: "; the templates shorten a long name to stay within 90 characters, and the body\'s limits were set from 12,706 real companies. Such a draft is stored as qc_failed: a person must shorten it by hand before it can be approved, every time, and under sample approval it never goes by the engine\'s route. MCA allows names this long; the templates could shorten the subject instead (for example without "Private Limited").');
     }
     const links = fails('links.no_other_links');
     if (links.length) {
@@ -107,12 +107,12 @@ export function buildFindings(r) {
     if (why.length) {
       const kinds = [...new Set(why.map((x) => x.id.split('/')[1]))];
       add(4, `${kinds.join(' and ')} emails do not say why the founder is getting them`,
-        [cite('services/src/outreach/templates.js', 'followStop:')],
+        [cite('services/src/outreach/templates.js', 'followWhy:')],
         [`${why.length} drafts: ${list(why.map((x) => x.id))}`],
         'First and new-need emails end with where the address came from (the MCA register or the company\'s own website); follow-ups end with the unsubscribe link only. A founder who sees only the follow-up (the first went to spam) is never told the source, which matters most for a website address, the basis the lawyer has not yet approved.');
     }
-    const factualFails = ['facts.dates_in_pack', 'facts.dates_attributed', 'facts.forms_in_pack', 'facts.sections_in_pack', 'facts.rupees_in_pack', 'company.name_right',
-      'company.no_other_company', 'privacy.no_person', 'opt_out.words', 'lawful.no_conditional_obligation', 'lawful.no_threat_or_urgency', 'links.one_page_link', 'links.one_unsubscribe_link']
+    const factualFails = ['facts.dates_in_pack', 'facts.forms_in_pack', 'facts.sections_in_pack', 'facts.rupees_in_pack', 'company.name_right',
+      'about.business_right', 'about.schemes_open', 'about.no_closed_scheme', 'about.no_filing_dates', 'lawful.no_promise', 'company.no_other_company', 'privacy.no_person', 'opt_out.words', 'lawful.no_conditional_obligation', 'lawful.no_threat_or_urgency', 'links.one_page_link', 'links.one_unsubscribe_link']
       .flatMap((id) => fails(id).map((x) => `${x.id}: ${id}`));
     if (factualFails.length) add(1, 'Template drafts state facts or details the evidence pack does not support', ['services/src/outreach/templates.js'], factualFails, 'A wrong date, form, section or amount in an email to a founder is the failure the whole design is built to prevent.');
   }
@@ -179,7 +179,7 @@ export function scorecard(r) {
   const rows = [];
   const d = r.drafts?.summary;
   if (d) {
-    const facts = ['facts.dates_in_pack', 'facts.dates_attributed', 'facts.forms_in_pack', 'facts.sections_in_pack', 'facts.rupees_in_pack'];
+    const facts = ['facts.dates_in_pack', 'facts.forms_in_pack', 'facts.sections_in_pack', 'facts.rupees_in_pack'];
     const ok = facts.every((k) => d.by_check[k].passed === d.by_check[k].total);
     const noLink = (r.drafts.failing ?? []).filter((x) => x.failed.every((c) => c.id === 'links.no_other_links')).length;
     rows.push(['1. Draft factuality and lawfulness', `${d.drafts} drafts from ${d.coverage.companies} companies: facts ${ok ? '100%' : 'NOT 100%'} from the pack; every check passed by ${d.all_checks_passed}/${d.drafts} (${d.all_checks_passed + noLink}/${d.drafts} if the signature's website link is allowed)`]);
@@ -217,7 +217,7 @@ export function markdown(r, findings, meta) {
 
   const d = r.drafts?.summary;
   if (d) {
-    push('## 1. Draft factuality and lawfulness', '', `${d.drafts} drafts written by the engine (the reviewed templates, as in production until the LLM gateway has a key) for ${d.coverage.companies} fictional companies: ${Object.entries(d.coverage.by_kind).map(([k, v]) => `${v} ${k}`).join(', ')}; ${Object.entries(d.coverage.by_language).map(([k, v]) => `${v} in ${k === 'hi' ? 'Hindi' : 'English'}`).join(', ')}; ${Object.entries(d.coverage.by_basis).map(([k, v]) => `${v} to ${k === 'published_by_company' ? 'a website address' : 'a registered address'}`).join(', ')}; ${d.coverage.with_schemes} with schemes; ${d.coverage.llp} LLP drafts; ${d.coverage.was_due_lines} with a "was due" line. Graded by this suite's own checker, not the engine's.`, '');
+    push('## 1. Draft factuality and lawfulness', '', `${d.drafts} drafts written by the engine (the reviewed templates, as in production until the LLM gateway has a key) for ${d.coverage.companies} fictional companies: ${Object.entries(d.coverage.by_kind).map(([k, v]) => `${v} ${k}`).join(', ')}; ${Object.entries(d.coverage.by_language).map(([k, v]) => `${v} in ${k === 'hi' ? 'Hindi' : 'English'}`).join(', ')}; ${Object.entries(d.coverage.by_basis).map(([k, v]) => `${v} to ${k === 'published_by_company' ? 'a website address' : 'a registered address'}`).join(', ')}; ${d.coverage.llp} LLP drafts; ${Object.keys(d.coverage.by_line_of_business).length} groups of business and ${Object.keys(d.coverage.schemes_offered).length} different schemes. Graded by this suite's own checker, not the engine's.`, '');
     push(table(['Check', 'Passed', 'Rate'], Object.entries(d.by_check).map(([k, v]) => [k, `${v.passed}/${v.total}`, pct(v.passed, v.total)])), '');
     const byCheck = {};
     for (const x of r.drafts.failing) for (const c of x.failed) (byCheck[c.id] ??= []).push(`${x.id}${c.detail && c.id !== 'links.no_other_links' ? ` (${c.detail})` : ''}`);

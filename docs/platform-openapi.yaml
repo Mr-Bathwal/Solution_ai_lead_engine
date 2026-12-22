@@ -703,6 +703,7 @@ components:
         startinup_listed: { type: [boolean, "null"], description: "true, or null: the engine has not seen it there, which is not a no" }
         incubated: { type: [boolean, "null"], description: "true, or null when not known" }
         dpiit_recognised: { type: [boolean, "null"], description: null means unknown }
+        activity_code: { type: [string, "null"], pattern: "^\\d{2,5}$", description: "the registered activity (NIC), as many digits as the engine holds", examples: ["62011"] }
     Verdict:
       type: object
       required: [scheme_id, name, verdict]
@@ -1066,6 +1067,28 @@ components:
             schema_version: {type: integer}
             former_names: {type: array}
             attrs: {type: object}
+        fits:
+          description: What the business is and what an email would offer it today, best first. Absent for a company without needs.
+          type: object
+          properties:
+            business:
+              type: object
+              properties:
+                group: {type: string, description: a group of config/business.json}
+                text: {type: [object, 'null'], description: "the line of business in reviewed words, {en, hi}; null when it is not known"}
+                confidence: {enum: [good, doubtful, unknown]}
+                why: {type: array, items: {type: string}}
+            offers:
+              type: array
+              items:
+                type: object
+                properties:
+                  scheme_id: {type: string}
+                  title: {type: string}
+                  what: {type: string}
+                  verdict: {enum: [eligible, check_required]}
+                  fit: {type: integer, minimum: 0, maximum: 100}
+                  first_email: {type: boolean, description: whether the first email names it}
         lead:
           type: object
           properties:

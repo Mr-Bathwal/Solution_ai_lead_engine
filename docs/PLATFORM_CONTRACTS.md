@@ -27,7 +27,8 @@ Content-Type: application/json
     "stage": "Prototype",              from the startup portals, may be null
     "startinup_listed": false,
     "incubated": false,
-    "dpiit_recognised": null           null means unknown
+    "dpiit_recognised": null,          null means unknown
+    "activity_code": "62011"           the registered activity (NIC), 2 to 5 digits; may be null
   }
 }
 ```
@@ -67,7 +68,7 @@ The engine serves its own Admin pages today (`node services/src/cli.js admin`): 
 |---|---|
 | `GET /api/pipeline?month=YYYY-MM` | Funnel counts, holdout size, cohorts, sector themes, districts, the month's shortlist, latest runs, cap usage, rules status |
 | `GET /api/companies?q=&stage=&cohort=&page=` | A page of companies with stage and fit |
-| `GET /api/companies/{id}` | One company, by CIN or LLPIN: every fact with its source and date, fit score explained, deadline calendar, scheme verdicts, portal entries, timeline. Personal data is hidden. |
+| `GET /api/companies/{id}` | One company, by CIN or LLPIN: every fact with its source and date, fit score explained, what its business is and what we could offer it (`fits`), deadline calendar, scheme verdicts, portal entries, timeline. Personal data is hidden. |
 | `GET /api/companies/{id}?personal=1` | The same with directors' names and portal team members. Admin role only, and logged. |
 | `GET /api/review` | Portal startups the matcher was not sure about, with candidates. Team members are given as a count only. |
 | `POST /api/review` | `{"entity": "UPLC_...", "company": "CIN", "decision": "same" or "different" or "unsure", "note": "..."}`. Reviewer role or higher; logged. |

@@ -8,6 +8,7 @@ import { decideApproval, resolveUnknown } from '../src/admin/approvals.js';
 import { callsList } from '../src/admin/inbox.js';
 import { receiveEvents, signBody } from '../src/attribution/events.js';
 import { loadConfig } from '../src/config.js';
+import { sampleSchemes } from '../src/util/sample_schemes.js';
 import { DeferError } from '../src/jobs/worker.js';
 import { rehearsal, buildOutreach } from '../src/outreach/index.js';
 import { LlmGateway } from '../src/outreach/llm.js';
@@ -49,7 +50,7 @@ const company = (n, email = `info@vezras${n}.in`) => ({
   attrs: { incorporation_date: attr('2026-10-14'), company_type: attr('Private Limited Company'), registered_email: attr(email, 'infyner') } });
 const INC20A = { id: 'inc_20a', title: 'File the declaration for commencement of business', form: 'INC-20A', due: '2027-03-12', status: 'upcoming', law: 'Companies Act 2013 s.10A' };
 const lead = (n, over = {}) => ({ company_id: cid(n), stage: 'shortlisted', holdout: false, eligible: true, cohort: '2026-10', shortlist: { month: '2026-11', rank: n },
-  needs: { rules_confirmed: true, rules_version: 't', deadlines: [INC20A], schemes: [] }, created_at: new Date('2026-11-01T00:00:00Z'), updated_at: new Date('2026-11-01T00:00:00Z'), ...over });
+  needs: { rules_confirmed: true, rules_version: 't', deadlines: [INC20A], schemes: sampleSchemes('62099') }, created_at: new Date('2026-11-01T00:00:00Z'), updated_at: new Date('2026-11-01T00:00:00Z'), ...over });
 
 /** A stand-in for the mail server: takes everything, remembers to whom. */
 function smtp() {
@@ -152,10 +153,10 @@ describe('the one first email', () => {
 
   test('a company skipped for a passing reason is drafted once the reason has passed', async () => {
     const { o } = setup();
-    await db.collection('leads').updateOne({ company_id: CID }, { $set: { 'needs.deadlines': [] } });
+    await db.collection('leads').updateOne({ company_id: CID }, { $set: { 'needs.schemes': [] } });
     await plan(o);
-    assert.match((await run(o, JOB_DRAFT))[0].skipped, /no firm deadline/);
-    await db.collection('leads').updateOne({ company_id: CID }, { $set: { 'needs.deadlines': [INC20A] } });
+    assert.match((await run(o, JOB_DRAFT))[0].skipped, /no scheme that suits/);
+    await db.collection('leads').updateOne({ company_id: CID }, { $set: { 'needs.schemes': sampleSchemes('62099') } });
     at('2026-11-23T06:00:00Z');
     assert.equal((await plan(o)).first_touch_queued, 1);
     assert.deepEqual((await run(o, JOB_DRAFT)).map((r) => r.status), ['awaiting_approval']);
@@ -469,7 +470,6 @@ describe('smaller rules', () => {
   test('a director who shares a name with the sender, or with a scheme, does not make every draft fail', () => {
     const { o } = setup();
     const doc = lead(1);
-    doc.needs.schemes = [{ scheme_id: 'pmvbry', name: 'PM Viksit Bharat Rozgar Yojana', verdict: 'check_required', benefit: 'Support for new jobs.', missing: [] }];
     const { pack } = buildEvidencePack(company(1), doc, o.cfg, { asOf: '2026-11-20' });
     const sender = { name: 'Gourav Kumar', title: 'Founder office' };
     const ctx = { kind: 'first_touch', language: 'en', sender, org: o.org };

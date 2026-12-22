@@ -98,11 +98,11 @@ const write = (rel, html) => {
   writeFileSync(path.join(OUT, rel, 'index.html'), html);
 };
 write('', page('SolutionAI lead engine: the demo', `<h1>SolutionAI lead engine: the demo</h1>
-<p>The engine finds every new company in Uttar Pradesh as it is registered, works out its first filing deadlines and the schemes it may qualify for, and writes to it with something useful, with consent and the law built in. This is a snapshot of its demonstration database: 36 invented companies, seeded through the engine's own code. Nothing here is real and nothing is sent anywhere.</p>
+<p>The engine finds every new company in Uttar Pradesh as it is registered, understands what its business is, matches the government schemes that may fit it, and writes to it with something useful, with consent and the law built in. This is a snapshot of its demonstration database: 36 invented companies, seeded through the engine's own code. Nothing here is real and nothing is sent anywhere.</p>
 <h2>What to look at</h2>
 <ul>
 <li>${link('/admin', 'The Admin pages')}: the pipeline, companies, the review queue, approvals of drafted emails, the inbox, calls, results, data health, exports, labels and the audit log, as an admin sees them.</li>
-<li>${link(args.page, "A company's own page")}, the link a founder gets: the company's next filing dates, with the law behind each, and the schemes it may qualify for. ${link(`${args.page}/claim`, 'The claim form')} records each consent with its exact wording.</li>
+<li>${link(args.page, "A company's own page")}, the link a founder gets: the schemes that may fit the company, each with its official source, and its next filing dates. ${link(`${args.page}/claim`, 'The claim form')} records each consent with its exact wording.</li>
 <li>${link(`${args.page}?lang=hi&preview=1`, 'The same page in Hindi')} (a draft until the lawyer approves it).</li>
 ${args.campaign ? `<li>${link(`/j/${args.campaign}`, 'A campus campaign page')}, where a founder finds their company by name.</li>` : ''}
 </ul>

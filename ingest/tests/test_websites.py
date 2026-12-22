@@ -6,7 +6,7 @@ import pytest
 import requests
 
 from leadengine.enrich import cache
-from leadengine.enrich.websites import MAX_SEARCH_FAILURES, Websites, contacts_in, domain_fits, page_names_company
+from leadengine.enrich.websites import MAX_SEARCH_FAILURES, Websites, about_in, contacts_in, domain_fits, page_names_company
 from leadengine.net.fetcher import BudgetExhausted, Disallowed, FetchResult, Unreachable
 
 NOW = datetime(2026, 11, 16, 6, 0, tzinfo=timezone.utc)
@@ -242,3 +242,22 @@ def test_a_used_up_request_budget_leaves_the_rest_for_tomorrow(db):
 
     stats = Websites(db, None, CAPS, fetcher=Spent({}), search=None, log=lambda *_: None, clock=lambda: NOW).run(MONTH)
     assert stats["contacts_stopped_budget"] == 1 and db.enrichment_cache.count_documents({}) == 0
+
+
+ABOUT = ("<html><head><title>Gomti Agro Foods | Millet mixes from Lucknow</title><meta name='description' content='Ready-to-cook millet mixes and spice blends. "
+         "Call 98765 43210 or write to rahul.verma@gomtiagro.in'></head><body><h1>Gomti Agro Foods Pvt Ltd</h1></body></html>")
+
+
+def test_what_a_site_says_the_company_does_is_kept_without_addresses_or_numbers(db):
+    about = about_in(ABOUT)
+    assert "Ready-to-cook millet mixes and spice blends" in about and about.startswith("Gomti Agro Foods | Millet mixes from Lucknow")
+    assert "98765" not in about and "rahul.verma" not in about
+    assert about_in("<title>Home</title>") is None, "next to nothing is nothing"
+    assert len(about_in(f"<title>{'Millet mixes ' * 200}</title>")) <= 600
+
+    _company(db, GOMTI, "GOMTI AGRO FOODS PRIVATE LIMITED", website={"value": "https://gomtiagro.in", "source": "web_discovery", "seen_at": NOW})
+    db.companies.update_one({"_id": GOMTI}, {"$set": {"ids.domain": "gomtiagro.in"}})
+    fetcher = Fetcher({"https://gomtiagro.in/": (200, ABOUT)})
+    stats = Websites(db, None, CAPS, fetcher=fetcher, search=None, log=lambda *_: None, clock=lambda: NOW).run(MONTH)
+    kept = db.companies.find_one({"_id": GOMTI})["attrs"]["website_about"]
+    assert kept["value"] == about and kept["ref"] == {"domain": "gomtiagro.in"} and stats["about_found"] == 1

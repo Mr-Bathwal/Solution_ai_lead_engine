@@ -38,7 +38,10 @@ const linkFor = (t) => (url, text) => {
   return href ? html`<a href="${href}" rel="noreferrer noopener" target="_blank">${text}<span class="skip">${t.new_tab}</span></a>` : html`${text}`;
 };
 
-/** The company page. `view`: { company: { name, id, kind, legal_form, incorporated, district }, confirmed, deadlines, schemes }. */
+const schemeCard = (t, link) => (s) => html`<div class="scheme"><p><strong>${s.name}</strong> <span class="tag ${VERDICT_CLASS[s.verdict] ?? ''}">${t.verdict[s.verdict] ?? s.verdict}</span></p>
+${s.benefit ? html`<p class="small">${s.benefit}</p>` : ''}${s.missing?.length ? html`<p class="small muted">${t.to_check(s.missing.join(', '))}</p>` : ''}<p class="small">${link(s.source_url, t.source)}</p></div>`;
+
+/** The company page: the schemes that suit the business first, then its filing dates. `view`: { company: { name, id, kind, legal_form, incorporated, district }, confirmed, deadlines, schemes }. */
 export function companyPage(view, { org, claimUrl, lang = 'en', alt = null, preview = false }) {
   const t = TEXT[lang];
   const link = linkFor(t);
@@ -48,18 +51,19 @@ export function companyPage(view, { org, claimUrl, lang = 'en', alt = null, prev
 <h1>${c.name}</h1>
 <p class="muted">${facts.join(' · ')}</p>
 ${view.confirmed ? html`
+${view.schemes_confirmed === false ? '' : html`<section class="card" aria-labelledby="schemes"><h2 id="schemes">${t.schemes_title(c.name)}</h2>
+${!view.schemes.length ? html`<p class="muted">${t.no_schemes}</p>` : view.schemes.some((s) => s.fits)
+    ? html`${view.schemes.filter((s) => s.fits).map(schemeCard(t, link))}
+${view.schemes.some((s) => !s.fits) ? html`<details><summary>${t.other_schemes(view.schemes.filter((s) => !s.fits).length)}</summary>${view.schemes.filter((s) => !s.fits).map(schemeCard(t, link))}</details>` : ''}`
+    : view.schemes.map(schemeCard(t, link))}
+</section>`}
 <section class="card" aria-labelledby="dates"><h2 id="dates">${t.dates_title}</h2>
 ${view.deadlines.length ? html`<ul class="dates">${view.deadlines.map((d) => html`<li><div><strong>${d.title}</strong>${d.form ? html` <span class="tag">${d.form}</span>` : ''}
 <div class="small muted">${d.law ? link(d.source_url, d.law) : ''}</div>${d.note ? html`<div class="small muted">${d.note}</div>` : ''}</div>
 <div class="when${d.past ? ' past' : ''}">${t.due(d.past, t.date(d.due))}</div></li>`)}</ul>
 <p class="small muted">${t.dates_note}</p>`
     : html`<p class="muted">${t.no_dates}</p>`}
-</section>
-${view.schemes_confirmed === false ? '' : html`<section class="card" aria-labelledby="schemes"><h2 id="schemes">${t.schemes_title(c.name)}</h2>
-${view.schemes.length ? view.schemes.map((s) => html`<div class="scheme"><p><strong>${s.name}</strong> <span class="tag ${VERDICT_CLASS[s.verdict] ?? ''}">${t.verdict[s.verdict] ?? s.verdict}</span></p>
-${s.benefit ? html`<p class="small">${s.benefit}</p>` : ''}${s.missing?.length ? html`<p class="small muted">${t.to_check(s.missing.join(', '))}</p>` : ''}<p class="small">${link(s.source_url, t.source)}</p></div>`)
-    : html`<p class="muted">${t.no_schemes}</p>`}
-</section>`}`
+</section>`
     : html`<section class="card"><p class="notice">${t.being_checked(c.name)}</p></section>`}
 <section class="card"><h2>${t.yours}</h2>
 <p>${t.claim_pitch(org.name, c.name)}</p>

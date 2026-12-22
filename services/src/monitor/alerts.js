@@ -137,6 +137,13 @@ export async function checks(db, { caps, cfg, secret, clock = () => new Date(), 
       && !(await db.collection('companies').countDocuments({ cohort: prevMonth }, { limit: 1 }))) {
     add(`data.mca_file.${prevMonth}`, 'data', 'warn', `no companies incorporated in ${prevMonth} yet: download MCA's monthly file and upload it on Data health, MCA file`, 0, d.mca_file_due_day_ist);
   }
+  // the schemes an email may offer, checked again by a person every few months
+  const recheck = outreachCfg?.offers?.recheck_by;
+  const left = recheck ? Math.floor((Date.parse(`${recheck}T00:00:00+05:30`) - now) / DAY) : null;
+  if (left !== null && left < 14) {
+    add('data.offers_recheck', 'data', left < 0 ? 'critical' : 'warn', left < 0 ? `the schemes in config/offers.json were to be checked again by ${recheck}: no email is drafted or sent until they are`
+      : `the schemes in config/offers.json must be checked again by ${recheck}, or emails stop: check each against its source, then move recheck_by`, left, 14);
+  }
   const badFiles = await db.collection('ingest_runs').find({ source: 'mca_monthly', status: 'failed', 'params.via': 'inbox', started_at: { $gte: new Date(now - 7 * DAY) } })
     .sort({ started_at: -1 }).limit(3).toArray();
   for (const r of badFiles) {

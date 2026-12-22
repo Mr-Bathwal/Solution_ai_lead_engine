@@ -127,7 +127,8 @@ def assess(c: dict, as_of: date, cfg: dict, deadline_rules: dict, scheme_rules: 
                           # the portal's district, else the registered office's (from the MCA data vendor)
                           district=_attr(c, "district") or _attr(c, "registered_district"), sector=cl.theme, stage=_attr(c, "stage"),
                           startinup_listed=_known(_attr(c, "startinup_listed")),
-                          incubated=_known(_attr(c, "incubators")), women_led=_known(_attr(c, "women_led")))
+                          incubated=_known(_attr(c, "incubators")), women_led=_known(_attr(c, "women_led")),
+                          activity_code=str(_attr(c, "nic_code") or _attr(c, "nic_division") or "") or None)
     verdicts, verdict_source = schemes.verdicts_for(facts, client=client, rules=scheme_rules)
     points, parts = fit.score(fit.FitInput(
         type_code=tc, age_days=(as_of - inc).days if inc else None, innovation=cl.innovation, theme_id=cl.theme_id,

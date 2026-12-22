@@ -63,8 +63,38 @@ def test_a_public_company_is_not_offered_what_needs_startup_recognition():
     f = schemes.Facts(kind="company", type_code="PLC", incorporated=D(2026, 9, 1), as_of=D(2026, 10, 1))
     v = {x["scheme_id"]: x["verdict"] for x in schemes.evaluate(f)}
     assert {k for k, x in v.items() if x == "not_eligible"} == {
-        "dpiit_recognition", "startup_tax_holiday", "sisfs", "up_startup_recognition", "up_sustenance_allowance", "up_prototype_grant"}
+        "dpiit_recognition", "startup_tax_holiday", "sisfs", "up_startup_recognition", "up_sustenance_allowance", "up_prototype_grant",
+        "up_seed_capital", "up_patent_quality_refund", "gem_startup_relaxations"}
     assert v["udyam_registration"] != "not_eligible"
+
+
+def _verdicts(code, as_of=None):
+    f = schemes.Facts(kind="company", type_code="PTC", incorporated=D(2026, 9, 1), as_of=as_of or D(2026, 12, 22), activity_code=code)
+    return {x["scheme_id"]: x for x in schemes.evaluate(f)}
+
+
+def test_a_plant_subsidy_is_open_only_to_the_activity_it_is_for():
+    food, metal, software, unknown = (_verdicts(c) for c in ("10712", "25990", "62011", None))
+    assert [v["up_food_processing_subsidy"]["verdict"] for v in (food, metal, software, unknown)] == [
+        "check_required", "not_eligible", "not_eligible", "check_required"]
+    assert [v["up_msme_capital_subsidy"]["verdict"] for v in (metal, software, unknown)] == ["check_required", "not_eligible", "check_required"]
+    late = _verdicts("10712", as_of=D(2027, 9, 1))["up_food_processing_subsidy"]
+    assert late["missing"] == ["whether the policy is still in force"], "after its last year the policy itself must be checked"
+
+
+def test_a_trader_is_told_what_udyam_brings_a_trader():
+    trader, maker = _verdicts("46900")["udyam_registration"], _verdicts("25990")["udyam_registration"]
+    assert "priority-sector" in trader["benefit"] and trader["benefit"] != maker["benefit"]
+    assert "45-day" in trader["reason"], "the payment protection is not for traders"
+
+
+def test_the_activity_comes_from_the_company_and_goes_to_the_platform():
+    c = _company("U10712UP2026PTC100001", "2026-09-10")
+    c["attrs"]["nic_code"] = {"value": "10712", "source": "mca_monthly"}
+    a = leads.assess(c, D(2026, 12, 22), leads.fit.load_config(), deadlines.load_rules(), schemes.load_rules())
+    got = {s["scheme_id"]: s["verdict"] for s in a["needs"]["schemes"]}
+    assert (got["up_food_processing_subsidy"], got["up_msme_capital_subsidy"]) == ("check_required", "check_required")
+    assert schemes.Facts(kind="company", type_code="PTC", incorporated=None, as_of=D(2026, 12, 22), activity_code="10712").public()["activity_code"] == "10712"
 
 
 # ---- what happens while the nightly runs ----------------------------------------------------------------
@@ -160,16 +190,18 @@ def test_unlinking_a_startup_takes_its_sites_address_away(db, raw, loaded, erase
         mail["erased_at"] = now
     db.companies.update_one({"_id": cid}, {"$set": {"attrs.website_email": mail, "attrs.contact_form": {
         "value": "https://www.vezras.in/contact", "source": "company_website", "seen_at": now}}})
+    db.companies.update_one({"_id": cid}, {"$set": {"attrs.website_about": {"value": "Vezras builds software for shops.", "source": "company_website",
+                                                                            "ref": {"domain": "vezras.in"}, "seen_at": now}}})
     db.enrichment_cache.insert_one({"_id": f"web:contacts:{cid}", "provider": "web", "op": "contacts", "key": cid, "status": "found",
                                     "result": {}, "fetched_at": now, "expires_at": now})
     build.build(db, raw, use_splink=False, **QUIET)
     kept = db.companies.find_one({"_id": cid})["attrs"]
-    assert "website_email" in kept and "contact_form" in kept, "the site is still this company's"
+    assert {"website_email", "contact_form", "website_about"} <= set(kept), "the site is still this company's"
 
     _reject(db, "UPLC_00000001", cid)
     build.build(db, raw, use_splink=False, **QUIET)
     c = db.companies.find_one({"_id": cid})
-    assert c["ids"]["domain"] is None and "contact_form" not in c["attrs"]
+    assert c["ids"]["domain"] is None and "contact_form" not in c["attrs"] and "website_about" not in c["attrs"], "another company's words are not kept"
     assert ("website_email" in c["attrs"]) == erased, "the mark that an address was erased always stays"
     assert db.enrichment_cache.find_one({"_id": f"web:contacts:{cid}"}) is None, "the right site is read once it is known"
 

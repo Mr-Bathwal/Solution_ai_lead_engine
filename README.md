@@ -31,6 +31,8 @@ config/voice.json         the call-back agent: on or off, calling hours inside T
 config/monitor.json       alert thresholds and the fixed monthly costs
 config/rules/             the deadline calendar and the provisional scheme rules, as data, each with its law and source
 config/fit.json           the fit score's weights and the eligibility rules
+config/business.json      what each activity code means, in plain English and Hindi, and its group of businesses
+config/offers.json        what we can offer to which group: schemes, our words for them, and our services
 ingest/                   Python. Collectors -> raw store -> source_records; the knowledge base (kb/),
                           enrichment (enrich/), the need engine (need/), the extraction test set and Parquet exports
 services/                 Node.js. Database set-up, job table and worker, consent ledger, suppression list,
@@ -148,12 +150,24 @@ Every call sits under a hard cap and every answer is cached.
 - a first email is drafted for each shortlisted company whose registered email is known;
 - a follow-up is drafted seven days after a first email with no reply.
 
-Each draft is written only from the company's **evidence pack**: its next firm deadlines and the schemes it may qualify for, each with its law. The **AI drafter** (the platform's LLM gateway, once it has a key) or the **reviewed templates** in English or Hindi write it.
+An email is about the founder's business, not about filing dates (those are on the company's page and in the reminders a founder asks for). It is made in four steps, each a part of its own:
 
-**A quality check** of 18 rules in code. Every date, number and form name must come from the evidence pack. Also checked:
+| Step | What it does | Where |
+|---|---|---|
+| 1. Understand the business | reads the activity the company registered (and its own website, when the AI gateway is on) and names it in reviewed words; says so when it is unsure | `business.js`, `config/business.json` |
+| 2. Match what we can offer | picks the government schemes that suit that business **and** are open to it by the rules, best first | `match.js`, `config/offers.json`, `config/rules/schemes.json` |
+| 3. Write | the business, one or two schemes and what they bring, the first step, what we would do, and one question. The **AI drafter** (the platform's LLM gateway, once it has a key) or the **reviewed templates**, in English or Hindi, write only from the **evidence pack** of steps 1 and 2 | `draft.js`, `templates.js` |
+| 4. Check | 35 automatic checks on a first email, 34 on the others | `qc.js` |
+
+**The quality check** is code, not AI, so nobody can talk it round. It holds every draft to:
+- the business in our reviewed words, the matched schemes and no other scheme;
+- "may fit", never a promise; exactly one question; no list of dates;
+- every date, number, amount and form name from the evidence pack, each amount beside its own scheme;
 - one page link and one unsubscribe link;
 - no urgency, threats or claims that a filing was missed;
 - no personal contact details.
+
+**The schemes go stale**, so `config/offers.json` carries a date by which a person must check them again (`recheck_by`). The monitor warns two weeks before it. After it, no email is drafted or sent.
 
 **A person approves every email** in the Admin approval queue, beside its evidence and checks. An edit is checked again before it can be approved.
 
@@ -182,7 +196,7 @@ It answers send, wait (without using up a retry) or stop.
 - an out-of-office changes nothing;
 - a reply ends cold outreach to the company and waits in the Admin **Inbox**, classified (interested, question, not now, opt-out, wrong address) by rules in English, Hindi and Hinglish, with the small AI model only when the rules are unsure. Only a clear opt-out or a clear wrong address acts by itself.
 
-**New-need messages**: when a deadline or scheme that no email mentioned starts to apply, one message about it, at most once and 30 days after the last.
+**New-need messages**: when a scheme that suits the business and that no email mentioned is open to the company, one message about it, at most once and 30 days after the last.
 
 **Call backs** (`services/src/voice/`):
 - A founder can tick "call me back" on the claim form, with a time of day and a language.
@@ -205,7 +219,7 @@ It answers send, wait (without using up a retry) or stop.
 **The four test sets**, re-run after any change:
 - matching, from Phase 2;
 - 200 extraction pages;
-- 7,080 broken drafts for the quality check;
+- 13,872 broken drafts for the quality check, in 41 ways, at least one for each check;
 - 161 labelled replies, plus the real ones people label in the inbox.
 
 **Parquet exports** for DuckDB, nightly, with no personal data.

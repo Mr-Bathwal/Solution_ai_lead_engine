@@ -6,6 +6,7 @@ import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { TEST_SECRET, freshDb, startMongo } from './helpers/mongod.js';
 import { loadConfig } from '../src/config.js';
+import { sampleSchemes } from '../src/util/sample_schemes.js';
 import { buildOutreach, sendingProblems } from '../src/outreach/index.js';
 import { buildEvidencePack, displayName, formatDate, recipientFor } from '../src/outreach/evidence.js';
 import { closingBlocks, templateDraft } from '../src/outreach/templates.js';
@@ -55,17 +56,12 @@ const needs = (over = {}) => ({
     { id: 'dpt_3', title: 'File the return of money received that is not a deposit', form: 'DPT-3', due: '2027-06-30', status: 'conditional', law: 'x' },
     { id: 'director_kyc', title: "Directors' KYC", form: 'DIR-3 KYC Web', due: null, status: 'advisory', law: 'y' },
   ],
-  schemes: [
-    { scheme_id: 'dpiit_recognition', name: 'DPIIT startup recognition', verdict: 'check_required', benefit: 'Turnover of at most ₹200 crore.',
-      missing: ['innovation or scalability'], source_url: 'https://www.pib.gov.in/x' },
-    { scheme_id: 'udyam_registration', name: 'Udyam (MSME) registration', verdict: 'eligible', benefit: 'Free registration.', missing: [], source_url: 'https://udyamregistration.gov.in/' },
-    { scheme_id: 'sisfs', name: 'Startup India Seed Fund Scheme', verdict: 'not_eligible', missing: [] },
-  ],
+  schemes: sampleSchemes('62099', { sisfs: 'not_eligible' }),
   ...over,
 });
 const leadDoc = (over = {}) => ({
   company_id: CID, stage: 'shortlisted', holdout: false, eligible: true, cohort: '2026-10', shortlist: { month: '2026-11', rank: 1 },
-  needs: needs(), created_at: new Date('2026-11-01T00:00:00Z'), updated_at: new Date('2026-11-01T00:00:00Z'), ...over,
+  score: { theme: { id: 'ai', name: 'AI', innovation: 60, evidence: [] } }, needs: needs(), created_at: new Date('2026-11-01T00:00:00Z'), updated_at: new Date('2026-11-01T00:00:00Z'), ...over,
 });
 
 function setup(envOver = {}, opts = {}) {
@@ -109,16 +105,18 @@ beforeEach(async () => {
 });
 
 describe('evidence pack', () => {
-  test('only firm deadlines in the window, nearest first, and schemes that may apply', () => {
+  test('what the business does and the schemes that suit it and are open to it; never a filing date', () => {
     const { cfg } = setup();
     const { pack, hash } = buildEvidencePack(company(), leadDoc(), cfg.outreach, { asOf: '2026-11-20' });
-    assert.deepEqual(pack.deadlines.map((d) => [d.id, d.status]), [['first_board_meeting', 'was_due'], ['inc_20a', 'upcoming']]);
-    assert.equal(pack.deadlines[0].form, null, 'no form named for "Minutes (no MCA form)"');
-    assert.equal(pack.deadlines[1].law, 'Companies Act 2013 s.10A', 'the law up to the first ";"');
-    assert.deepEqual(pack.schemes.map((s) => s.id), ['udyam_registration', 'dpiit_recognition'], 'eligible before check required, never not eligible');
+    assert.deepEqual([pack.business.text.en, pack.business.group, pack.business.confidence], ['software and IT services', 'software', 'good']);
+    assert.deepEqual(pack.schemes.map((s) => [s.ref, s.id, s.verdict]), [['S1', 'up_prototype_grant', 'check_required'], ['S2', 'pm_vbry_employer', 'check_required']]);
+    assert.ok(pack.schemes.every((s) => /^https:\/\//.test(s.source_url)), 'each with its official source');
+    assert.equal(pack.first_step.id, 'dpiit_recognition');
+    assert.doesNotMatch(JSON.stringify(pack), /INC-20A|board meeting|2027-03-12/, 'the filing dates the lead holds stay out of the email\'s evidence');
     assert.equal(pack.company.name, 'Vezras Technologies Private Limited');
     assert.match(hash, /^[0-9a-f]{64}$/);
-    assert.equal(buildEvidencePack(company(), leadDoc({ needs: needs({ deadlines: [], schemes: [] }) }), cfg.outreach, { asOf: '2026-11-20' }).pack, null);
+    const none = buildEvidencePack(company(), leadDoc({ needs: needs({ schemes: [] }) }), cfg.outreach, { asOf: '2026-11-20' });
+    assert.deepEqual([none.pack, none.reason], [null, 'no scheme that suits this business is open to it']);
   });
 
   test('names, dates and the recipient', () => {
@@ -144,7 +142,9 @@ describe('templates and the quality check', () => {
       const first = templateDraft(pack, { kind: 'first_touch', language, sender: { name: 'Gourav B', title: 'Founder office' }, org: o.org });
       const r1 = qualityCheck(first, pack, ctx(o, 'first_touch', language, { closing: closingBlocks(pack, { kind: 'first_touch', language, sender: { name: 'Gourav B', title: 'Founder office' }, org: o.org }) }));
       assert.equal(r1.passed, true, `${language} first: ${JSON.stringify(r1.checks.filter((c) => !c.ok))}`);
-      assert.match(first.body, /was due by 13 November 2026|13 नवंबर 2026 थी/);
+      assert.match(first.body, language === 'en' ? /registered for software and IT services\. Two government schemes may fit/ : /पंजीकृत काम है: .+। दो सरकारी योजनाएँ/);
+      assert.match(first.subject, /^Vezras Technologies: /);
+      assert.doesNotMatch(first.body, /INC-20A|\b20\d\d\b/, 'no filing and no date in a first email');
       const threaded = { ...pack, thread: { first_sent_on: '2026-11-20', first_subject: first.subject } };
       const follow = templateDraft(threaded, { kind: 'follow_up', language, sender: { name: 'Gourav B' }, org: o.org, firstSubject: first.subject, firstSentOn: '2026-11-20' });
       const r2 = qualityCheck(follow, threaded, ctx(o, 'follow_up', language, { closing: closingBlocks(threaded, { kind: 'follow_up', language, sender: { name: 'Gourav B' }, org: o.org }) }));
@@ -197,9 +197,10 @@ describe('templates and the quality check', () => {
     const { pack } = buildEvidencePack(company(), leadDoc(), o.cfg, { asOf: '2026-11-20' });
     const good = templateDraft(pack, { kind: 'first_touch', language: 'en', sender: { name: 'Gourav B' }, org: o.org });
     const failing = (draft, kind = 'first_touch', language = 'en') => qualityCheck(draft, pack, ctx(o, kind, language)).checks.filter((c) => !c.ok).map((c) => c.id);
-    assert.deepEqual(failing({ ...good, body: good.body.replace('13 November 2026', '14 November 2026') }), ['facts.dates', 'facts.dates_match_deadlines']);
+    assert.deepEqual(failing(good), []);
+    assert.ok(failing({ ...good, body: `${good.body}\nIt closes on 14 November 2026.` }).includes('facts.dates'));
     assert.ok(failing({ ...good, body: `${good.body}\nThe fee is ₹5,000.` }).includes('facts.numbers'));
-    assert.ok(failing({ ...good, body: good.body.replace('INC-20A', 'MGT-14') }).includes('facts.forms'));
+    assert.ok(failing({ ...good, body: `${good.body}\nThis needs MGT-14.` }).includes('facts.forms'));
     assert.ok(failing({ ...good, body: good.body.replace('{{unsubscribe_url}}', '') }).includes('links.unsubscribe_once'));
     assert.ok(failing({ ...good, body: `${good.body}\nSee https://bit.ly/x` }).includes('links.no_others'));
     assert.ok(failing({ ...good, body: `${good.body}\nAct now: this is urgent!` }).includes('tone.banned_phrases'));
@@ -208,7 +209,7 @@ describe('templates and the quality check', () => {
     assert.ok(failing({ ...good, subject: `Re: ${good.subject}` }).includes('subject.honest'));
     assert.ok(failing({ ...good, subject: good.subject.toUpperCase() }).includes('subject.not_shouted'));
     assert.ok(failing({ ...good, body: `${good.body}\nनमस्ते` }).includes('language'));
-    const anonymous = { subject: good.subject.replaceAll('Vezras Technologies Private Limited', 'Your company'), body: good.body.replaceAll('Vezras Technologies Private Limited', 'the company') };
+    const anonymous = { subject: good.subject.replaceAll('Vezras Technologies', 'Your company'), body: good.body.replaceAll('Vezras Technologies Private Limited', 'the company') };
     assert.ok(failing(anonymous).includes('facts.company_named'));
   });
 
@@ -234,10 +235,10 @@ describe('templates and the quality check', () => {
     assert.ok(failing(withFact('अंतिम तिथि ३१ मार्च २०२७ है।'), 'hi', hiClosing).includes('facts.dates'));
     assert.ok(failing(withFact('शुल्क ₹५,००० है।'), 'hi', hiClosing).includes('facts.amounts'));
     assert.ok(failing(withFact('कॉल करें ९८७६५ ४३२१०'), 'hi', hiClosing).includes('privacy.no_contacts'));
-    // the same real date in Devanagari digits is the fact it is
-    const realHi = hi.body.match(/\d{1,2} \S+ 2026/)[0];
-    const deva = realHi.replace(/\d/g, (d) => String.fromCharCode(0x966 + Number(d)));
-    assert.deepEqual(failing({ ...hi, body: hi.body.replace(realHi, deva) }, 'hi', hiClosing), []);
+    // a real amount in Devanagari digits is the fact it is
+    const amount = /₹(\d+) लाख/.exec(hi.body);
+    const deva = amount[0].replace(/\d/g, (d) => String.fromCharCode(0x966 + Number(d)));
+    assert.deepEqual(failing({ ...hi, body: hi.body.replace(amount[0], deva) }, 'hi', hiClosing), []);
     assert.ok(failing(withFact('अंतिम तिथि ٣١ है।'), 'hi', hiClosing).includes('facts.digits'), 'digits of another script cannot be checked');
     assert.ok(failing({ ...good, subject: `${good.subject}\nBcc: x` }).includes('subject.one_line'));
   });
@@ -245,28 +246,24 @@ describe('templates and the quality check', () => {
   test('an amount beside a scheme must be that scheme\'s own', () => {
     const { o } = setup();
     const { pack } = buildEvidencePack(company(), leadDoc(), o.cfg, { asOf: '2026-11-20' });
-    pack.schemes = [{ id: 'a', name: 'UP prototype grant', verdict: 'check_required', benefit: 'Up to ₹10 lakh for a prototype.', missing: [] },
-      { id: 'b', name: 'Startup India Seed Fund Scheme', verdict: 'check_required', benefit: 'Up to ₹20 lakh as a grant.', missing: [] }];
     const good = templateDraft(pack, { kind: 'first_touch', language: 'en', sender: { name: 'Gourav B' }, org: o.org });
     const failing = (d) => qualityCheck(d, pack, ctx(o, 'first_touch', 'en')).checks.filter((c) => !c.ok).map((c) => c.id);
-    assert.deepEqual(failing(good), [], 'the template names both schemes in one sentence and passes');
+    assert.deepEqual(failing(good), [], 'the template gives each scheme its own amount');
     assert.ok(!failing({ ...good, body: `${good.body}\nThe UP prototype grant brings up to ₹10 lakh.` }).includes('facts.amounts_match_schemes'));
-    assert.ok(failing({ ...good, body: `${good.body}\nThe UP prototype grant brings up to ₹20 lakh.` }).includes('facts.amounts_match_schemes'), "the other scheme's amount");
+    assert.ok(failing({ ...good, body: `${good.body}\nThe UP prototype grant brings up to ₹3,000 a month.` }).includes('facts.amounts_match_schemes'), "the other scheme's amount");
   });
 
   test('catches wrong facts made of real pieces, links without http, other names, and pressure in other words', () => {
     const { o } = setup();
     const { pack } = buildEvidencePack(company(), leadDoc(), o.cfg, { asOf: '2026-11-20' });
+    pack.schemes[0].missing = ['Form INC-20A filed (Companies Act 2013 s.10A)', '13 working days'];      // a form, a section and a bare figure
     const good = templateDraft(pack, { kind: 'first_touch', language: 'en', sender: { name: 'Gourav B' }, org: o.org });
     const failing = (draft, extra = {}) => qualityCheck(draft, pack, { ...ctx(o, 'first_touch', 'en'), ...extra }).checks.filter((c) => !c.ok).map((c) => c.id);
     assert.deepEqual(failing(good, { names: ['Rahul Verma'] }), [], 'the template passes, people known or not');
-    const dates = (good.body.match(/\d{1,2} [A-Z][a-z]+ \d{4}/g) ?? []).filter((d, i, a) => a.indexOf(d) === i);
-    const [a, b] = dates.slice(-2);
-    const swapped = good.body.replaceAll(a, '\u0000').replaceAll(b, a).replaceAll('\u0000', b);
-    assert.ok(failing({ ...good, body: swapped }).includes('facts.dates_match_deadlines'), 'two real dates, each given to the other deadline');
-    assert.ok(failing({ ...good, body: good.body.replace('INC-20A', 'INC-20') }).includes('facts.forms'), 'INC-20 is not INC-20A');
-    assert.ok(failing({ ...good, body: good.body.replace('s.10A', 's.10B') }).includes('facts.sections'), 's.10B is not s.10A');
-    assert.ok(failing({ ...good, body: `${good.body}\nIt also brings a grant of ₹13 lakh.` }).includes('facts.amounts'), 'a figure from a date is not an amount');
+    const add = (line) => failing({ ...good, body: `${good.body}\n${line}` });
+    assert.deepEqual([add('INC-20A comes first.').includes('facts.forms'), add('INC-20 comes first.').includes('facts.forms')], [false, true], 'INC-20 is not INC-20A');
+    assert.deepEqual([add('This is s.10A.').includes('facts.sections'), add('This is s.10B.').includes('facts.sections')], [false, true], 's.10B is not s.10A');
+    assert.ok(failing({ ...good, body: `${good.body}\nIt also brings a grant of ₹13 lakh.` }).includes('facts.amounts'), 'a figure that is no amount in the pack is not an amount');
     assert.ok(failing({ ...good, body: `${good.body}\nOur plans are at solutionai-offers.example/pricing` }).includes('links.no_others'));
     assert.ok(failing({ ...good, body: good.body.replace(/^Hello .* team,/m, 'Hello Gomti Foods Private Limited team,') }).includes('facts.no_other_company'));
     assert.ok(failing({ ...good, body: `${good.body}\nWe have also written to your director, Rahul Verma.` }, { names: ['Rahul Verma'] }).includes('privacy.no_person_named'));
@@ -437,7 +434,7 @@ describe('the sequence: draft, approval, gate, send', () => {
       subject: msg.draft.subject, body: `${msg.draft.body}\nOffer ends 30 November 2026!`, clock });
     assert.equal(bad.ok, false);
     assert.equal((await db.collection('messages').findOne({ _id: msg._id })).status, 'awaiting_approval');
-    const edited = msg.draft.body.replace('If this is useful, just reply', 'If this helps, reply');
+    const edited = msg.draft.body.replace('Shall we check both for', 'Would you like us to check both for');
     assert.equal((await decideApproval(db, { id: String(msg._id), decision: 'approve', user: REVIEWER, cfg: o.cfg, org: o.org, queue: o.queue,
       subject: msg.draft.subject, body: edited, clock })).ok, true);
     const audit = await db.collection('audit_log').findOne({ action: 'approval_decision' });
@@ -628,6 +625,10 @@ describe('the company page, the claim and unsubscribing', () => {
       assert.match(html, /File the declaration for commencement of business/);
       assert.match(html, /was due by 13 November 2026/);
       assert.doesNotMatch(html, /DPT-3|Directors' KYC|Seed Fund/, 'no conditional, ongoing or not-eligible items');
+      // what the email was about comes first: the schemes that suit the business, best first; the dates after them
+      const order = ['UP prototype grant', 'PM Viksit Bharat Rozgar Yojana', 'Half-price trademark filing', 'Udyam (MSME) registration', '<details>', 'File the declaration for commencement of business'].map((x) => html.indexOf(x));
+      assert.ok(order.every((n, i) => n > (order[i - 1] ?? 0)), JSON.stringify(order));
+      assert.match(html, /<summary>\d+ other schemes? to check<\/summary>/);
       await fetch(`${base}/c/${token}`);
       assert.equal(await db.collection('activities').countDocuments({ type: 'opened' }), 1);
       await db.collection('leads').updateOne({ company_id: CID }, { $set: { 'needs.rules_confirmed': false } });
@@ -747,7 +748,7 @@ describe('the AI drafter', () => {
     const { o: probe } = setup();
     const { pack } = buildEvidencePack(company(), leadDoc(), probe.cfg, { asOf: '2026-11-20' });
     const good = templateDraft(pack, { kind: 'first_touch', language: 'en', sender: { name: 'Gourav B', title: 'Founder office' }, org: probe.org });
-    const review = JSON.stringify({ facts_only: true, no_false_claims: true, polite: true, one_next_step: true, note: 'Reads well.' });
+    const review = JSON.stringify({ facts_only: true, about_them: true, no_false_claims: true, polite: true, one_next_step: true, note: 'Reads well.' });
     const { calls, fetchFn } = gateway([JSON.stringify({ subject: good.subject, body: good.body.replace('Congratulations on', 'Many congratulations on') }), review]);
     const { o } = setup({ LLM_GATEWAY_URL: 'https://llm.example.in/v1', LLM_GATEWAY_KEY: 'k' }, { fetch: fetchFn });
     await planOutreach(o, { month: '2026-11' });
@@ -757,7 +758,7 @@ describe('the AI drafter', () => {
     assert.match(calls[0].messages[0].content, /Use only the facts in the evidence pack/);
     assert.equal(calls[1].model, 'small', 'the AI review uses the small model');
     const msg = await db.collection('messages').findOne({});
-    assert.deepEqual(msg.qc.ai_review, { facts_only: true, no_false_claims: true, polite: true, one_next_step: true, note: 'Reads well.', model: 'strong-1', advisory: true });
+    assert.deepEqual(msg.qc.ai_review, { facts_only: true, about_them: true, no_false_claims: true, polite: true, one_next_step: true, note: 'Reads well.', model: 'strong-1', advisory: true });
     const logged = await db.collection('llm_calls').find({}).sort({ _id: 1 }).toArray();
     assert.deepEqual(logged.map((c) => c.task), ['draft', 'quality_check']);
     assert.ok(logged.every((c) => c.input_tokens === 900 && c.cost_inr > 0));
@@ -898,7 +899,7 @@ describe('the approval queue over HTTP', () => {
       assert.equal((await call('reviewer', `/api/approvals/${msg._id}`, { decision: 'approve', body: `${msg.draft.body}\nPay ₹9,999 now.` })).status, 422, 'the body alone is checked too');
       assert.equal((await call('reviewer', `/api/approvals/${msg._id}`, { decision: 'approve', body: 5 })).status, 400);
       // a portal sends only what the person changed: it is used, and the rest stays as drafted
-      const body = msg.draft.body.replace('If this is useful, just reply', 'If this helps, reply');
+      const body = msg.draft.body.replace('Shall we check both for', 'Would you like us to check both for');
       const ok = await call('reviewer', `/api/approvals/${msg._id}`, { decision: 'approve', body });
       assert.deepEqual(await ok.json(), { saved: true, queued: true });
       const saved = await db.collection('messages').findOne({ _id: msg._id });
@@ -907,6 +908,13 @@ describe('the approval queue over HTTP', () => {
       assert.equal(await db.collection('audit_log').countDocuments({ action: 'approval_decision', actor: 'reviewer@solutionai.in' }), 1);
       const page = await (await call('reviewer', `/admin/approvals/${msg._id}`)).text();
       assert.match(page, /Approved/);
+      assert.match(page, /<dt>The business<\/dt><dd>software and IT services/);
+      assert.match(page, /S1: UP prototype grant \(Check required\).*official source/);
+      assert.doesNotMatch(page, /Deadlines it may mention/, 'the email mentions none');
+      // the company's own page says what an email would offer it, and why
+      const detail = await (await call('viewer', `/api/companies/${CID}`)).json();
+      assert.deepEqual(detail.fits.offers.filter((x) => x.first_email).map((x) => x.scheme_id), msg.evidence.pack.schemes.map((x) => x.id));
+      assert.match(await (await call('viewer', `/admin/companies/${CID}`)).text(), /What we could offer[\s\S]*registered with activity code 62099/i);
     } finally {
       srv.close();
     }

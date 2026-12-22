@@ -2,6 +2,7 @@ import { WAIT_CODES } from './budget.js';
 import { SAMPLE_USER, pickForPerson, samplingState } from './sampling.js';
 import { createHash } from 'node:crypto';
 import { DeferError, PermanentError } from '../jobs/worker.js';
+import { understandBusiness } from './business.js';
 import { buildEvidencePack, istDate, packHash, recipientFor } from './evidence.js';
 import { MessageStore } from './messages.js';
 import { knownNames } from '../inbound/process.js';
@@ -202,36 +203,30 @@ export async function planOutreach(deps, { month }) {
   return stats;
 }
 
-/** The id a need goes by in messages and the contact budget: a deadline with its date, or a scheme. */
-const needIdOf = (type, item) => (type === 'deadline' ? `d:${item.id}:${item.due}` : `s:${item.id}`);
+/** The id a need goes by in messages and the contact budget. */
+const needIdOf = (schemeId) => `s:${schemeId}`;
+
+/** The messages that count as having told a company something: sent, or on their way. */
+const LIVE = ['sent', 'send_unknown', 'approved', 'awaiting_approval', 'sending'];
+
+/** The schemes a company's messages have named, by scheme id. */
+async function schemesMentioned(db, companyId) {
+  // a new-need message already drafted for a scheme settles it whatever became of it: one a reviewer
+  // rejected (or that expired) is not drafted again, and must not hold up the schemes behind it
+  const before = await db.collection('messages').find({ company_id: companyId, $or: [{ status: { $in: LIVE } }, { need_id: { $type: 'string' } }] },
+    { projection: { 'evidence.pack.schemes.id': 1, need_id: 1, status: 1 } }).toArray();
+  return [...new Set(before.flatMap((m) => [m.need_id?.replace(/^s:/, ''), ...(LIVE.includes(m.status) ? (m.evidence?.pack?.schemes ?? []).map((s) => s.id) : [])]).filter(Boolean))];
+}
 
 /**
- * The first deadline or scheme the company's evidence pack would mention today that no earlier
- * message to it mentioned: { id, type, item } or null. Only upcoming deadlines count (a date that has
- * passed is no reason to write again), and a scheme only once its verdict is eligible or check
- * required.
+ * The best scheme for the company that no earlier message named: { id, scheme_id } or null. The
+ * business is the one the first email described.
  */
 export async function newNeedFor(db, lead, cfg, now) {
-  const company = await db.collection('companies').findOne({ _id: lead.company_id });
-  const built = buildEvidencePack(company, lead, cfg, { asOf: istDate(now) });
-  if (!built.pack) return null;
-  const LIVE = ['sent', 'send_unknown', 'approved', 'awaiting_approval', 'sending'];
-  // a new-need message already drafted for a need settles it whatever became of it: one a reviewer
-  // rejected (or that expired) is not drafted again, and must not hold up the needs behind it
-  const before = await db.collection('messages').find({ company_id: lead.company_id, $or: [{ status: { $in: LIVE } }, { need_id: { $type: 'string' } }] },
-    { projection: { 'evidence.pack.deadlines': 1, 'evidence.pack.schemes': 1, need_id: 1, status: 1 } }).toArray();
-  const said = new Set();
-  for (const m of before) {
-    if (m.need_id) said.add(m.need_id);
-    if (!LIVE.includes(m.status)) continue;
-    for (const d of m.evidence?.pack?.deadlines ?? []) said.add(needIdOf('deadline', d));
-    for (const s of m.evidence?.pack?.schemes ?? []) said.add(needIdOf('scheme', s));
-  }
-  const d = built.pack.deadlines.find((x) => x.status === 'upcoming' && x.id && !said.has(needIdOf('deadline', x)));
-  if (d) return { id: needIdOf('deadline', d), type: 'deadline', item: d };
-  const s = built.pack.schemes.find((x) => x.id && !said.has(needIdOf('scheme', x)));
-  if (s) return { id: needIdOf('scheme', s), type: 'scheme', item: s };
-  return null;
+  const [company, first] = await Promise.all([db.collection('companies').findOne({ _id: lead.company_id }),
+    db.collection('messages').findOne({ idem_key: MessageStore.idemKey(lead.company_id, 'first_touch') }, { projection: { 'evidence.business': 1 } })]);
+  const { pack } = buildEvidencePack(company, lead, cfg, { asOf: istDate(now), kind: 'new_need', business: first?.evidence?.business ?? null, mentioned: await schemesMentioned(db, lead.company_id) });
+  return pack ? { id: needIdOf(pack.schemes[0].id), scheme_id: pack.schemes[0].id } : null;
 }
 
 /**
@@ -281,7 +276,9 @@ export function outreachHandlers(deps) {
       }
       recipient = { ...recipient, verification: { result: v.result, provider: v.provider, checked_at: v.checked_at, ...(secondWave ? { wave: 2 } : {}) } };
     }
-    const built = buildEvidencePack(company, lead, cfg, { asOf: istDate(clock()) });
+    // what the business does: read once, for the first email, and kept for every message after it
+    const business = first?.evidence?.business ?? await understandBusiness(company, lead, cfg, { llm: drafter.llm });
+    const built = buildEvidencePack(company, lead, cfg, { asOf: istDate(clock()), kind, business, mentioned: first ? await schemesMentioned(db, cid) : [] });
     if (!built.pack) return { skipped: built.reason };
     const { pack } = built;
     // an address from the company's own website: the email's last paragraph says so (templates.js, why)
@@ -289,12 +286,8 @@ export function outreachHandlers(deps) {
     // a follow-up may mention when the first email went: that date becomes part of its evidence
     if (first) pack.thread = { first_sent_on: istDate(first.send?.at ?? first.updated_at), first_subject: first.draft.subject };
     if (kind === 'new_need') {
-      // the message is about the one new need, and the pack holds nothing else it could mention
-      const need = await newNeedFor(db, lead, cfg, clock());
-      if (!need || need.id !== job.payload.need_id) return { skipped: 'the need is no longer new or no longer applies' };
-      pack.deadlines = need.type === 'deadline' ? [{ ...need.item, ref: 'D1' }] : [];
-      pack.schemes = need.type === 'scheme' ? [{ ...need.item, ref: 'S1' }] : [];
-      pack.need = { type: need.type, id: need.id, ref: need.type === 'deadline' ? 'D1' : 'S1' };
+      if (needIdOf(pack.schemes[0].id) !== job.payload.need_id) return { skipped: 'the need is no longer new or no longer applies' };
+      pack.need = { type: 'scheme', id: job.payload.need_id, ref: 'S1' };
     }
     const hash = packHash(pack);
     // the first message's language, if the engine still writes in it (outreach.json languages)
@@ -307,7 +300,7 @@ export function outreachHandlers(deps) {
     if (old && !(await store.retire(old))) return { skipped: 'already drafted' };
     const r = await store.create({
       companyId: cid, leadId: lead._id, kind, language, recipient, mailbox,
-      evidence: { version: pack.version, hash, pack }, draft, needId: kind === 'new_need' ? job.payload.need_id : null,
+      evidence: { version: pack.version, hash, pack, business }, draft, needId: kind === 'new_need' ? job.payload.need_id : null,
       expiresAt: new Date(clock().getTime() + cfg.message_expiry_days * DAY),
     });
     // sample mode (outreach/sampling.js): most drafts that pass the check are approved by the engine

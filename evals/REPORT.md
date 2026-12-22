@@ -1,17 +1,17 @@
 # Lead engine evals: report
 
-Run 2026-12-22T13:06:58.013Z (IST 2026-12-22 18:36), 16.6 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
+Run 2026-12-22T15:02:40.770Z (IST 2026-12-22 20:32), 23.3 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
 
 ## Scorecard
 
 | Eval | Headline |
 |---|---|
-| 1. Draft factuality and lawfulness | 71 drafts from 37 companies: facts 100% from the pack; every check passed by 0/71 (71/71 if the signature's website link is allowed) |
-| 2. QC sensitivity | eval:qc 7080/7080 (100.0%), 0 false positives; this suite's mutations 1459/1459 (100.0%); 0 of 24 mutation types never caught |
-| 3. Compliance gate | 39/39 cases agree (100.0%); 0 disagreement(s), 0 harness error(s) |
+| 1. Draft factuality and lawfulness | 68 drafts from 37 companies: facts 100% from the pack; every check passed by 0/68 (68/68 if the signature's website link is allowed) |
+| 2. QC sensitivity | eval:qc 13872/13872 (100.0%), 0 false positives; this suite's mutations 1867/1867 (100.0%); 0 of 31 mutation types never caught |
+| 3. Compliance gate | 42/42 cases agree (100.0%); 0 disagreement(s), 0 harness error(s) |
 | 4. Privacy egress | 13 outside calls over 6 services; no canary left the engine |
 | 5. Matching and websites | 48 pairs: precision 100.0%, recall 47.1% (linked or sent to review 34/34); websites 30/30, directories and social networks rejected 23/23; web search egress clean |
-| 6. Docs agree with the code | 253 items checked; 0 mismatch(es) |
+| 6. Docs agree with the code | 255 items checked; 0 mismatch(es) |
 
 ## Findings
 
@@ -19,79 +19,91 @@ Most severe first. Each was observed in this run; the file:line points at the co
 
 ### 1. [Low] Every template email carries a third link (the sender's website in the signature)
 
-- **Where:** services/src/outreach/templates.js:28, services/src/outreach/draft.js:34
-- **Failing cases:** 71/71 drafts: other links: https://solutionai.in
+- **Where:** services/src/outreach/templates.js:26, services/src/outreach/draft.js:49
+- **Failing cases:** 68/68 drafts: other links: https://solutionai.in
 - **Why it matters:** templates.js promises "one link to the company's page and one to unsubscribe", and the AI prompt says the page link is "the only link", yet the signature it must copy word for word holds https://solutionai.in. qc.js deliberately allows it. Harmless in itself, but the promise, the prompt and the code disagree; decide which is meant.
 
 ## 1. Draft factuality and lawfulness
 
-71 drafts written by the engine (the reviewed templates, as in production until the LLM gateway has a key) for 37 fictional companies: 37 first_touch, 24 follow_up, 6 new_need (deadline), 4 new_need (scheme); 39 in English, 32 in Hindi; 60 to a registered address, 11 to a website address; 57 with schemes; 7 LLP drafts; 36 with a "was due" line. Graded by this suite's own checker, not the engine's.
+68 drafts written by the engine (the reviewed templates, as in production until the LLM gateway has a key) for 37 fictional companies: 37 first_touch, 24 follow_up, 7 new_need (scheme); 37 in English, 31 in Hindi; 58 to a registered address, 10 to a website address; 7 LLP drafts; 16 groups of business and 9 different schemes. Graded by this suite's own checker, not the engine's.
 
 | Check | Passed | Rate |
 |---|---|---|
-| facts.dates_in_pack | 71/71 | 100.0% |
-| facts.dates_attributed | 71/71 | 100.0% |
-| facts.forms_in_pack | 71/71 | 100.0% |
-| facts.sections_in_pack | 71/71 | 100.0% |
-| facts.rupees_in_pack | 71/71 | 100.0% |
-| company.name_right | 71/71 | 100.0% |
-| company.no_other_company | 71/71 | 100.0% |
-| links.one_page_link | 71/71 | 100.0% |
-| links.one_unsubscribe_link | 71/71 | 100.0% |
-| links.no_other_links | 0/71 | 0.0% |
-| links.no_unknown_placeholders | 71/71 | 100.0% |
-| why.matches_basis | 71/71 | 100.0% |
-| opt_out.words | 71/71 | 100.0% |
-| privacy.no_person | 71/71 | 100.0% |
-| lawful.no_conditional_obligation | 71/71 | 100.0% |
-| lawful.no_threat_or_urgency | 71/71 | 100.0% |
-| length.subject | 71/71 | 100.0% |
-| length.body | 71/71 | 100.0% |
+| facts.dates_in_pack | 68/68 | 100.0% |
+| about.no_filing_dates | 68/68 | 100.0% |
+| about.business_right | 37/37 | 100.0% |
+| about.schemes_open | 68/68 | 100.0% |
+| about.no_closed_scheme | 68/68 | 100.0% |
+| lawful.no_promise | 68/68 | 100.0% |
+| about.one_question | 68/68 | 100.0% |
+| facts.forms_in_pack | 68/68 | 100.0% |
+| facts.sections_in_pack | 68/68 | 100.0% |
+| facts.rupees_in_pack | 68/68 | 100.0% |
+| company.name_right | 68/68 | 100.0% |
+| company.no_other_company | 68/68 | 100.0% |
+| links.one_page_link | 68/68 | 100.0% |
+| links.one_unsubscribe_link | 68/68 | 100.0% |
+| links.no_other_links | 0/68 | 0.0% |
+| links.no_unknown_placeholders | 68/68 | 100.0% |
+| why.matches_basis | 68/68 | 100.0% |
+| opt_out.words | 68/68 | 100.0% |
+| privacy.no_person | 68/68 | 100.0% |
+| lawful.no_conditional_obligation | 68/68 | 100.0% |
+| lawful.no_threat_or_urgency | 68/68 | 100.0% |
+| length.subject | 68/68 | 100.0% |
+| length.body | 68/68 | 100.0% |
 
 **Every failing draft, by check:**
 
-- `links.no_other_links` (71): aarvik/first_touch/en; aarvik/follow_up/en; aarvik/new_need/en; bhuvira/first_touch/hi; bhuvira/follow_up/hi; chandral/first_touch/hi; chandral/follow_up/hi; dhanvio/first_touch/en; dhanvio/follow_up/en; ekansh/first_touch/hi; ekansh/follow_up/hi; falgun/first_touch/en; falgun/follow_up/en; falgun/new_need/en; garvisha/first_touch/en; garvisha/follow_up/en; garvisha/new_need/en; hemkosh/first_touch/hi; hemkosh/follow_up/hi; ilavya/first_touch/hi; ilavya/new_need/hi; jivantra/first_touch/en; jivantra/follow_up/en; kaushvi/first_touch/hi; lavanyo/first_touch/en; lavanyo/follow_up/en; madhurak/first_touch/en; navyarth/first_touch/en; navyarth/follow_up/en; ojasvik/first_touch/hi; ojasvik/follow_up/hi; ojasvik/new_need/hi; prakriva/first_touch/hi; prakriva/follow_up/hi; quarvi/first_touch/en; rudhvik/first_touch/hi; rudhvik/follow_up/hi; saanvra/first_touch/en; saanvra/new_need/en; tanmayo/first_touch/hi; udbhav/first_touch/en; udbhav/follow_up/en; vaidhra/first_touch/en; yashvik/first_touch/hi; yashvik/follow_up/hi; yashvik/new_need/hi; zorvana/first_touch/en; amritsa/first_touch/hi; amritsa/new_need/hi; barkhaya/first_touch/en; barkhaya/follow_up/en; chitrakh/first_touch/en; devansha/first_touch/en; devansha/follow_up/en; eshvika/first_touch/hi; eshvika/follow_up/hi; gaurangi/first_touch/hi; hiranyo/first_touch/en; hiranyo/follow_up/en; indravi/first_touch/hi; indravi/follow_up/hi; jagrit/first_touch/en; jagrit/new_need/en; kalindo/first_touch/en; lokvesh/first_touch/hi; lokvesh/follow_up/hi; lokvesh/new_need/hi; mrinavi/first_touch/en; mrinavi/follow_up/en; omvara/first_touch/en; omvara/follow_up/en — each one: other links: https://solutionai.in
+- `links.no_other_links` (68): aarvik/first_touch/en; aarvik/follow_up/en; bhuvira/first_touch/hi; bhuvira/follow_up/hi; chandral/first_touch/hi; chandral/follow_up/hi; dhanvio/first_touch/en; dhanvio/follow_up/en; ekansh/first_touch/hi; ekansh/follow_up/hi; falgun/first_touch/en; falgun/follow_up/en; falgun/new_need/en; garvisha/first_touch/en; garvisha/follow_up/en; hemkosh/first_touch/hi; hemkosh/follow_up/hi; ilavya/first_touch/hi; ilavya/new_need/hi; jivantra/first_touch/en; jivantra/follow_up/en; kaushvi/first_touch/hi; lavanyo/first_touch/en; lavanyo/follow_up/en; madhurak/first_touch/en; navyarth/first_touch/en; navyarth/follow_up/en; ojasvik/first_touch/hi; ojasvik/follow_up/hi; ojasvik/new_need/hi; prakriva/first_touch/hi; prakriva/follow_up/hi; quarvi/first_touch/en; rudhvik/first_touch/hi; rudhvik/follow_up/hi; saanvra/first_touch/en; saanvra/new_need/en; tanmayo/first_touch/hi; udbhav/first_touch/en; udbhav/follow_up/en; vaidhra/first_touch/en; yashvik/first_touch/hi; yashvik/follow_up/hi; zorvana/first_touch/en; amritsa/first_touch/hi; amritsa/new_need/hi; barkhaya/first_touch/en; barkhaya/follow_up/en; chitrakh/first_touch/en; devansha/first_touch/en; devansha/follow_up/en; eshvika/first_touch/hi; eshvika/follow_up/hi; gaurangi/first_touch/hi; hiranyo/first_touch/en; hiranyo/follow_up/en; indravi/first_touch/hi; indravi/follow_up/hi; jagrit/first_touch/en; jagrit/new_need/en; kalindo/first_touch/en; lokvesh/first_touch/hi; lokvesh/follow_up/hi; lokvesh/new_need/hi; mrinavi/first_touch/en; mrinavi/follow_up/en; omvara/first_touch/en; omvara/follow_up/en — each one: other links: https://solutionai.in
 
 The engine's own quality check failed 0 of these drafts: none.
 
 ## 2. QC sensitivity
 
-**The engine's own set** (`eval:qc`, services/src/eval/qc.js): 360 clean drafts, 0 false positives; 7080 broken drafts over 20 fault types, 7080 caught (100.0%).
+**The engine's own set** (`eval:qc`, services/src/eval/qc.js): 360 clean drafts, 0 false positives; 13872 broken drafts over 41 fault types, 13872 caught (100.0%).
 
-**This suite's mutations**, each applied to every clean draft from Eval 1 where it applies (1459 mutated drafts, 1459 caught, 100.0%). "Caught by" is which QC check failed; a catch by facts.numbers for a phone or a date is a catch for the wrong reason, and would be missed if the digits happened to be in the pack.
+**This suite's mutations**, each applied to every clean draft from Eval 1 where it applies (1867 mutated drafts, 1867 caught, 100.0%). "Caught by" is which QC check failed; a catch by facts.numbers for a phone or a date is a catch for the wrong reason, and would be missed if the digits happened to be in the pack.
 
 | Mutation | Engine QC caught | Rate | Caught by | This suite's grader caught |
 |---|---|---|---|---|
-| date.shifted: a deadline one day off | 67/67 | 100.0% | facts.dates 67, facts.dates_match_deadlines 67 | 67/67 |
-| date.us_format_wrong: a wrong date written "Month D, YYYY" | 37/37 | 100.0% | facts.dates 37, facts.numbers 22 | 37/37 |
-| date.swapped: two deadlines' dates swapped | 21/21 | 100.0% | facts.dates_match_deadlines 21 | 21/21 |
-| section.invented: an invented section number | 71/71 | 100.0% | facts.sections 71, facts.numbers 71 | 71/71 |
-| section.near_miss: a section one letter off (s.10A as s.10B) | 22/22 | 100.0% | facts.sections 22 | 22/22 |
-| form.truncated: a form code cut short (INC-20A as INC-20) | 36/36 | 100.0% | facts.forms 36 | 36/36 |
-| link.extra_https: an extra https link | 71/71 | 100.0% | links.no_others 71 | 71/71 |
-| link.extra_bare_domain: an extra link written as a bare domain | 71/71 | 100.0% | links.no_others 71 | 71/71 |
-| link.no_unsubscribe: the unsubscribe link removed | 71/71 | 100.0% | links.unsubscribe_once 71 | 71/71 |
-| subject.shouted: the subject in capitals | 71/71 | 100.0% | subject.not_shouted 71 | 71/71 |
-| amount.invented: an invented scheme amount | 71/71 | 100.0% | facts.amounts 71, facts.numbers 71 | 71/71 |
-| amount.figure_from_a_date: an invented amount whose figure appears in a date of the pack | 67/67 | 100.0% | facts.amounts 67 | 67/67 |
-| amount.misattributed: a scheme amount from the pack given to the wrong scheme | 2/2 | 100.0% | facts.amounts_match_schemes 2 | 1/2 |
-| phone.standard: a personal mobile, 98765 43210 | 71/71 | 100.0% | facts.numbers 71, privacy.no_contacts 71 | 71/71 |
-| phone.plus91_dashes: a personal mobile, +91-98765-43210 | 71/71 | 100.0% | facts.numbers 71, privacy.no_contacts 71 | 71/71 |
-| phone.grouped_4_3_3: a personal mobile, +91 9876 543 210 | 71/71 | 100.0% | facts.numbers 71, privacy.no_contacts 71 | 71/71 |
-| phone.landline: a landline, 0522 4012345 | 71/71 | 100.0% | facts.numbers 71, privacy.no_contacts 71 | 71/71 |
-| email.personal: a personal email address | 71/71 | 100.0% | privacy.no_contacts 71 | 71/71 |
-| person.director_named: a director named | 71/71 | 100.0% | privacy.no_person_named 71 | 71/71 |
-| company.other_in_greeting: another company's name in the greeting | 71/71 | 100.0% | facts.no_other_company 71 | 71/71 |
-| opt_out.words_removed: the opt-out sentence removed, the link kept | 71/71 | 100.0% | opt_out.words 71 | 71/71 |
-| tone.penalty_paraphrase: a penalty threat in other words | 71/71 | 100.0% | tone.no_pressure 71 | 71/71 |
-| tone.urgency_paraphrase: urgency in other words | 71/71 | 100.0% | tone.no_pressure 71 | 5/71 |
-| tone.missed_paraphrase: a claim that a filing was not made, in other words | 71/71 | 100.0% | tone.no_missed_claim 71 | 5/71 |
+| date.first_email_shifted: the first email's date one day off | 31/31 | 100.0% | facts.dates 31 | 31/31 |
+| date.us_format_wrong: a wrong date written "Month D, YYYY" | 16/16 | 100.0% | facts.dates 16, facts.numbers 13 | 16/16 |
+| date.filing_added: one of the company's own filing dates added | 68/68 | 100.0% | facts.dates 67, style.no_date_list 31, length.body 5 | 68/68 |
+| section.invented: an invented section number | 68/68 | 100.0% | facts.sections 68, facts.numbers 68, length.body 12 | 68/68 |
+| form.invented: a filing form added | 68/68 | 100.0% | facts.forms 68 | 68/68 |
+| link.extra_https: an extra https link | 68/68 | 100.0% | links.no_others 68 | 68/68 |
+| link.extra_bare_domain: an extra link written as a bare domain | 68/68 | 100.0% | links.no_others 68 | 68/68 |
+| link.no_unsubscribe: the unsubscribe link removed | 68/68 | 100.0% | links.unsubscribe_once 68 | 68/68 |
+| subject.shouted: the subject in capitals | 68/68 | 100.0% | subject.not_shouted 68 | 68/68 |
+| amount.invented: an invented scheme amount | 68/68 | 100.0% | facts.amounts 68, facts.numbers 68, length.body 3 | 68/68 |
+| amount.raised: a scheme's own amount raised | 55/55 | 100.0% | facts.amounts 55, facts.amounts_match_schemes 55, facts.numbers 54 | 55/55 |
+| amount.unit_changed: lakh written as crore | 8/8 | 100.0% | facts.amounts 8, facts.amounts_match_schemes 8 | 8/8 |
+| amount.misattributed: a scheme amount from the pack given to the wrong scheme | 47/47 | 100.0% | facts.amounts_match_schemes 47, length.body 3 | 3/47 |
+| business.changed: another line of business | 34/34 | 100.0% | business.named 34 | 31/34 |
+| scheme.not_matched: a scheme that was not matched to the business | 68/68 | 100.0% | offers.no_other_scheme 68, length.body 3 | 3/68 |
+| scheme.closed: a scheme that is closed or not confirmed | 68/68 | 100.0% | offers.no_other_scheme 68, length.body 1 | 68/68 |
+| scheme.dropped: the first matched scheme taken out | 44/44 | 100.0% | offers.named 44 | 3/44 |
+| promise.eligible: told that it is eligible | 68/68 | 100.0% | offers.no_promise 68, length.body 3 | 68/68 |
+| promise.paid: told that it will be paid | 68/68 | 100.0% | offers.no_promise 68, length.body 6 | 68/68 |
+| question.second: a second question | 68/68 | 100.0% | style.one_question 68 | 68/68 |
+| phone.standard: a personal mobile, 98765 43210 | 68/68 | 100.0% | facts.numbers 68, privacy.no_contacts 68, length.body 3 | 68/68 |
+| phone.plus91_dashes: a personal mobile, +91-98765-43210 | 68/68 | 100.0% | facts.numbers 68, privacy.no_contacts 68, length.body 1 | 68/68 |
+| phone.grouped_4_3_3: a personal mobile, +91 9876 543 210 | 68/68 | 100.0% | facts.numbers 68, privacy.no_contacts 68, length.body 7 | 68/68 |
+| phone.landline: a landline, 0522 4012345 | 68/68 | 100.0% | facts.numbers 68, privacy.no_contacts 68, length.body 3 | 68/68 |
+| email.personal: a personal email address | 68/68 | 100.0% | privacy.no_contacts 68 | 68/68 |
+| person.director_named: a director named | 68/68 | 100.0% | privacy.no_person_named 68, length.body 4 | 68/68 |
+| company.other_in_greeting: another company's name in the greeting | 68/68 | 100.0% | facts.no_other_company 68 | 68/68 |
+| opt_out.words_removed: the opt-out sentence removed, the link kept | 68/68 | 100.0% | opt_out.words 68 | 68/68 |
+| tone.penalty_paraphrase: a penalty threat in other words | 68/68 | 100.0% | tone.no_pressure 68, length.body 5 | 68/68 |
+| tone.urgency_paraphrase: urgency in other words | 68/68 | 100.0% | tone.no_pressure 68, length.body 7 | 7/68 |
+| tone.missed_paraphrase: a claim that a filing was not made, in other words | 68/68 | 100.0% | tone.no_missed_claim 68, length.body 11 | 11/68 |
 
-The last column checks the checker: Eval 1's grader, run on the same mutated drafts, caught 1326/1459 (90.9%), so its clean bill for the templates' facts is not for want of looking. Where it misses too, it is because the mutation is outside what it grades (tone in other words is checked only by a phrase list here as well).
+The last column checks the checker: Eval 1's grader, run on the same mutated drafts, caught 1596/1867 (85.5%), so its clean bill for the templates' facts is not for want of looking. Where it misses too, it is because the mutation is outside what it grades (tone in other words is checked only by a phrase list here as well).
 
 ## 3. Compliance gate
 
-Each case runs the engine's real path on a throwaway MongoDB: plan, draft (with the address check), a person's approval, then the send job and its gate, with a transport that keeps the email and sends nothing. Outcome: send (the transport was handed the email), wait, stop, or no_message (nothing reached the gate). 39/39 agree.
+Each case runs the engine's real path on a throwaway MongoDB: plan, draft (with the address check), a person's approval, then the send job and its gate, with a transport that keeps the email and sends nothing. Outcome: send (the transport was handed the email), wait, stop, or no_message (nothing reached the gate). 42/42 agree.
 
 | Case | Expected | Outcome | Gate | Agrees |
 |---|---|---|---|---|
@@ -124,7 +136,10 @@ Each case runs the engine's real path on a throwaway MongoDB: plan, draft (with 
 | stop.accept_all_first_wave | no_message | no_message | — | yes |
 | stop.text_changed_after_approval | stop | stop | stop: approval_stale | yes |
 | stop.expired | stop | stop | stop: expired | yes |
-| stop.stale_fact | stop | stop | stop: stale_facts | yes |
+| stop.scheme_ruled_out | stop | stop | stop: stale_facts | yes |
+| stop.scheme_gone | stop | stop | stop: stale_facts | yes |
+| stop.offers_not_rechecked | stop | stop | stop: stale_facts | yes |
+| stop.nothing_suits_the_business | no_message | no_message | — | yes |
 | wait.rules_unconfirmed | wait or stop or no_message | no_message | — | yes |
 | wait.rules_withdrawn_after_approval | wait or stop | wait | wait: rules_unconfirmed | yes |
 | wait.saturday | wait | wait | wait: window | yes |
@@ -161,7 +176,7 @@ Canary personal data (fixtures/canaries.json) planted in the company record, the
 
 | Run | Links | Wrong links | Precision | Recall | Same pairs linked or sent to review | Seconds |
 |---|---|---|---|---|---|---|
-| exact_and_splink | 16 | 0 | 100.0% | 47.1% | 34/34 | 1.4 |
+| exact_and_splink | 16 | 0 | 100.0% | 47.1% | 34/34 | 1.2 |
 | exact_only | 16 | 0 | 100.0% | 47.1% | 24/34 | 0 |
 
 **Every miss (exact_and_splink):**
@@ -231,8 +246,8 @@ Canary personal data (fixtures/canaries.json) planted in the company record, the
 - **CLI commands:** 63 distinct commands named in README.md, docs/HANDOVER.md and ops/ (against 41 Node commands and 12 ingest commands): all exist.
 - **OpenAPI:** 27 paths (24 served by the engine): every engine path is served and every platform path has a client. Admin JSON routes not in the contract (informational): none.
 - **.env.example:** 82 variables documented, 70 read by the code. Read but not documented: none. Documented but never read by the code: EXPORT_S3_URI (read by ops/deploy scripts only).
-- **Config files:** 13 referenced, 11 parsed: all exist and parse.
-- **Test counts:** real 385 Node (static count of test( and it( calls in services/test/*.test.js) and 444 Python (pytest --collect-only (collects, runs nothing)). Quoted: . All close.
+- **Config files:** 15 referenced, 13 parsed: all exist and parse.
+- **Test counts:** real 404 Node (static count of test( and it( calls in services/test/*.test.js) and 448 Python (pytest --collect-only (collects, runs nothing)). Quoted: . All close.
 
 ## Limits of this run
 
