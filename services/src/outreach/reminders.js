@@ -22,6 +22,12 @@ import { templateApproved } from './whatsapp.js';
  *     email (through the platform's mail) for each scheme that starts to apply after the claim (the
  *     ones on the page when they claimed it, they have seen), once per scheme, at most
  *     reminders.scheme_alerts_per_30_days a month.
+ *
+ * Each job sends at most once, however often it is run (a worker that dies after sending, a lost
+ * lock, a failed write): a job whose 'sent' activity exists is done; the job is marked
+ * send_started_at just before the send, and a run that finds the mark without the activity (an
+ * earlier run stopped between sending and recording) does not send again. A send that fails clears
+ * the mark, so the retry may send. The platform's notify call carries the job's idempotency key too.
  */
 
 export const JOB_REMINDER = 'reminder.send';
@@ -120,6 +126,38 @@ export function reminderHandlers(deps) {
     return null;
   }
 
+  /** The job's own 'sent' activity, written by an earlier run: the job is done. */
+  async function sentBefore(job) {
+    const done = await db.collection('activities').findOne({ idem_key: `sent:${job.idem_key}` }, { projection: { _id: 1 } });
+    return done ? { status: 'sent', note: 'sent by an earlier run of this job' } : null;
+  }
+
+  /** Runs `send` once per job: see the note at the top. `send` returns the provider's answer. */
+  async function sendOnce(job, send) {
+    const marked = await db.collection('jobs').updateOne({ _id: job._id, send_started_at: null }, { $set: { send_started_at: clock() } });
+    if (marked.modifiedCount !== 1) {
+      return { skipped: 'an earlier run started sending this and stopped before recording it, so it is not sent again (check the provider\'s log)' };
+    }
+    let result;
+    try {
+      result = await send();
+    } catch (err) {
+      await db.collection('jobs').updateOne({ _id: job._id }, { $unset: { send_started_at: '' } });
+      throw err;
+    }
+    if (result?.dry_run) await db.collection('jobs').updateOne({ _id: job._id }, { $unset: { send_started_at: '' } });
+    return result;
+  }
+
+  /** Records the send; a duplicate (another run recorded it first) is the same outcome. */
+  async function recordSent(doc) {
+    try {
+      await db.collection('activities').insertOne(doc);
+    } catch (err) {
+      if (err?.code !== 11000) throw err;
+    }
+  }
+
   async function sendWhatsApp({ name, language, to, bodyParams, buttonSuffix }) {
     if (whatsapp.configured && !(await templateApproved(db, name, language))) {
       throw new DeferError(`template ${name} (${language}) is not approved by Meta (run whatsapp:templates --sync)`, new Date(clock().getTime() + DAY));
@@ -139,6 +177,8 @@ export function reminderHandlers(deps) {
 
   async function reminder(job) {
     const { company_id: cid, person_id: pid, channel, deadline_id: did, due } = job.payload;
+    const earlier = await sentBefore(job);
+    if (earlier) return earlier;
     const today = istDate(clock());
     if (due < today) return { skipped: 'the deadline has passed' };
     const lead = await db.collection('leads').findOne({ company_id: cid });
@@ -159,36 +199,43 @@ export function reminderHandlers(deps) {
     const name = displayName(company);
     const deadline = `${d.title}${/\d/.test(d.form ?? '') && !/no MCA/i.test(d.form) ? ` (${d.form})` : ''}`;
     const pageToken = await tokens.issue({ purpose: 'company_page', companyId: cid, leadId: lead._id });
-    let result;
-    if (channel === 'whatsapp') {
-      result = await sendWhatsApp({ name: 'filing_deadline_reminder', language: 'en', to: contact.address,
-        bodyParams: [name, deadline, formatDate(due, 'en')], buttonSuffix: pageToken });
-    } else {
-      if (!platform.canNotify) return { skipped: 'the platform notify endpoint is not configured yet' };
-      result = await platform.notify({ channel: 'email', to: contact.address, type: 'deadline_reminder', company: { id: cid, name },
+    if (channel !== 'whatsapp' && !platform.canNotify) return { skipped: 'the platform notify endpoint is not configured yet' };
+    const result = await sendOnce(job, () => (channel === 'whatsapp'
+      ? sendWhatsApp({ name: 'filing_deadline_reminder', language: 'en', to: contact.address,
+        bodyParams: [name, deadline, formatDate(due, 'en')], buttonSuffix: pageToken })
+      : platform.notify({ channel: 'email', to: contact.address, type: 'deadline_reminder', idempotency_key: job.idem_key, company: { id: cid, name },
         title: `${name}: ${d.title} is due by ${formatDate(due, 'en')}`, deadline: { id: d.id, title: d.title, form: d.form ?? null, due, law: d.law ?? null },
-        link: `${deps.publicBaseUrl.replace(/\/+$/, '')}/c/${pageToken}` });
-    }
+        link: `${deps.publicBaseUrl.replace(/\/+$/, '')}/c/${pageToken}` })));
+    if (result.skipped) return result;
     if (result.dry_run) return { status: 'dry_run' };
-    await db.collection('activities').insertOne({ at: clock(), type: 'sent', channel, company_id: cid, lead_id: lead._id, campaign: 'reminder', holdout: false,
+    await recordSent({ at: clock(), type: 'sent', channel, company_id: cid, lead_id: lead._id, campaign: 'reminder', holdout: false,
       idem_key: `sent:${job.idem_key}`, data: { kind: 'reminder', person_id: person._id, deadline_id: did, due, provider_id: result.id ?? null } });
     return { status: 'sent' };
   }
 
   async function confirm(job) {
     const { company_id: cid, person_id: pid } = job.payload;
-    const { contact } = await contactOf(pid, 'whatsapp');
+    const earlier = await sentBefore(job);
+    if (earlier) return earlier;
+    const { person, contact } = await contactOf(pid, 'whatsapp');
     const why = await blocked({ channel: 'whatsapp', contact, purpose: 'deadline_reminders' });
     if (why) return { skipped: why };
     const ready = nextWhatsAppWindow(clock(), cfg);
     if (ready > clock()) throw new DeferError('outside WhatsApp hours', ready);
     const company = await db.collection('companies').findOne({ _id: cid });
-    const r = await sendWhatsApp({ name: 'reminders_confirmation', language: 'en', to: contact.address, bodyParams: [displayName(company)] });
-    return { status: r.dry_run ? 'dry_run' : 'sent' };
+    const r = await sendOnce(job, () => sendWhatsApp({ name: 'reminders_confirmation', language: 'en', to: contact.address, bodyParams: [displayName(company)] }));
+    if (r.skipped) return r;
+    if (r.dry_run) return { status: 'dry_run' };
+    const lead = await db.collection('leads').findOne({ company_id: cid }, { projection: { _id: 1 } });
+    await recordSent({ at: clock(), type: 'sent', channel: 'whatsapp', company_id: cid, lead_id: lead?._id ?? null, campaign: 'reminder', holdout: false,
+      idem_key: `sent:${job.idem_key}`, data: { kind: 'reminders_confirmation', person_id: person._id, provider_id: r.id ?? null } });
+    return { status: 'sent' };
   }
 
   async function schemeAlert(job) {
     const { company_id: cid, person_id: pid, scheme_id: sid } = job.payload;
+    const earlier = await sentBefore(job);
+    if (earlier) return earlier;
     const lead = await db.collection('leads').findOne({ company_id: cid });
     if (lead?.needs?.rules_confirmed !== true) return { skipped: 'rules not confirmed' };
     const s = (lead.needs.schemes ?? []).find((x) => (x.scheme_id ?? x.id) === sid && SCHEME_OK.has(x.verdict));
@@ -204,11 +251,12 @@ export function reminderHandlers(deps) {
     const company = await db.collection('companies').findOne({ _id: cid });
     const name = displayName(company);
     const pageToken = await tokens.issue({ purpose: 'company_page', companyId: cid, leadId: lead._id });
-    const result = await platform.notify({ channel: 'email', to: contact.address, type: 'scheme_alert', company: { id: cid, name },
-      title: `${name} may qualify for ${s.name}`,
+    const result = await sendOnce(job, () => platform.notify({ channel: 'email', to: contact.address, type: 'scheme_alert', idempotency_key: job.idem_key,
+      company: { id: cid, name }, title: `${name} may qualify for ${s.name}`,
       scheme: { id: sid, name: s.name, verdict: s.verdict, benefit: s.benefit ?? null, to_check: s.missing ?? [], source_url: s.source_url ?? null },
-      link: `${deps.publicBaseUrl.replace(/\/+$/, '')}/c/${pageToken}` });
-    await db.collection('activities').insertOne({ at: clock(), type: 'sent', channel: 'email', company_id: cid, lead_id: lead._id, campaign: 'scheme_alert', holdout: false,
+      link: `${deps.publicBaseUrl.replace(/\/+$/, '')}/c/${pageToken}` }));
+    if (result.skipped) return result;
+    await recordSent({ at: clock(), type: 'sent', channel: 'email', company_id: cid, lead_id: lead._id, campaign: 'scheme_alert', holdout: false,
       idem_key: `sent:${job.idem_key}`, data: { kind: 'scheme_alert', person_id: person._id, scheme_id: sid, provider_id: result.id ?? null } });
     return { status: 'sent' };
   }

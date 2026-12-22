@@ -157,6 +157,7 @@ Authorization: Bearer {PLATFORM_API_KEY}
   "channel": "email",
   "to": "asha@vezras.in",
   "type": "deadline_reminder",
+  "idempotency_key": "reminder:U62099UP2026PTC254264:665f...:email:inc_20a:2027-03-12:7",
   "company": { "id": "U62099UP2026PTC254264", "name": "Vezras Technologies Private Limited" },
   "title": "Vezras Technologies Private Limited: File the declaration for commencement of business is due by 12 March 2027",
   "deadline": { "id": "inc_20a", "title": "File the declaration for commencement of business", "form": "INC-20A", "due": "2027-03-12",
@@ -168,12 +169,13 @@ Authorization: Bearer {PLATFORM_API_KEY}
 { "id": "..." }
 ```
 
+- **`idempotency_key`** is the same on every retry of one reminder or alert. Please send at most one email per key (keep the keys for a week): the engine already sends each one once, and the key covers the rare case where your 200 is lost on the way back and the engine cannot tell whether you sent it.
 - The engine sends a reminder 7 and 1 days before each confirmed, firm deadline, at most 6 a month per channel, and only while the founder's consent stands and the address is not suppressed.
 - Until the endpoint exists, email reminders are not sent (WhatsApp reminders go through Meta directly).
 - **Scheme alerts** use the same endpoint, with `"type": "scheme_alert"`, for a founder who ticked "email me when the company may qualify for a scheme". They are sent once per scheme, only for a scheme that started to apply after the founder claimed the page, and at most two a month. Until the endpoint exists, they wait rather than being dropped:
 
 ```
-{ "channel": "email", "to": "asha@vezras.in", "type": "scheme_alert",
+{ "channel": "email", "to": "asha@vezras.in", "type": "scheme_alert", "idempotency_key": "scheme-alert:U62099UP2026PTC254264:665f...:dpiit_recognition",
   "company": { "id": "U62099UP2026PTC254264", "name": "Vezras Technologies Private Limited" },
   "title": "Vezras Technologies Private Limited may qualify for DPIIT startup recognition",
   "scheme": { "id": "dpiit_recognition", "name": "DPIIT startup recognition", "verdict": "check_required",

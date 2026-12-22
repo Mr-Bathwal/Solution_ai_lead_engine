@@ -1860,6 +1860,13 @@
                 "date",
                 "null"
               ]
+            },
+            "send_started_at": {
+              "bsonType": [
+                "date",
+                "null"
+              ],
+              "description": "Reminder, confirmation and scheme-alert jobs: set just before the send, cleared if the send fails. Set without the job's sent activity means an earlier run stopped between sending and recording, so the job is not sent again."
             }
           }
         }

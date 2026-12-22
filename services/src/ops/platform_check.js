@@ -90,7 +90,7 @@ export async function platformCheck({ cfg, deps, fetch = globalThis.fetch, notif
   else {
     try {
       const a = await post(fetch, env.PLATFORM_NOTIFY_URL, env.PLATFORM_API_KEY, { channel: 'email', to: notifyTo, type: 'deadline_reminder',
-        company: { id: TEST_COMPANY.id, name: TEST_COMPANY.name }, title: `${TEST_COMPANY.name}: a test reminder from the lead engine`,
+        idempotency_key: `platform-check:${Date.now()}`, company: { id: TEST_COMPANY.id, name: TEST_COMPANY.name }, title: `${TEST_COMPANY.name}: a test reminder from the lead engine`,
         deadline: { id: 'inc_20a', title: 'File the declaration for commencement of business', form: 'INC-20A', due: '2027-04-12', law: 'Companies Act 2013 s.10A' },
         link: `${(cfg.publicBaseUrl || 'https://pages.example.in').replace(/\/+$/, '')}/c/test` });
       out.push(a.status === 200 ? r('platform', 'notify', 'pass', `accepted in ${a.ms} ms${a.json?.id ? ` (id ${a.json.id})` : ''}; check ${notifyTo}'s inbox`)

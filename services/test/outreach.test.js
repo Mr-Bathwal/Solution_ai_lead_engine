@@ -641,6 +641,11 @@ describe('reminders for founders who asked for them', () => {
     assert.deepEqual(sentTo[0].body.template.components[0].parameters.map((p) => p.text),
       ['Vezras Technologies Private Limited', 'File the declaration for commencement of business (INC-20A)', '27 November 2026']);
     assert.equal((await db.collection('usage').findOne({ meter: 'whatsapp_paise' })).count, 15);
+    // a re-run of the same job (a worker died after sending, a lost lock) never sends again
+    assert.deepEqual(await o.handlers[JOB_REMINDER](job), { status: 'sent', note: 'sent by an earlier run of this job' });
+    await db.collection('activities').deleteOne({ idem_key: `sent:${job.idem_key}` });    // as if the run stopped before recording it
+    assert.match((await o.handlers[JOB_REMINDER](job)).skipped, /earlier run started sending/);
+    assert.equal(sentTo.length, 1, 'one WhatsApp message, however often the job runs');
     await o.ledger.withdraw({ subject: { type: 'person', id: String(person) }, channel: 'whatsapp', purpose: 'deadline_reminders', address: '+919876543210',
       wording: 'STOP', wordingVersion: 'whatsapp-stop', capturedVia: 'whatsapp_reply' });
     assert.deepEqual(await o.handlers[JOB_REMINDER](job), { skipped: 'consent is not (or no longer) granted' });
