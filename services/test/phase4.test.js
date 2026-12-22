@@ -1265,7 +1265,8 @@ describe('launch tools', () => {
   const fakeDns = {
     resolveMx: async () => [{ exchange: 'mx.zoho.in', priority: 10 }],
     resolveTxt: async (name) => (name.startsWith('_dmarc.') ? [['v=DMARC1; p=quarantine; rua=mailto:d@x.in']]
-      : name.includes('._domainkey.') ? [['v=DKIM1; k=rsa; p=MIIB']] : [['v=spf1 include:zoho.in ~all']]),
+      : name.includes('._domainkey.') ? [['v=DKIM1; k=rsa; p=MIIB']]
+        : name === 'zoho.in' ? [['v=spf1 ip4:198.51.100.0/24 -all']] : [['v=spf1 include:zoho.in ~all']]),
   };
   const healthy = async (url) => (String(url).endsWith('/healthz') ? new Response('ok', { status: 200 }) : new Response('{}', { status: 404 }));
 
@@ -1305,11 +1306,22 @@ describe('launch tools', () => {
     assert.match(provider(results).detail, /cannot be used for promotional, marketing or automated email/);
     // the same domain moved to Google: its own records pass, and Zoho's no longer do
     const atGoogle = { ...o, transport: { ...o.transport, host: 'smtp.gmail.com' } };
-    const google = (spf) => preflight({ ...args, deps: atGoogle, dns: { resolveMx: async () => [{ exchange: 'smtp.google.com', priority: 1 }],
-      resolveTxt: async (name) => (name.startsWith('_dmarc.') ? [['v=DMARC1; p=none; rua=mailto:d@x.in']] : name.startsWith('google._domainkey.') ? [['v=DKIM1; p=MIIB']] : name.includes('._domainkey.') ? [] : [[spf]]) } });
+    const google = (spf, more = {}) => preflight({ ...args, deps: atGoogle, dns: { resolveMx: async () => [{ exchange: 'smtp.google.com', priority: 1 }],
+      resolveTxt: async (name) => (name.startsWith('_dmarc.') ? [['v=DMARC1; p=none; rua=mailto:d@x.in']] : name.startsWith('google._domainkey.') ? [['v=DKIM1; p=MIIB']] : name.includes('._domainkey.') ? []
+        : [[{ '_spf.google.com': 'v=spf1 ip4:192.0.2.0/24 ~all', 'zoho.in': 'v=spf1 ip4:198.51.100.0/24 -all', 'outreach.example.in': spf, ...more }[name] ?? '']]) } });
     const mail = (rs) => Object.fromEntries(rs.filter((r) => /^(MX|SPF|DKIM|DMARC|mail provider)/.test(r.name)).map((r) => [r.name.split(' ')[0], r.status]));
     assert.deepEqual(mail(await google('v=spf1 include:_spf.google.com ~all')), { mail: 'pass', MX: 'pass', SPF: 'pass', DMARC: 'pass', DKIM: 'pass' });
     assert.equal(mail(await google('v=spf1 include:zoho.in ~all')).SPF, 'fail');
+    // the provider may stand in a record the domain's own points to, as at GoDaddy; followed as a receiving server does
+    const host = (text) => ({ 'spf.host.example': text });
+    for (const [spf, more, want] of [
+      ['v=spf1 include:spf.host.example ~all', host('v=spf1 include:_spf.google.com -all'), 'pass'],
+      ['v=spf1 redirect=spf.host.example', host('v=spf1 include:_spf.google.com ~all'), 'pass'],
+      ['v=spf1 include:spf.host.example ~all', host('v=spf1 include:zoho.in -all'), 'fail'],
+      ['v=spf1 include:spf.host.example', host('v=spf1 include:_spf.google.com -all'), 'fail'],
+      ['v=spf1 include:_spf.google.com include:gone.example ~all', {}, 'fail'],
+      ['v=spf1 include:_spf.google.com include:outreach.example.in ~all', {}, 'fail'],
+    ]) assert.equal(mail(await google(spf, more)).SPF, want, spf);
 
     const { cfg: c2, o: o2 } = setup({ ...READY_ENV, PUBLIC_BASE_URL: '', PRIVACY_CONTACT: '' });
     await db.collection('ingest_runs').deleteOne({ _id: 'mca_monthly-2026-10' });

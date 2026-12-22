@@ -1,6 +1,6 @@
 # Lead engine evals: report
 
-Run 2026-12-22T15:02:40.770Z (IST 2026-12-22 20:32), 23.3 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
+Run 2026-12-22T15:14:12.973Z (IST 2026-12-22 20:44), 34.7 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
 
 ## Scorecard
 
@@ -176,7 +176,7 @@ Canary personal data (fixtures/canaries.json) planted in the company record, the
 
 | Run | Links | Wrong links | Precision | Recall | Same pairs linked or sent to review | Seconds |
 |---|---|---|---|---|---|---|
-| exact_and_splink | 16 | 0 | 100.0% | 47.1% | 34/34 | 1.2 |
+| exact_and_splink | 16 | 0 | 100.0% | 47.1% | 34/34 | 1.9 |
 | exact_only | 16 | 0 | 100.0% | 47.1% | 24/34 | 0 |
 
 **Every miss (exact_and_splink):**
@@ -247,7 +247,7 @@ Canary personal data (fixtures/canaries.json) planted in the company record, the
 - **OpenAPI:** 27 paths (24 served by the engine): every engine path is served and every platform path has a client. Admin JSON routes not in the contract (informational): none.
 - **.env.example:** 82 variables documented, 70 read by the code. Read but not documented: none. Documented but never read by the code: EXPORT_S3_URI (read by ops/deploy scripts only).
 - **Config files:** 15 referenced, 13 parsed: all exist and parse.
-- **Test counts:** real 404 Node (static count of test( and it( calls in services/test/*.test.js) and 448 Python (pytest --collect-only (collects, runs nothing)). Quoted: . All close.
+- **Test counts:** real 404 Node (static count of test( and it( calls in services/test/*.test.js) and 454 Python (pytest --collect-only (collects, runs nothing)). Quoted: . All close.
 
 ## Limits of this run
 

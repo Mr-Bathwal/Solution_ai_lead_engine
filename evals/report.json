@@ -1,8 +1,8 @@
 {
  "meta": {
-  "at": "2026-12-22T15:02:40.770Z",
-  "ist": "2026-12-22 20:32",
-  "seconds": 23.3,
+  "at": "2026-12-22T15:14:12.973Z",
+  "ist": "2026-12-22 20:44",
+  "seconds": 34.7,
   "harnessErrors": [],
   "blocked": []
  },
@@ -1026,7 +1026,7 @@
      ]
     }
    ],
-   "seconds": 0.3
+   "seconds": 0.6
   },
   "qc": {
    "builtIn": {
@@ -1521,11 +1521,11 @@
     },
     "missed": {}
    },
-   "seconds": 10.3
+   "seconds": 15.3
   },
   "database": {
    "ok": true,
-   "seconds": 3.1
+   "seconds": 3.6
   },
   "gate": {
    "cases": 42,
@@ -2140,7 +2140,7 @@
     }
    ],
    "disagreements": [],
-   "seconds": 3.6
+   "seconds": 4.9
   },
   "privacy": {
    "paths": [
@@ -2275,7 +2275,7 @@
    "cfg_used": {
     "llm": true
    },
-   "seconds": 0.4
+   "seconds": 0.7
   },
   "docs": {
    "items": 255,
@@ -2312,15 +2312,15 @@
    "tests": {
     "real": {
      "node": 404,
-     "python": 448,
-     "total": 852,
+     "python": 454,
+     "total": 858,
      "node_how": "static count of test( and it( calls in services/test/*.test.js",
      "python_how": "pytest --collect-only (collects, runs nothing)"
     },
     "quoted": [],
     "mismatches": []
    },
-   "seconds": 2.5
+   "seconds": 5.4
   },
   "matching": {
    "matching": {
@@ -2491,7 +2491,7 @@
         "name_agreement": "same"
        }
       ],
-      "seconds": 1.2,
+      "seconds": 1.9,
       "pairs_scored": 20
      },
      "exact_only": {
@@ -3315,7 +3315,7 @@
     ],
     "leaked": []
    },
-   "seconds": 2.3,
+   "seconds": 3.5,
    "network_blocked": []
   }
  }

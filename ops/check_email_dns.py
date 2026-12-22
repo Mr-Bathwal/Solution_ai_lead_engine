@@ -85,6 +85,44 @@ def provider_of(mx: list[str]) -> str | None:
     return found.pop() if len(found) == 1 else None
 
 
+# the terms of an SPF record that cost the receiving server a DNS lookup; it gives up after ten (RFC 7208, 4.6.4)
+SPF_LOOKUP = re.compile(r"^[+?~-]?(?:include:|exists:|(?:a|mx|ptr)(?:[:/]|$))|^redirect=")
+MAX_SPF_LOOKUPS = 10
+
+
+def follow_spf(record: str) -> tuple[list[str], str, str | None]:
+    """Follows an SPF record the way a receiving server does: what it includes, how it ends, what is wrong.
+    DNS hosts such as GoDaddy keep the providers in a record of their own. services/src/util/spf.js does the same."""
+    includes, ending, problem, lookups = [], "", None, 0
+
+    def walk(text: str, own: bool) -> None:
+        nonlocal ending, problem, lookups
+        terms = text.lower().split()[1:]
+        if own:
+            ending = terms[-1] if terms else ""
+        has_all = any(re.fullmatch(r"[+?~-]?all", t) for t in terms)
+        for term in terms:
+            redirect = term.startswith("redirect=")
+            if not SPF_LOOKUP.search(term) or (redirect and has_all):
+                continue
+            lookups += 1
+            if lookups > MAX_SPF_LOOKUPS:
+                problem = problem or f"needs more than {MAX_SPF_LOOKUPS} DNS lookups, so receiving servers ignore it"
+                return
+            target = re.match(r"(?:\+?include:|redirect=)(.+)$", term)
+            if not target:
+                continue
+            includes.append(f"include:{target[1]}")
+            found = [t for t in lookup(target[1], "TXT") if re.match(r"v=spf1(\s|$)", t, re.I)]
+            if len(found) == 1:
+                walk(found[0], own and redirect)
+            else:
+                problem = problem or f"{target[1]}, which it points to, has {'more than one' if found else 'no'} SPF record"
+
+    walk(record, True)
+    return includes, ending, problem
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("domain")
@@ -111,8 +149,9 @@ def main():
     if len(spf) != 1:
         check("SPF", False, f"{len(spf)} SPF records found; there must be exactly one")
     else:
-        s = spf[0].lower()
-        check("SPF", bool(re.search(rules["spf"], s)) and s.endswith(("~all", "-all")), spf[0])
+        includes, ending, problem = follow_spf(spf[0])
+        right = not problem and any(re.search(rules["spf"], i) for i in includes) and ending in ("~all", "-all")
+        check("SPF", right, f"{spf[0]}: {problem}" if problem else spf[0])
 
     dk = [t for t in lookup(f"{selector}._domainkey.{d}", "TXT") if "v=dkim1" in t.lower().replace(" ", "")]
     if not dk:

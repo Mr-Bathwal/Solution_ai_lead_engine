@@ -3,6 +3,7 @@ import { hindiState } from '../public/i18n.js';
 import { calculatorState } from '../public/calculator.js';
 import { mailProvider } from '../outreach/mail_provider.js';
 import { PROVIDERS, providerFromEnv } from '../outreach/verify.js';
+import { followSpf } from '../util/spf.js';
 import * as nodeDns from 'node:dns/promises';
 import path from 'node:path';
 import { ConsentLedger } from '../consent/ledger.js';
@@ -232,8 +233,10 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
     const mx = (await timed(dns.resolveMx(domain), 8000).catch(() => [])).map((r) => r.exchange.toLowerCase());
     add(mx.some((x) => !provider || provider.mx.test(x)) ? ok('email', `MX ${domain}`, mx.join(', ')) : fail('email', `MX ${domain}`, mx.length ? mx.join(', ') : 'none', `point MX at ${provider?.name ?? 'the mail provider'} (ops/WEEK1_ACTIONS.md)`));
     const spf = (await txt(domain)).filter((t) => t.startsWith('v=spf1'));
-    add(spf.length === 1 && (!provider || provider.spf.test(spf[0])) && /[~-]all$/.test(spf[0]) ? ok('email', `SPF ${domain}`, spf[0])
-      : fail('email', `SPF ${domain}`, spf.length ? spf.join(' | ') : 'none', `one SPF record${provider ? ` with ${provider.spfText}` : ''}, ending in ~all or -all`));
+    const sent = spf.length === 1 ? await followSpf(spf[0], txt) : null;
+    const spfRight = sent && !sent.problem && (!provider || sent.includes.some((i) => provider.spf.test(i))) && /^[~-]all$/.test(sent.ending);
+    add(spfRight ? ok('email', `SPF ${domain}`, spf[0])
+      : fail('email', `SPF ${domain}`, spf.length ? [spf.join(' | '), sent?.problem].filter(Boolean).join(': ') : 'none', `one SPF record${provider ? ` with ${provider.spfText}` : ''}, ending in ~all or -all`));
     const dmarc = (await txt(`_dmarc.${domain}`)).find((t) => t.startsWith('v=DMARC1'));
     add(dmarc ? ok('email', `DMARC ${domain}`, dmarc) : fail('email', `DMARC ${domain}`, 'none', 'add a DMARC record with a reporting address'));
     const selector = env.DKIM_SELECTOR || provider?.selector || 'default';

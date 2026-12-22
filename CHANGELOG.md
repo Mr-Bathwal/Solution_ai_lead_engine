@@ -18,6 +18,10 @@ A review of the whole codebase, start to end. The most important corrections:
 - Admin shows what the engine understood of each business and what it would offer. The company page shows the
   schemes that suit it first.
 
+**The mail setup check**
+- SPF is followed the way a receiving server does, so a domain whose DNS host keeps the providers in a record of
+  its own (GoDaddy) is no longer reported as wrong, and one that needs more than 10 lookups is.
+
 **Reaching people**
 - An email is neither lost nor sent twice when the worker stops half-way.
 - A founder's reply that the mail server puts in Spam is read like any other, so nobody has to look for it
