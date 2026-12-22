@@ -94,13 +94,18 @@ def test_a_company_not_found_is_searched_again_at_day_7_30_and_90_then_no_more(d
     assert len(search.queries) == 1, "not twice the same day"
     rec = cache.get(db, "web", "website", GOMTI, t[0])
     assert (rec["expires_at"].replace(tzinfo=timezone.utc) - NOW).days == 120, "kept past the last retry"
-    for day, expected in [(6, 1), (7, 2), (20, 2), (30, 3), (89, 3), (90, 4), (200, 4)]:
+    for day, expected in [(6, 1), (7, 2), (20, 2), (30, 3), (89, 3), (90, 4), (120, 4)]:
         t[0] = NOW + timedelta(days=day)
-        if day == 200:
+        if day == 120:
             # past the record's life: still never a fifth search, because the fourth is the last
             cache.put(db, "web", "website", GOMTI, status="not_found", result={"attempts": [NOW.isoformat()] * 4}, now=t[0], ttl_days=120)
-        w().run(MONTH)
+        # the nightly runs with the month of its own day (day 30 is December, day 90 is February):
+        # a November shortlist is still searched again in those months
+        w().run(t[0].strftime("%Y-%m"))
         assert len(search.queries) == expected, (day, search.queries)
+    # after the live months a company is no longer a target at all
+    assert Websites(db, None, CAPS, fetcher=Fetcher({}), search=search, log=lambda *_: None,
+                    clock=lambda: NOW + timedelta(days=200))._shortlisted("2027-06") == []
 
 
 def test_no_guessing_robots_and_caps_are_respected_and_no_provider_means_contacts_only(db):
@@ -142,3 +147,32 @@ def test_a_changed_last_vowel_is_another_name_not_a_slip():
     from leadengine.names import typo_of
     assert not typo_of("hiranyo", "hiranya")
     assert typo_of("motors", "moors") and typo_of("yagnawealthh", "yagnawealth")
+
+
+def test_a_directory_domain_stored_earlier_is_never_crawled_for_addresses(db):
+    # stored before the directory list grew: the contacts step must still not collect the directory's support desk
+    _company(db, GOMTI, "GOMTI AGRO FOODS PRIVATE LIMITED")
+    db.companies.update_one({"_id": GOMTI}, {"$set": {"ids.domain": "tofler.in"}})
+    fetcher = Fetcher({"https://tofler.in/": (200, "<p>Write to support@tofler.in</p>")})
+    stats = Websites(db, None, CAPS, fetcher=fetcher, search=None, log=lambda *_: None, clock=lambda: NOW).run(MONTH)
+    assert fetcher.asked == [] and stats["contacts_skipped_shared_domain"] == 1
+    assert "website_email" not in db.companies.find_one({"_id": GOMTI})["attrs"]
+    # an address collected from that directory before is removed, with its contact form, and never used
+    db.companies.update_one({"_id": GOMTI}, {"$set": {
+        "attrs.website_email": {"value": "support@tofler.in", "source": "company_website", "seen_at": NOW,
+                                "ref": {"domain": "tofler.in", "legal_basis": "published_by_company"}},
+        "attrs.contact_form": {"value": "https://tofler.in/contact", "source": "company_website", "seen_at": NOW}}})
+    cache.put(db, "web", "contacts", GOMTI, status="found", result={"email": True}, kind="contact", now=NOW)
+    stats = Websites(db, None, CAPS, fetcher=fetcher, search=None, log=lambda *_: None, clock=lambda: NOW).run(MONTH)
+    attrs = db.companies.find_one({"_id": GOMTI})["attrs"]
+    assert stats["shared_addresses_dropped"] == 1 and "website_email" not in attrs and "contact_form" not in attrs
+    assert cache.get(db, "web", "contacts", GOMTI, NOW) is None
+
+
+def test_a_found_site_is_recorded_as_the_companys_domain_too(db):
+    _company(db, GOMTI, "GOMTI AGRO FOODS PRIVATE LIMITED")
+    q = '"GOMTI AGRO FOODS" Lucknow'
+    fetcher = Fetcher({"https://gomtiagro.in/": (200, HOME)})
+    Websites(db, None, CAPS, fetcher=fetcher, search=Search({q: [{"url": "https://gomtiagro.in/"}]}), log=lambda *_: None, clock=lambda: NOW).run(MONTH)
+    c = db.companies.find_one({"_id": GOMTI})
+    assert c["ids"]["domain"] == "gomtiagro.in" and c["attrs"]["domain"]["source"] == "web_discovery"

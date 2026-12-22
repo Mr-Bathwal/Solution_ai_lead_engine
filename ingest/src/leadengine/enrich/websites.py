@@ -6,8 +6,8 @@
             caps.json monthly.web_searches. A new company often has no website yet, so a company not
             found is searched again 7, 30 and 90 days after the first search, and then no more.
   confirm   a result is the company's site only if its domain carries the company's distinctive name
-            and the home page names the company (its name or its CIN). Directories, marketplaces and
-            social networks (web.SHARED_HOSTS, AGGREGATORS) are never taken for the company's site.
+            and the home page names the company (its name or its CIN). Shared hosts, directories and
+            marketplaces (web.NOT_A_COMPANY_DOMAIN) are never taken for the company's site.
   contacts  for shortlisted companies with a website (from a portal or from the search): the home page
             and up to three contact or about pages on the same site, through the polite fetcher
             (robots.txt, one request every few seconds), for a role address on the company's own
@@ -30,20 +30,14 @@ import requests
 from bs4 import BeautifulSoup
 
 from ..privacy import EMAIL_RX, is_role_address
-from ..web import SHARED_HOSTS, company_domain
+from ..web import company_domain, shared_host
 from . import cache
 from .caps import Meter
 
 PROVIDER = "web"
 RETRY_DAYS = (7, 30, 90)
 CONTACT_DAYS = 30
-AGGREGATORS = (
-    "zaubacorp.com", "tofler.in", "thecompanycheck.com", "indiafilings.com", "quickcompany.in", "falconebiz.com",
-    "instafinancials.com", "companydetails.in", "cleartax.in", "crunchbase.com", "tracxn.com", "glassdoor.co.in", "glassdoor.com",
-    "ambitionbox.com", "naukri.com", "mca.gov.in", "economictimes.indiatimes.com", "indiatimes.com", "wikipedia.org",
-    "corporatedir.com", "companyhouse.in", "registeredcompanies.in", "comprhensive.in", "allcompanydata.com", "bizdb.co.in",
-    "sulekha.com", "tradeindia.com", "exportersindia.com", "yellowpages.in", "grotal.com", "asklaila.com",
-)
+LIVE_MONTHS = 4          # the last retry (day 90) falls at most three calendar months after the shortlist
 # words that name no company in particular: a domain must carry more than these
 GENERIC = {"private", "limited", "pvt", "ltd", "opc", "llp", "india", "indian", "technologies", "technology", "tech", "solutions",
            "solution", "services", "service", "ventures", "enterprises", "enterprise", "industries", "global", "international",
@@ -151,7 +145,7 @@ def page_names_company(html: str, name: str, cin: str) -> bool:
 
 
 def excluded(domain: str) -> bool:
-    return any(domain == h or domain.endswith("." + h) for h in (*SHARED_HOSTS, *AGGREGATORS))
+    return shared_host(domain)
 
 
 # ---- contacts on a site --------------------------------------------------------------------------------
@@ -190,8 +184,15 @@ class Websites:
         self.stats = Counter()
 
     def _shortlisted(self, month: str) -> list[str]:
-        return [l["company_id"] for l in self.db.leads.find({"shortlist.month": month, "holdout": False, "eligible": True}, {"company_id": 1})
-                .sort("shortlist.rank", 1)]
+        """Companies shortlisted this month or in the last LIVE_MONTHS, still eligible and not in the
+        holdout: the day-30 and day-90 searches and the 30-day contacts re-read fall in later months than
+        the shortlist. This month's companies come first, then by rank."""
+        y, m = map(int, month.split("-"))
+        k = y * 12 + m - 1 - LIVE_MONTHS
+        since = f"{k // 12:04d}-{k % 12 + 1:02d}"
+        q = {"shortlist.month": {"$gte": since, "$lte": month}, "holdout": False, "eligible": True,
+             "stage": {"$in": ["shortlisted", "contacted", "engaged"]}}
+        return [l["company_id"] for l in self.db.leads.find(q, {"company_id": 1}).sort([("shortlist.month", -1), ("shortlist.rank", 1)])]
 
     def search_targets(self, month: str) -> list[dict]:
         ids = self._shortlisted(month)
@@ -215,13 +216,17 @@ class Websites:
         ids = self._shortlisted(month)
         now = self.clock()
         out = []
-        for c in self.db.companies.find({"_id": {"$in": ids}, "$or": [{"attrs.website": {"$exists": True}}, {"ids.domain": {"$nin": [None, ""]}}]},
-                                        {"name": 1, "attrs.website": 1, "ids.domain": 1}):
+        # ids.domain only: the KB leaves it empty for a website two startups share (a directory, a group's
+        # site), so falling back to attrs.website here would crawl exactly the site it refused
+        for c in self.db.companies.find({"_id": {"$in": ids}, "ids.domain": {"$nin": [None, ""]}}, {"name": 1, "ids.domain": 1}):
             if cache.get(self.db, PROVIDER, "contacts", c["_id"], now):
                 continue
-            domain = (c.get("ids") or {}).get("domain") or company_domain((c.get("attrs", {}).get("website") or {}).get("value"))
-            if domain:
+            domain = c["ids"]["domain"]
+            # a domain stored before the directory list grew is still never crawled for addresses
+            if not excluded(domain):
                 out.append({**c, "domain": domain})
+            else:
+                self.stats["contacts_skipped_shared_domain"] += 1
         return out
 
     def run(self, month: str, limit: int | None = None) -> dict:
@@ -234,9 +239,26 @@ class Websites:
                     self.stats["search_stopped_cap"] += 1
                     break
                 self._search_one(c)
+        self._drop_shared_addresses()
         for c in self.contact_targets(month)[:limit]:
             self._contacts_one(c)
         return dict(self.stats)
+
+    def _drop_shared_addresses(self):
+        """A website address collected from a domain now known to be a directory, a marketplace or a free
+        host is the directory's own desk, not the company's: it is removed (outreach never uses it), and
+        the contacts record is cleared so the company's real site is read once the KB finds it."""
+        for c in self.db.companies.find({"attrs.website_email.ref.domain": {"$type": "string"}},
+                                        {"attrs.website_email.ref.domain": 1, "attrs.contact_form": 1}):
+            domain = c["attrs"]["website_email"]["ref"]["domain"]
+            if not excluded(domain):
+                continue
+            unset = {"attrs.website_email": ""}
+            if company_domain((c["attrs"].get("contact_form") or {}).get("value")) is None:
+                unset["attrs.contact_form"] = ""
+            self.db.companies.update_one({"_id": c["_id"]}, {"$unset": unset, "$set": {"updated_at": self.clock()}})
+            self.db.enrichment_cache.delete_one({"_id": cache._id(PROVIDER, "contacts", c["_id"])})
+            self.stats["shared_addresses_dropped"] += 1
 
     def _fetch(self, url: str):
         try:
@@ -275,6 +297,7 @@ class Websites:
             self.db.companies.update_one({"_id": c["_id"], "attrs.website": {"$exists": False}}, {"$set": {
                 "attrs.website": {"value": f"https://{domain}", "source": "web_discovery", "confidence": "medium", "seen_at": now,
                                   "ref": {"query": q, "rank": rank, "provider": self.search.provider, "raw": ref}},
+                "attrs.domain": {"value": domain, "source": "web_discovery", "confidence": "medium", "seen_at": now},
                 "ids.domain": domain, "updated_at": now}})
             cache.put(self.db, PROVIDER, "website", c["_id"], status="found", result={"attempts": attempts, "domain": domain}, kind="company", now=now)
             self.stats["websites_found"] += 1

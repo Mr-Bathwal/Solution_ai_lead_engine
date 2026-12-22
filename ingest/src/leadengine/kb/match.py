@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 from ..ids import parse_cin
-from ..names import IGNORABLE, canonical, has_devanagari, is_generic, normalize_name, skeleton_keys, typo_of, variant_key
+from ..names import IGNORABLE, canonical, edit_at, has_devanagari, is_generic, normalize_name, skeleton_keys, typo_of, variant_key
 from ..web import company_domain
 from .entities import Startup
 
@@ -226,6 +226,24 @@ def _slip(x, y) -> bool:
     return not x[2] and not y[2] and (typo_of(x[1], y[1]) or typo_of(x[0], y[0]))
 
 
+def _spaced_slip(a, b) -> bool:
+    """One letter apart once the spaces are gone, with the slip inside a word: not initials ("R K Agro"
+    and "RKS Agro", "A B Infra" and "ABC Infra") and not a letter at a word's edge, which is how one
+    name is made from another ("Raj Kumar Agro" and "Rajkumari Agro", "S Square" and "Square")."""
+    if not typo_of(a.ident, b.ident):
+        return False
+    if any(len(w) <= 2 for w in (*a.words, *b.words)):
+        return False
+    at = edit_at(a.ident, b.ident)
+    edges = set()
+    for words in (a.words, b.words):
+        pos = 0
+        for w in words:
+            edges |= {pos, pos + len(w)}
+            pos += len(w)
+    return not edges & {at, at + 1} or at == len(min(a.ident, b.ident, key=len))
+
+
 def _agreement(a, b) -> str:
     if a.ident and a.ident == b.ident:
         return "same"
@@ -236,7 +254,7 @@ def _agreement(a, b) -> str:
         slips = [(x, y) for x, y in zip(A, B) if x[0] != y[0]]
         if len(slips) == 1 and _slip(*slips[0]):
             return "typo"
-    elif typo_of(a.ident, b.ident):
+    elif _spaced_slip(a, b):
         return "typo"                     # spacing differs as well as one letter: "Vastusmaart" / "Vastu Smart"
     dA, dB = [w for w in A if not w[2]], [w for w in B if not w[2]]
     if dA and len(dA) == len(dB):
@@ -773,9 +791,11 @@ _METHOD_ORDER = {"exact_name": 0, "same_name": 1, "variant_name": 1, "transliter
 def decide(s: Startup, index: CompanyIndex, exact: list[Candidate], fuzzy: list[Candidate],
            reviews: dict[str, dict]) -> Decision:
     """One startup's link. `reviews` maps company_id -> a person's decision on this pair."""
-    if not s.is_registered_entity:
-        return Decision(s.key, "unlinked", evidence={"reason": f"a {s.entity_type.lower()} has no CIN or LLPIN"})
     same = sorted({cid for cid, r in reviews.items() if r["decision"] == "same"})
+    # a person's decision always wins, the portal's dropdown included: a founder who picked
+    # "Partnership" for a registered LLP is linked once a reviewer says so
+    if not s.is_registered_entity and not same:
+        return Decision(s.key, "unlinked", evidence={"reason": f"a {s.entity_type.lower()} has no CIN or LLPIN"})
     if same:
         held = [cid for cid in same if cid in index.by_id]
         if len(same) == 1 and held:
@@ -839,10 +859,17 @@ def decide(s: Startup, index: CompanyIndex, exact: list[Candidate], fuzzy: list[
         exact_ids = [x for x in cands if x.method == "exact_name"]
         written = top.evidence.get("form_in_name", True)
         dated = beyond_ev["founder_year_agrees"] is True or beyond_ev["listed_soon_after_incorporation"] is True
-        if len(exact_ids) == 1 and not against and beyond_ev["founder_year_agrees"] is not False and (written or dated):
+        # "Kunjal Industries Pvt Ltd" and the brand "Kunjal": the founder wrote the registered name out, and
+        # it is not this company's, so "Kunjal" matching KUNJAL PRIVATE LIMITED is another company's name
+        registered = {clean for clean, _, k in s.name_keys() if k.legal_form}
+        brand_only = not written and bool(registered) and c.clean not in registered
+        if len(exact_ids) == 1 and not against and beyond_ev["founder_year_agrees"] is not False and (written or dated) \
+                and not brand_only:
             return Decision(s.key, "linked", c.id, "exact_name", 1.0, shown, ev)
         ev["why_review"] = ("; ".join(against) or
-                            ("the founder's year of establishment is more than a year from incorporation"
+                            ("only the brand name matched; the registered name the founder wrote is another"
+                             if brand_only else
+                             "the founder's year of establishment is more than a year from incorporation"
                              if beyond_ev["founder_year_agrees"] is False else
                              "several exact names" if len(exact_ids) > 1 else
                              "the name carries no legal form, so it may be a brand; nothing dates it to this company"))
@@ -979,6 +1006,8 @@ def run(db, startups: dict[str, Startup], *, log=print, use_splink: bool = True,
                "evidence": d.evidence, "model_version": MODEL_VERSION, "decided_by": d.decided_by,
                "matcher": {"status": m.status, "company_id": m.company_id, "method": m.method, "probability": _f(m.probability)}}
         old = existing.get(doc["_id"])
+        if old and kept_ai_check(old, doc):
+            doc["ai_check"] = old["ai_check"]
         if old and all(old.get(f) == v for f, v in doc.items()):
             continue      # unchanged: keep its date, so "linked on" stays the day the link was made
         stats["links_changed"] += 1
@@ -996,3 +1025,16 @@ def run(db, startups: dict[str, Startup], *, log=print, use_splink: bool = True,
 
 def _f(x):
     return None if x is None or (isinstance(x, float) and math.isnan(x)) else float(x)
+
+
+def kept_ai_check(old: dict, doc: dict) -> bool:
+    """The AI's advice on a pair a person must decide (services/src/admin/ai_check.js) still holds when the
+    link is still for review and the companies it judged are still the ones shown, the most likely first.
+    Probabilities drift every time the universe changes (each crawl, each MCA month); that alone must not
+    throw the advice away and spend the LLM budget asking again."""
+    check = old.get("ai_check")
+    if not check or old.get("status") != "review" or doc["status"] != "review":
+        return False
+    judged = {v.get("company_id") for v in check.get("verdicts") or []}
+    shown = [c.get("company_id") for c in (doc.get("candidates") or [])[:3]]
+    return bool(judged) and bool(shown) and shown[0] in judged and judged <= set(shown)

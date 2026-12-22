@@ -22,3 +22,33 @@ def test_after_five_failures_in_a_row_the_night_uses_the_provisional_rules():
     sources = [schemes.verdicts_for(f, client=c)[1] for _ in range(100)]
     assert set(sources) == {"provisional_rules"}
     assert c.session.calls == schemes.PlatformRulesClient.MAX_CONSECUTIVE_FAILURES == 5
+
+
+class Answers:
+    """The platform answers 200 with a body that is not {verdicts: [...]}."""
+
+    def __init__(self, body):
+        self.body = body
+
+    def post(self, *a, **kw):
+        body = self.body
+
+        class R:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return body
+        return R()
+
+
+def test_an_answer_that_is_not_an_object_falls_back_instead_of_failing_the_night():
+    f = schemes.Facts(kind="company", type_code="PTC", incorporated=date(2026, 9, 1), as_of=date(2026, 10, 27))
+    for body in ([], "ok", None, {"verdicts": "none"}, {"verdicts": ["eligible"]}):
+        c = schemes.PlatformRulesClient("https://rules.example", "k")
+        c.session = Answers(body)
+        verdicts, source = schemes.verdicts_for(f, client=c)
+        if isinstance(body, dict) and isinstance(body["verdicts"], list):
+            assert source == "platform_rules_engine" and verdicts == [], body   # entries that are not objects are skipped
+        else:
+            assert source == "provisional_rules" and c.failures == 1, body

@@ -142,6 +142,30 @@ def test_places():
     assert places.district("Sector 62, Noida, Uttar Pradesh 201309") == "Gautam Buddha Nagar"
     assert places.district("Mall Road, Kanpur Dehat") == "Kanpur Dehat"
     assert places.pincode("Civil Lines, Allahabad 211 001") == "211001"
+    assert places.pincode("Rajpur Road, Dehradun 248001") is None, "an Uttarakhand PIN is not a UP PIN"
+
+
+@pytest.mark.parametrize("address, roc, in_up", [
+    # the last place named decides; a district name alone is not enough (the same names exist elsewhere)
+    ("Agra Road, Bhiwandi, Thane, Maharashtra 421302", "", False),
+    ("Hamirpur, Himachal Pradesh", "", False),
+    ("Pratapgarh, Rajasthan", "", False),
+    ("Harijan Basti, New Delhi 110001", "", False),
+    ("North Lakhimpur, Assam", "", False),
+    ("Kheri Kalan, Faridabad", "", False),
+    ("Mau, Bhind, MP", "", False),
+    ("Rajpur Road, Dehradun 248001", "", False),
+    ("Kashipur 244713", "", False),
+    ("Gomti Nagar, Lucknow", "", False),
+    ("Delhi Road, Meerut, Uttar Pradesh", "", True),
+    ("Delhi-Meerut Road, Ghaziabad 201001", "", True),
+    ("Civil Lines, Moradabad 244001", "", True),
+    ("near Punjab National Bank, Hazratganj, Lucknow 226001", "", True),
+    ("Gomti Nagar, Lucknow", "RoC-Kanpur", True),
+    ("Rajpur Road, Dehradun, Uttarakhand", "RoC-Kanpur", False),
+])
+def test_an_address_is_in_up_only_when_it_ends_there(address, roc, in_up):
+    assert places.in_up(address, roc) is in_up
 
 
 # ---- failures, envelopes and the sandbox ----------------------------------------------------------

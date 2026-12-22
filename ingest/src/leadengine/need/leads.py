@@ -31,6 +31,7 @@ import hashlib
 import hmac
 import math
 import os
+import re
 from collections import Counter
 from datetime import date, datetime, timezone
 
@@ -103,8 +104,10 @@ def eligibility(c, inc: date | None, as_of: date, cfg: dict) -> list[str]:
     elif (as_of - inc).days > e["max_age_years"] * 365.25:
         out.append(f"older than {e['max_age_years']} years")
     status = _attr(c, "company_status")
-    if status and str(status).strip().lower() not in ("active", "active compliant"):
+    if status and " ".join(re.findall(r"[a-z]+", str(status).lower())) not in ("active", "active compliant"):
         out.append(f"registry status is {status}")
+    if ((c.get("attrs") or {}).get("state_evidence") or {}).get("withdrawn_at"):
+        out.append("no longer shown to be in UP (the portal startup that placed it there is no longer linked to it)")
     return out
 
 

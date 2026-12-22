@@ -9,7 +9,10 @@ That conclusion is only as good as the link. So the LLPs found here are first of
 as candidates (`candidates`), and only those a startup is actually linked to are written to the
 database (`store`). An LLP stored on an earlier run whose link has since gone (a reviewer said
 "different", the startup was renamed or left the portal) has nothing left saying it is in UP; the
-companies collection holds UP companies only, so it is removed again.
+companies collection holds UP companies only, so it is removed again - unless the engine has already
+written to it, drafted for it or heard from it. Then the record stays, so its history, its page and a
+reply's thread still resolve, with the UP evidence marked withdrawn: the need engine never picks it
+again (need/leads.py).
 
 The LLP sheets are read straight from the MCA files kept in the raw store. A file never changes
 under its raw key, so its parsed LLP rows are kept in enrichment_cache (provider "kb", op
@@ -96,6 +99,18 @@ def candidates(db, rawstore, startups: dict[str, Startup], *, log=print) -> LlpC
     return out
 
 
+def has_history(db, company_ids: list[str]) -> set[str]:
+    """Companies the engine has acted on: a message drafted or sent, an activity (a reply, a call, a
+    claim), or a lead past the shortlist. Deleting one would orphan that history."""
+    if not company_ids:
+        return set()
+    ids = {"$in": list(company_ids)}
+    out = set(db.messages.distinct("company_id", {"company_id": ids}))
+    out |= set(db.activities.distinct("company_id", {"company_id": ids}))
+    out |= set(db.leads.distinct("company_id", {"company_id": ids, "stage": {"$nin": ["discovered", "shortlisted"]}}))
+    return out
+
+
 def store(db, cands: LlpCandidates, *, log=print) -> dict:
     """Writes the LLPs a startup is linked to; removes portal-found LLPs no link holds any more."""
     linked = {}
@@ -132,8 +147,13 @@ def store(db, cands: LlpCandidates, *, log=print) -> dict:
     stale = [d["_id"] for d in db.companies.find({"kind": "llp", "attrs.state_evidence.source": "startup_portals"},
                                                  {"sources": 1})
              if d["_id"] not in linked and set(d.get("sources") or []) <= own]
-    removed = db.companies.delete_many({"_id": {"$in": stale}}).deleted_count if stale else 0
-    stats = {"llps_found": len(ops), "llps_withdrawn": removed}
+    history = has_history(db, stale)
+    removed = db.companies.delete_many({"_id": {"$in": [i for i in stale if i not in history]}}).deleted_count if stale else 0
+    kept = db.companies.update_many(
+        {"_id": {"$in": sorted(history)}, "attrs.state_evidence.withdrawn_at": {"$exists": False}},
+        {"$set": {"attrs.state_evidence.withdrawn_at": now, "attrs.state_evidence.confidence": "low", "updated_at": now}}
+    ).modified_count if history else 0
+    stats = {"llps_found": len(ops), "llps_withdrawn": removed, "llps_withdrawn_kept_for_history": kept}
     log(f"llp: {len(ops)} UP LLPs linked from {cands.stats.get('llp_rows_read', 0)} LLP rows in the MCA files"
         + (f"; {removed} no longer linked removed" if removed else ""))
     return stats

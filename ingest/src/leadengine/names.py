@@ -33,6 +33,14 @@ def _deletes(word: str) -> set:
     return {word[:i] + word[i + 1:] for i in range(len(word))}
 
 
+def edit_at(a: str, b: str) -> int:
+    """Where two strings one edit apart first differ (the length of the shorter if one extends the other)."""
+    i = 0
+    while i < min(len(a), len(b)) and a[i] == b[i]:
+        i += 1
+    return i
+
+
 def one_edit(a: str, b: str) -> bool:
     """True if a and b differ by exactly one insertion, deletion, substitution or swap of two
     neighbouring letters."""
@@ -203,9 +211,11 @@ def typo_of(a: str, b: str) -> bool:
     """True if one distinctive word is a plausible slip of the other: one edit apart, at least five
     letters, the same first letter, and a letter added at the very end only if it doubles the one
     before it or makes a plural. "Moors"/"Motors" and "Yagnawealthh"/"Yagnawealth" pass; "FGEV"/"FIEV"
-    (too short), "Matrix"/"Datrix" (first letter) and "KavachX"/"Kavach" (a letter added as a suffix,
-    which is how brands are made) do not."""
+    (too short), "Matrix"/"Datrix" (first letter), "KavachX"/"Kavach" (a letter added as a suffix,
+    which is how brands are made) and "MPBESS3"/"MPBESS2" (a number: the next company of a series) do not."""
     if a == b or min(len(a), len(b)) < 5 or a[0] != b[0] or not one_edit(a, b):
+        return False
+    if sorted(ch for ch in a if ch.isdigit()) != sorted(ch for ch in b if ch.isdigit()):
         return False
     # "Hiranya" and "Hiranyo": brands are made by changing the last vowel, so that is not a slip
     if len(a) == len(b) and a[:-1] == b[:-1] and a[-1] in "aeiouy" and b[-1] in "aeiouy":

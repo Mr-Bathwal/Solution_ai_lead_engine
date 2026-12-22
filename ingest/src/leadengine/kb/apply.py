@@ -6,6 +6,10 @@ the portal, not what the registry says). The registry's own attributes are never
 
 The run is a full rebuild, so it is reproducible: a company that is no longer linked (a reviewer said
 "different") loses its portal attributes, its UPLC numbers and the portal sources in the same write.
+
+A website two different startups give is nobody's own (a directory, an incubator's or a parent
+group's site): its domain is not written, so its addresses are never collected for either. A domain
+another source found (the registry, web discovery) is never touched here.
 """
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -22,6 +26,18 @@ PORTAL_ATTRS = {
     "portal_industry": "industry", "stage": "stage", "incubators": "incubators", "women_led": "women_led",
     "startinup_listed": None, "upsm_listed": None, "portal_since": "since", "domain": None,
 }
+
+
+def shared_portal_domains(startups: dict[str, Startup], links: dict[str, list[str]]) -> set[str]:
+    """Domains that two or more different startups give as their website. Startups linked to the same
+    company count once (one company listed on two portals is one owner)."""
+    company_of = {k: cid for cid, keys in links.items() for k in keys}
+    owners = defaultdict(set)
+    for key, s in startups.items():
+        d = company_domain(s.website)
+        if d:
+            owners[d].add(company_of.get(key, key))
+    return {d for d, who in owners.items() if len(who) > 1}
 
 
 def _attrs_for(s: Startup) -> dict:
@@ -60,14 +76,18 @@ def apply_links(db, startups: dict[str, Startup], *, log=print) -> dict:
     # that loses its link to one keeps it in ids.uplc_former, so its page can say it was listed until then
     gone = {d["natural_key"] for d in db.source_state.find({"source": {"$in": ["startinup", "upsm"]}, "gone_since": {"$ne": None}},
                                                           {"natural_key": 1})} - set(startups)
+    shared = shared_portal_domains(startups, links)
     now = datetime.now(timezone.utc)
     ops, stats = [], defaultdict(int)
+    stats["shared_domains_refused"] = len(shared)
     projection = {"sources": 1, "ids": 1, **{f"attrs.{a}.source": 1 for a in PORTAL_ATTRS}}
     for c in db.companies.find({"_id": {"$in": list(touched)}}, projection):
         keys = sorted(links.get(c["_id"], []))
         desired = {}
         for k in keys:                       # with several portal entries for one company, the first wins per field
             for attr, val in _attrs_for(startups[k]).items():
+                if attr == "domain" and val[0] in shared:
+                    continue
                 desired.setdefault(attr, val)
         sets = {"updated_at": now, "ids.uplc": [k for k in keys if k.startswith("UPLC_")]}
         ids = c.get("ids") or {}

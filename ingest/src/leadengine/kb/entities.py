@@ -15,6 +15,7 @@ from datetime import date, datetime
 from ..names import normalize_name
 from ..sink import MongoSink
 from ..sources import upsm
+from ..util import IST
 
 ENTITY_FORMS = {"Private Limited": "pvt ltd", "OPC": "opc pvt ltd", "LLP": "llp"}
 ENTITY_TYPES = {"Private Limited", "OPC", "LLP", "Partnership", "Proprietorship"}
@@ -71,17 +72,21 @@ class Startup:
         return out
 
 
+def _today_ist() -> date:
+    return datetime.now(IST).date()
+
+
 def _year(v) -> int | None:
     """A year of establishment a startup could really have: from 1990 to next year. "1970" and the
     like are an empty date field read as a timestamp, not a founder's answer."""
     m = re.fullmatch(r"\s*(\d{4})\s*", str(v or ""))
-    return int(m[1]) if m and 1990 <= int(m[1]) <= date.today().year + 1 else None
+    return int(m[1]) if m and 1990 <= int(m[1]) <= _today_ist().year + 1 else None
 
 
 def _date(v) -> str | None:
     """An ISO date the portals could really have produced (2015 to today); logo timestamps are
     sometimes in milliseconds and decode to years like 2091."""
-    ok = isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) and "2015-01-01" <= v <= date.today().isoformat()
+    ok = isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) and "2015-01-01" <= v <= _today_ist().isoformat()
     return v if ok else None
 
 
@@ -153,10 +158,3 @@ def _drop_superseded(out: dict[str, Startup]) -> dict[str, Startup]:
             if not k.startswith("name:") or (k[5:] not in numbered
                                               and not any(normalize_name(n).clean in numbered for n in [*s.names, s.brand] if n))}
 
-
-def since_year(s: Startup) -> int | None:
-    return int(s.since[:4]) if s.since else None
-
-
-def as_of(dt: datetime | None) -> str | None:
-    return dt.date().isoformat() if dt else None

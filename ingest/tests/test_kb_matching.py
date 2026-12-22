@@ -2,7 +2,7 @@
 is counted once, the year gate, labels, precision after a rebuild, the self-tests, reviews, one
 company per startup, LLPs that lose their link, stale links and provenance."""
 import csv
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -69,6 +69,19 @@ def test_generic_slips_and_distinctive_typos():
     assert not typo_of("fgev", "fiev"), "four letters is too short to call a slip"
     assert not typo_of("matrix", "datrix"), "first letter differs"
     assert not typo_of("kavachx", "kavach"), "a letter added as a suffix is how brands are made"
+    assert not typo_of("mpbess3", "mpbess2") and not typo_of("assetco1", "assetco2"), "a number is the next company of a series"
+
+
+@pytest.mark.parametrize("a, b, typo", [
+    ("Vastusmaart", "Vastu Smart", True),             # spacing and one letter inside a word
+    ("R K Agro", "RKS Agro", False),                  # initials
+    ("A B Infra", "ABC Infra", False),
+    ("S Square Infra", "Square Infra", False),
+    ("Raj Kumar Agro", "Rajkumari Agro", False),      # a letter at a word's edge makes another name
+    ("AVAADA MPBESS3", "AVAADA MPBESS2", False),
+])
+def test_a_slip_across_different_spacing_must_be_inside_a_word(a, b, typo):
+    assert (match._agreement(normalize_name(a), normalize_name(b)) == "typo") is typo
 
 
 def test_generic_words_count_when_names_are_compared():
@@ -150,6 +163,39 @@ def test_a_bare_name_needs_something_that_dates_it():
     assert match.decide(S("Shramik Rojgar", year=None, since=None), _index(c), exact, [], {}).status == "review"
     dated = S("Shramik Rojgar", year=2026, since="2026-08-21")
     assert match.decide(dated, _index(c), match.exact_candidates(dated, _index(c)), [], {}).status == "linked"
+
+
+def test_a_brand_never_links_to_a_company_when_the_founder_wrote_another_registered_name():
+    # the founder's company (Kunjal Industries) is outside the universe; a same-brand company is inside it
+    other = C("U62099UP2026PTC000008", "KUNJAL PRIVATE LIMITED", inc="2026-03-02")
+    s = Startup(key="S", names=["Kunjal Industries Pvt Ltd", "Kunjal"], entity_type="Private Limited", year=2026, since="2026-08-01")
+    d = match.decide(s, _index(other), match.exact_candidates(s, _index(other)), [], {})
+    assert d.status == "review" and "only the brand name matched" in d.evidence["why_review"]
+    # the registered name the founder wrote is still linked; with both companies held, a person decides
+    own = C("U62099UP2026PTC000009", "KUNJAL INDUSTRIES PRIVATE LIMITED", inc="2026-03-02")
+    d = match.decide(s, _index(own), match.exact_candidates(s, _index(own)), [], {})
+    assert d.status == "linked" and d.company_id == own.id
+    assert match.decide(s, _index(own, other), match.exact_candidates(s, _index(own, other)), [], {}).status == "review"
+
+
+def test_a_reviewers_same_outranks_the_portals_dropdown():
+    llp = C("ACX-1234", "SPTIX AI LLP", kind="llp")
+    s = S("Sptix AI", entity_type="Partnership")
+    assert match.decide(s, _index(llp), [], [], {}).status == "unlinked"
+    review = {"ACX-1234": {"decision": "same", "decided_by": "r@x.in"}}
+    d = match.decide(s, _index(llp), [], [], review)
+    assert d.status == "linked" and d.method == "manual" and d.company_id == "ACX-1234"
+
+
+def test_registry_statuses_are_read_whatever_the_punctuation():
+    from datetime import date as d_
+    from leadengine.need.leads import eligibility
+    cfg = {"eligibility": {"type_codes": ["PTC"], "max_age_years": 10}}
+    def c(status):
+        return {"_id": "U62099UP2026PTC000001", "attrs": {"company_status": {"value": status}}}
+    for ok in ("Active", "ACTIVE", "Active (Compliant)", "Active-Compliant", " active compliant "):
+        assert eligibility(c(ok), d_(2026, 6, 1), d_(2026, 11, 1), cfg) == [], ok
+    assert eligibility(c("Strike Off"), d_(2026, 6, 1), d_(2026, 11, 1), cfg) == ["registry status is Strike Off"]
 
 
 def test_tied_candidates_are_shown_in_the_same_order_on_every_run():
@@ -274,6 +320,27 @@ def test_an_llp_is_stored_only_while_a_link_holds_and_its_sheet_is_parsed_once(d
     stats = build.build(db, raw, log=lambda m: None, use_splink=False)
     assert stats["llp"]["llp_sheets_cached"] == 1 and not stats["llp"].get("llp_sheets_parsed")
     assert stats["llp"]["llps_withdrawn"] == 1 and db.companies.find_one({"_id": "ACX-9818"}) is None
+
+
+def test_an_llp_already_written_to_is_kept_with_its_up_evidence_withdrawn(db, raw, loaded2):
+    from leadengine.need.leads import eligibility
+    build.build(db, raw, log=lambda m: None, use_splink=False)
+    now = datetime.now(timezone.utc)
+    db.leads.insert_one({"company_id": "ACX-9818", "stage": "contacted", "holdout": False, "eligible": True, "cohort": "2026-05",
+                         "created_at": now, "updated_at": now})
+    db.match_reviews.insert_one({"_id": "startup:UPLC_00000004|ACX-9818", "entity_type": "startup", "entity_key": "UPLC_00000004",
+                                 "company_id": "ACX-9818", "decision": "different", "decided_by": "r@x.in", "decided_at": now, "source": "admin"})
+    stats = build.build(db, raw, log=lambda m: None, use_splink=False)
+    c = db.companies.find_one({"_id": "ACX-9818"})
+    assert stats["llp"]["llps_withdrawn"] == 0 and stats["llp"]["llps_withdrawn_kept_for_history"] == 1
+    assert c["attrs"]["state_evidence"]["withdrawn_at"] and c["attrs"]["state_evidence"]["confidence"] == "low"
+    cfg = {"eligibility": {"type_codes": ["LLP", "PTC"], "max_age_years": 10}}
+    assert any("no longer shown to be in UP" in r for r in eligibility(c, date(2026, 5, 8), date(2026, 11, 1), cfg))
+    # the next night changes nothing more; a link that comes back clears the mark
+    assert build.build(db, raw, log=lambda m: None, use_splink=False)["llp"]["llps_withdrawn_kept_for_history"] == 0
+    db.match_reviews.delete_many({})
+    build.build(db, raw, log=lambda m: None, use_splink=False)
+    assert "withdrawn_at" not in db.companies.find_one({"_id": "ACX-9818"})["attrs"]["state_evidence"]
 
 
 def test_stale_links_and_superseded_name_cards_are_dropped(db, raw, loaded2):

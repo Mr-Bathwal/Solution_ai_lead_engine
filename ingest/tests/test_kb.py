@@ -153,3 +153,59 @@ def test_a_legal_form_in_the_name_outranks_the_portals_dropdown():
     s = Startup(key="S", names=["Dihaan Services Groups LLP"], entity_type="Partnership")
     assert s.is_registered_entity
     assert not Startup(key="T", names=["Hamlet Bakers"], entity_type="Partnership").is_registered_entity
+
+
+def test_a_directory_page_or_a_site_two_startups_share_is_never_a_companys_domain(db, raw, loaded):
+    # Vezras's founder and SPTIX's founder both give vezras.in (a parent group's or an incubator's site);
+    # Rivika's founder gives the company's Tofler page. None of them is the company's own domain.
+    recs = [
+        _sui("UPLC_00000001", "VEZRAS TECHNOLOGIES PRIVATE LIMITED", website="https://www.vezras.in/", brand="Vezras"),
+        _sui("UPLC_00000004", "SPTIX AI LLP", entity_type="LLP", website="https://vezras.in/portfolio/sptix"),
+        _sui("UPLC_00000005", "Rivika Organic Foods Pvt. Ltd.", website="https://www.tofler.in/rivika-organic-foods/company/U10799UP2026PTC100004",
+             active_since="2026-01-02"),
+    ]
+    run_source(ListSource("startinup", recs), sink=loaded, rawstore=raw, log=lambda m: None)
+    build.build(db, raw, log=lambda m: None, use_splink=False)
+    for cid in ("U62099UP2026PTC100001", "ACX-9818", "U10799UP2026PTC100004"):
+        c = db.companies.find_one({"_id": cid})
+        assert (c.get("ids") or {}).get("domain") is None and "domain" not in c["attrs"], (cid, c.get("ids"), c["attrs"].get("domain"))
+    # the website the founder gave is still shown as given; only the domain (what is crawled) is refused
+    assert db.companies.find_one({"_id": "U62099UP2026PTC100001"})["attrs"]["website"]["value"] == "https://www.vezras.in/"
+
+
+def test_a_domain_web_discovery_found_survives_the_nightly_rebuild(db, raw, loaded):
+    build.build(db, raw, log=lambda m: None, use_splink=False)
+    now = datetime.now(timezone.utc)
+    db.companies.update_one({"_id": "U85500UP2026PTC100003"}, {"$set": {
+        "attrs.website": {"value": "https://frontierlabs.in", "source": "web_discovery", "confidence": "medium", "seen_at": now},
+        "attrs.domain": {"value": "frontierlabs.in", "source": "web_discovery", "confidence": "medium", "seen_at": now},
+        "ids.domain": "frontierlabs.in"}})
+    build.build(db, raw, log=lambda m: None, use_splink=False)
+    c = db.companies.find_one({"_id": "U85500UP2026PTC100003"})
+    assert c["ids"]["domain"] == "frontierlabs.in" and c["attrs"]["domain"]["source"] == "web_discovery"
+
+
+def test_directories_marketplaces_and_free_hosts_are_not_company_domains():
+    for url in ("https://www.thecompanycheck.com/company/x", "https://www.tofler.in/x/company/U1", "listmyindia.com/x",
+                "https://www.amazon.in/stores/Vezras/page/1", "https://www.flipkart.com/vezras-store", "vezras.blogspot.in",
+                "https://vezras.web.app", "https://vezras.firebaseapp.com", "vezras.000webhostapp.com", "https://vezras.odoo.com"):
+        assert company_domain(url) is None, url
+    assert company_domain("https://amazonia-agro.in") == "amazonia-agro.in", "a name that merely starts like a marketplace is fine"
+
+
+def test_the_ai_advice_on_a_review_pair_survives_a_rebuild_while_its_candidates_hold(db, raw, loaded):
+    build.build(db, raw, log=lambda m: None, use_splink=False)
+    link = db.entity_links.find_one({"status": "review", "candidates.0": {"$exists": True}})
+    assert link, "the fixture has a pair for a person to decide"
+    top = link["candidates"][0]["company_id"]
+    advice = {"at": datetime.now(timezone.utc), "model": "test", "prompt_version": "v1",
+              "verdicts": [{"company_id": top, "same": "no", "reason": "different words"}]}
+    # the matcher's numbers drift (the universe changed): the link is rewritten, the advice is kept
+    db.entity_links.update_one({"_id": link["_id"]}, {"$set": {"ai_check": advice, "probability": 0.123}})
+    build.build(db, raw, log=lambda m: None, use_splink=False)
+    assert db.entity_links.find_one({"_id": link["_id"]})["ai_check"]["verdicts"] == advice["verdicts"]
+    # advice about a company that is no longer shown is dropped, so the pair is asked about again
+    other = {**advice, "verdicts": [{"company_id": "U00000XX2020PTC000000", "same": "no", "reason": "x"}]}
+    db.entity_links.update_one({"_id": link["_id"]}, {"$set": {"ai_check": other, "probability": 0.123}})
+    build.build(db, raw, log=lambda m: None, use_splink=False)
+    assert "ai_check" not in db.entity_links.find_one({"_id": link["_id"]})

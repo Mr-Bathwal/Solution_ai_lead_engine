@@ -157,9 +157,11 @@ class PlatformRulesClient:
                               headers={"Authorization": f"Bearer {self.key}"})
         r.raise_for_status()
         body = r.json()
+        if not isinstance(body, dict) or not isinstance(body.get("verdicts", []), list):
+            raise ValueError("the rules engine's answer is not {verdicts: [...]}")
         out = []
         for v in body.get("verdicts", []):
-            if v.get("verdict") not in VERDICTS:
+            if not isinstance(v, dict) or v.get("verdict") not in VERDICTS:
                 continue
             out.append({**v, "by": "platform_rules_engine", "rules_version": body.get("rules_version")})
         return out

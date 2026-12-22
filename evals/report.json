@@ -1,8 +1,8 @@
 {
  "meta": {
-  "at": "2026-12-22T00:54:10.628Z",
-  "ist": "2026-12-22 06:24",
-  "seconds": 15.5,
+  "at": "2026-12-22T01:08:12.074Z",
+  "ist": "2026-12-22 06:38",
+  "seconds": 15.6,
   "harnessErrors": [],
   "blocked": []
  },
@@ -1390,7 +1390,7 @@
   },
   "database": {
    "ok": true,
-   "seconds": 3
+   "seconds": 2.9
   },
   "gate": {
    "cases": 39,
@@ -2164,15 +2164,15 @@
    "tests": {
     "real": {
      "node": 285,
-     "python": 299,
-     "total": 584,
+     "python": 332,
+     "total": 617,
      "node_how": "static count of test( and it( calls in services/test/*.test.js",
      "python_how": "pytest --collect-only (collects, runs nothing)"
     },
     "quoted": [
      {
       "where": "README.md:13",
-      "total": 585
+      "total": 618
      },
      {
       "where": "docs/HANDOVER.md:158",
@@ -2180,12 +2180,12 @@
      },
      {
       "where": "docs/HANDOVER.md:159",
-      "python": 299
+      "python": 332
      }
     ],
     "mismatches": []
    },
-   "seconds": 2.3
+   "seconds": 2.4
   },
   "matching": {
    "matching": {
@@ -3180,7 +3180,7 @@
     ],
     "leaked": []
    },
-   "seconds": 2.3,
+   "seconds": 2.4,
    "network_blocked": []
   }
  }

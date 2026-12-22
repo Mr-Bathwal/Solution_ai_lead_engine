@@ -61,8 +61,7 @@ def _in_up(fields: dict, item: dict) -> bool:
     """Whether a vendor answer places the registered office in Uttar Pradesh (an LLPIN carries no state)."""
     addr = fields.get("address") or item.get("address") or ""
     addr = ", ".join(str(v) for v in addr.values() if v) if isinstance(addr, dict) else str(addr)
-    roc = str(fields.get("roc") or item.get("roc") or "").lower()
-    return bool(places.district(addr)) or "uttar pradesh" in addr.lower() or "kanpur" in roc or "uttar pradesh" in roc
+    return places.in_up(addr, str(fields.get("roc") or item.get("roc") or ""))
 
 
 def _company_sets(fields: dict, op: str, raw_key, now) -> dict:
