@@ -15,9 +15,9 @@ import { STAGING_CID, assertStaging, seedStaging } from './staging.js';
  *   2. the email is drafted and passes the 18 checks
  *   3. it is approved (as "staging:smoke": staging only, to our own mailbox) and the compliance gate
  *      lets it through
- *   4. it really leaves through Zoho SMTP
+ *   4. it really leaves through the mailbox's own SMTP server
  *   5. it arrives in the other mailbox (read with IMAP), with the unsubscribe headers, the page and
- *      unsubscribe links, and Zoho's DKIM signature
+ *      unsubscribe links, and the provider's DKIM signature
  *   6. the other mailbox replies "What are your charges? Please call me."
  *   7. the engine reads the reply, matches it to the email, labels it interested, stops the
  *      follow-up and moves the lead to engaged
@@ -127,7 +127,7 @@ export async function runSmoke(deps, { dbName, caps, root, buildDeps, sendReply 
     if (!new RegExp(`${deps.publicBaseUrl.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}/c/`).test(delivered.p.text)) problems.push('no company page link');
     if (!/\/u\/[A-Za-z0-9_-]+/.test(delivered.p.text)) problems.push('no unsubscribe link');
     if (problems.length) throw new Error(problems.join('; '));
-    const dkim = /^DKIM-Signature:/im.test(head) ? 'DKIM-signed' : 'NOT DKIM-signed (publish Zoho\'s DKIM key)';
+    const dkim = /^DKIM-Signature:/im.test(head) ? 'DKIM-signed' : 'NOT DKIM-signed (publish the DKIM key)';
     const auth = /^Authentication-Results:.*$/im.exec(head)?.[0]?.slice(0, 160) ?? 'no Authentication-Results header';
     return `arrived; headers and links present; ${dkim}; ${auth}`;
   })) return done();

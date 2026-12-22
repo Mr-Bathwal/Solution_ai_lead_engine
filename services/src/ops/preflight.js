@@ -1,6 +1,7 @@
 import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { hindiState } from '../public/i18n.js';
 import { calculatorState } from '../public/calculator.js';
+import { mailProvider } from '../outreach/mail_provider.js';
 import { PROVIDERS, providerFromEnv } from '../outreach/verify.js';
 import * as nodeDns from 'node:dns/promises';
 import path from 'node:path';
@@ -163,6 +164,10 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
     add(fail('email', 'warm-up log', `caps.json says the warm-up began ${cfg.caps.email.warmup_start}, but ops/warmup_plan.csv logs sends on ${log.logged} of ${log.due} mailbox-days`,
       'fill the sent column if the mailboxes were warmed; if they were not, set email.warmup_start in config/caps.json to the day the warm-up really begins'));
   }
+  const smtpHost = deps.transport.host ?? env.SMTP_HOST ?? 'smtp.zoho.in';
+  const provider = mailProvider(smtpHost);
+  if (provider?.forbids) add(warn('email', 'mail provider', provider.caution, 'choose a provider whose rules allow it before the warm-up starts (docs/LAUNCH_ORDER.md, item 1)'));
+  else add(ok('email', 'mail provider', provider ? `${provider.name}. ${provider.caution}` : `${smtpHost}: read its rules on first emails yourself`));
   const domains = new Set();
   for (const [id, mb] of Object.entries(deps.mailboxes)) {
     if (!mb.address || !mb.name) {
@@ -171,7 +176,7 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
     }
     domains.add(mb.address.split('@')[1]);
     if (!mb.pass) {
-      add((transport === 'smtp' ? fail : warn)('email', `${id} SMTP`, 'no SMTP app password', `set ${id.toUpperCase().replace(/-/g, '_')}_SMTP_PASSWORD (a Zoho app password)`));
+      add((transport === 'smtp' ? fail : warn)('email', `${id} SMTP`, 'no SMTP app password', `set ${id.toUpperCase().replace(/-/g, '_')}_SMTP_PASSWORD (an app password made for the engine, never the account's own)`));
       continue;
     }
     if (!live) {
@@ -179,7 +184,7 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
       continue;
     }
     try {
-      await timed(smtpCheck({ host: deps.transport.host ?? env.SMTP_HOST ?? 'smtp.zoho.in', port: deps.transport.port ?? Number(env.SMTP_PORT || 465), user: mb.user, pass: mb.pass }), 20_000);
+      await timed(smtpCheck({ host: smtpHost, port: deps.transport.port ?? Number(env.SMTP_PORT || 465), user: mb.user, pass: mb.pass }), 20_000);
       add(ok('email', `${id} SMTP`, `${mb.address} signs in`));
     } catch (err) {
       add(fail('email', `${id} SMTP`, err.message.slice(0, 160), 'check the app password and that SMTP is on for the mailbox'));
@@ -192,7 +197,7 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
         await timed(c.examine('INBOX'), 20_000);
         add(ok('email', `${id} IMAP`, 'signs in and opens the inbox read-only'));
       } catch (err) {
-        add(fail('email', `${id} IMAP`, err.message.slice(0, 160), 'turn IMAP on in Zoho (Settings, Mail Accounts, IMAP); replies are not read without it'));
+        add(fail('email', `${id} IMAP`, err.message.slice(0, 160), `${provider?.imapHelp ?? 'turn IMAP on for the mailbox'}, and check IMAP_HOST; replies are not read without it`));
       } finally {
         await c.logout().catch(() => {});
       }
@@ -205,22 +210,22 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
     }
     const txt = async (name) => (await timed(dns.resolveTxt(name), 8000).catch(() => [])).map((r) => r.join(''));
     const mx = (await timed(dns.resolveMx(domain), 8000).catch(() => [])).map((r) => r.exchange.toLowerCase());
-    add(mx.some((x) => x.includes('zoho')) ? ok('email', `MX ${domain}`, mx.join(', ')) : fail('email', `MX ${domain}`, mx.length ? mx.join(', ') : 'none', 'point MX at Zoho (ops/WEEK1_ACTIONS.md)'));
+    add(mx.some((x) => !provider || provider.mx.test(x)) ? ok('email', `MX ${domain}`, mx.join(', ')) : fail('email', `MX ${domain}`, mx.length ? mx.join(', ') : 'none', `point MX at ${provider?.name ?? 'the mail provider'} (ops/WEEK1_ACTIONS.md)`));
     const spf = (await txt(domain)).filter((t) => t.startsWith('v=spf1'));
-    add(spf.length === 1 && /zoho/i.test(spf[0]) && /[~-]all$/.test(spf[0]) ? ok('email', `SPF ${domain}`, spf[0])
-      : fail('email', `SPF ${domain}`, spf.length ? spf.join(' | ') : 'none', 'one SPF record that includes zoho and ends in ~all or -all'));
+    add(spf.length === 1 && (!provider || provider.spf.test(spf[0])) && /[~-]all$/.test(spf[0]) ? ok('email', `SPF ${domain}`, spf[0])
+      : fail('email', `SPF ${domain}`, spf.length ? spf.join(' | ') : 'none', `one SPF record${provider ? ` with ${provider.spfText}` : ''}, ending in ~all or -all`));
     const dmarc = (await txt(`_dmarc.${domain}`)).find((t) => t.startsWith('v=DMARC1'));
     add(dmarc ? ok('email', `DMARC ${domain}`, dmarc) : fail('email', `DMARC ${domain}`, 'none', 'add a DMARC record with a reporting address'));
-    const selector = env.DKIM_SELECTOR || 'zmail';
+    const selector = env.DKIM_SELECTOR || provider?.selector || 'default';
     const dkim = (await txt(`${selector}._domainkey.${domain}`)).find((t) => /p=/.test(t));
-    add(dkim ? ok('email', `DKIM ${domain}`, `selector ${selector} found`) : warn('email', `DKIM ${domain}`, `no key at ${selector}._domainkey`, 'set DKIM_SELECTOR to Zoho\'s selector, or publish the key'));
+    add(dkim ? ok('email', `DKIM ${domain}`, `selector ${selector} found`) : warn('email', `DKIM ${domain}`, `no key at ${selector}._domainkey`, 'set DKIM_SELECTOR to the selector you chose at the provider, or publish the key'));
   }
   const verifyWith = (() => { try { return providerFromEnv(env); } catch { return 'bad'; } })();
   add(verifyWith === 'bad' ? fail('email', 'address checks', `EMAIL_VERIFY_PROVIDER is not one of ${Object.keys(PROVIDERS).join(', ')}`, 'fix it or leave it empty')
     : verifyWith ? ok('email', 'address checks', `${verifyWith.name}, at most ${cfg.caps.monthly?.email_verifications_paid ?? 0} a month, after the free checks`)
       : warn('email', 'address checks', 'free checks only (format, throwaway domains, MX)', 'EMAIL_VERIFY_PROVIDER and EMAIL_VERIFY_API_KEY catch mailboxes that do not exist before they bounce (design 7.3)'));
   add(Object.values(deps.imap ?? {}).some((b) => b.configured) ? ok('email', 'reading replies', 'IMAP passwords set')
-    : warn('email', 'reading replies', 'no mailbox can be read', 'the SMTP app passwords work for IMAP: set MAILBOX_n_SMTP_PASSWORD, and turn IMAP on in Zoho'));
+    : warn('email', 'reading replies', 'no mailbox can be read', 'the SMTP app passwords work for IMAP: set MAILBOX_n_SMTP_PASSWORD, and turn IMAP on at the provider'));
 
   // ---- pages ------------------------------------------------------------------------------------------
   const base = cfg.publicBaseUrl ?? '';

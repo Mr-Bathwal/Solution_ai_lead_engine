@@ -1,8 +1,9 @@
 """Checks the outreach domain's email set-up before warm-up starts, and again before the first send.
 
-    python ops/check_email_dns.py <outreach-domain> [--selector zmail] [--main-domain solutionai.in]
+    python ops/check_email_dns.py <outreach-domain> [--selector NAME] [--main-domain solutionai.in]
 
-Checks MX (Zoho), SPF (one record, includes Zoho, ends in ~all or -all), DKIM (present, 2048-bit),
+Checks MX (Google Workspace or Zoho; the rest follows from it), SPF (one record, includes that provider,
+ends in ~all or -all), DKIM (present, 2048-bit),
 DMARC (present, has a reporting address) and that the outreach domain is not the main domain.
 Uses public DNS-over-HTTPS (Google, then Cloudflare) and falls back to the system's own resolver
 (nslookup) on networks that block DNS-over-HTTPS, so it needs no extra packages.
@@ -15,6 +16,12 @@ import sys
 import urllib.parse
 import urllib.request
 
+# what each provider's records look like, and the DKIM selector its console offers first;
+# services/src/outreach/mail_provider.js is the same knowledge for preflight
+PROVIDERS = {
+    "Google Workspace": {"mx": r"(^|\.)(google|googlemail)\.com$", "spf": r"include:_spf\.google\.com\b", "selector": "google"},
+    "Zoho Mail": {"mx": r"(^|\.)zoho\.(in|com|eu)$", "spf": r"include:([\w-]+\.)*zoho(mail)?\.(in|com|eu)\b", "selector": "zmail"},
+}
 RESOLVERS = ["https://dns.google/resolve?name={n}&type={t}", "https://cloudflare-dns.com/dns-query?name={n}&type={t}"]
 
 
@@ -40,8 +47,8 @@ def _doh(name: str, rtype: str) -> list[str] | None:
 def _nslookup(name: str, rtype: str) -> list[str]:
     try:
         text = subprocess.run(["nslookup", f"-type={rtype}", name], capture_output=True, text=True, timeout=20).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        raise SystemExit("no DNS resolver available (DNS-over-HTTPS blocked and nslookup missing)")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise SystemExit("no DNS resolver available (DNS-over-HTTPS blocked and nslookup missing)") from e
     if rtype == "MX":
         return [m.rstrip(".") for m in re.findall(r"mail exchanger = (?:\d+\s+)?(\S+)", text)]
     records, current = [], None
@@ -72,10 +79,16 @@ def lookup(name: str, rtype: str) -> list[str]:
     return found
 
 
+def provider_of(mx: list[str]) -> str | None:
+    """The one provider every MX record points at. A mix loses mail, so it counts as none."""
+    found = {next((n for n, p in PROVIDERS.items() if re.search(p["mx"], m.lower().rstrip("."))), None) for m in mx}
+    return found.pop() if len(found) == 1 else None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("domain")
-    ap.add_argument("--selector", default="zmail", help="DKIM selector chosen in Zoho (default: zmail)")
+    ap.add_argument("--selector", help="the DKIM selector you chose (default: google for Google Workspace, zmail for Zoho)")
     ap.add_argument("--main-domain", default="solutionai.in")
     a = ap.parse_args()
     d = a.domain.lower().strip(".")
@@ -89,19 +102,21 @@ def main():
     check("separate domain", d != a.main_domain.lower(), "outreach must never be sent from the main domain")
 
     mx = lookup(d, "MX")
-    check("MX", any("zoho" in m.lower() for m in mx), ", ".join(mx) or "no MX records")
+    name = provider_of(mx)
+    check("MX", bool(name), f"{name}: {', '.join(mx)}" if name else f"not all at Google Workspace or all at Zoho Mail: {', '.join(mx) or 'no MX records'}")
+    rules = PROVIDERS.get(name) or {"spf": "include:", "selector": "default"}
+    selector = a.selector or rules["selector"]
 
     spf = [t for t in lookup(d, "TXT") if t.lower().startswith("v=spf1")]
     if len(spf) != 1:
         check("SPF", False, f"{len(spf)} SPF records found; there must be exactly one")
     else:
         s = spf[0].lower()
-        zoho = re.search(r"include:([\w-]+\.)*zoho\.(in|com|eu)\b", s)   # include:zoho.in, include:spf.zoho.in, ...
-        check("SPF", bool(zoho) and (s.endswith("~all") or s.endswith("-all")), spf[0])
+        check("SPF", bool(re.search(rules["spf"], s)) and s.endswith(("~all", "-all")), spf[0])
 
-    dk = [t for t in lookup(f"{a.selector}._domainkey.{d}", "TXT") if "v=dkim1" in t.lower().replace(" ", "")]
+    dk = [t for t in lookup(f"{selector}._domainkey.{d}", "TXT") if "v=dkim1" in t.lower().replace(" ", "")]
     if not dk:
-        check("DKIM", False, f"no key at {a.selector}._domainkey.{d} (use the selector you created in Zoho)")
+        check("DKIM", False, f"no key at {selector}._domainkey.{d} (give the selector you chose with --selector)")
     else:
         p = dk[0].replace(" ", "").split("p=")[-1].split(";")[0]
         check("DKIM", len(p) >= 300, f"public key {len(p)} base64 characters ({'2048-bit' if len(p) >= 300 else 'too short: generate a 2048-bit key'})")

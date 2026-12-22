@@ -22,6 +22,8 @@ A review of the whole codebase, start to end. The most important corrections:
 **New**
 - A public deadline calculator: company type and date in, first-year dates and a calendar file out. It stays
   closed until a CA has signed the rules and answered the questions now marked in them (`open_for_ca`).
+- The mail checks work for Google Workspace as well as Zoho, and preflight warns that Zoho's usage policy
+  excludes marketing and automated email.
 
 **Safety and privacy**
 - The Admin pages' forms work in real browsers. They had been refused there, which the tests did not show.

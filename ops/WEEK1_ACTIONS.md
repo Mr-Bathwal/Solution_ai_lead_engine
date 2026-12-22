@@ -27,6 +27,9 @@ Outreach is never sent from `solutionai.in`. If outreach mail ever hurts a domai
 
 ## 2 and 3. Zoho Mail Lite and DNS
 
+> **22 December:** Zoho Mail's usage policy excludes promotional, marketing and automated email. Read
+> `docs/LAUNCH_ORDER.md`, item 1, before following this section.
+
 1. Sign up for **Zoho Mail Lite** on the India data centre (zoho.in), add the new domain and verify it with the TXT record Zoho shows.
 2. Create two mailboxes in real people's names (for example `gourav@` and `sujas@`). A named sender is honest and gets better replies than `sales@`.
 3. Add these DNS records at the registrar. **Zoho's admin console shows the exact values during set-up; if they differ from this table, use Zoho's.**

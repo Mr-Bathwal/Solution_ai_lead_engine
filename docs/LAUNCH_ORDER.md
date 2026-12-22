@@ -13,30 +13,46 @@ one: the item is done when its line turns to PASS.
 weeks), the CA's review of the rules (item 3), the lawyer's review (item 4) and DLT for voice
 (item 30, weeks). Everything else takes hours, not weeks.
 
-If the mailboxes start warming on 23 December, the earliest day for real emails is **13 January
-2027** (day 22 of the warm-up, 25 emails per mailbox, 30 from 20 January).
+If the mailboxes start warming on 28 December (the DKIM key takes up to three days), the earliest day for
+real emails is **18 January 2027** (day 22 of the warm-up, 25 emails per mailbox, 30 from 25 January).
 
 ---
 
 ## Stage A: the things only we can start (no server needed)
 
 ### 1. Set up the two outreach mailboxes, and warm them for real
-- **Who:** Gourav. **Time:** 1 hour to set up, then 10 minutes a day for 21 days. **Cost:** the mail plan.
-- **Why first:** it is the longest wait, and the engine cannot tell whether it happened.
-  `config/caps.json` counts the warm-up from **28 October**, so the engine thinks it is over (day 56)
-  and would allow 30 emails a day per mailbox at once. But `ops/warmup_plan.csv` logs no sends, and
-  both mailboxes are still unset (preflight FAIL `mailbox-1`, `mailbox-2`; new WARN `warm-up log`).
-  Brand-new mailboxes at full volume land in spam and damage the domain.
-- **How:**
-  1. Create both mailboxes (Week 3 actions, item 1). Set `MAILBOX_1_ADDRESS`, `_NAME`,
-     `_SMTP_PASSWORD` and the same for mailbox 2. Turn IMAP on in Zoho, so replies can be read.
-  2. Check the domain's DNS: `python ops/check_email_dns.py <domain>` (SPF, DKIM, DMARC, MX).
-  3. If the mailboxes were **not** warmed since 28 October: set `email.warmup_start` in
-     `config/caps.json` to the first real day, and follow `ops/warmup_plan.csv` from there, filling
-     in the `sent` column each day. Fill it in the repository and commit it: each ship copies
-     `ops/` and `config/` over the server's, so a log kept only on the server is lost.
-- **Done when:** preflight shows PASS for `mailbox-1`, `mailbox-2` and `reading replies`, and the
-  `warm-up log` warning is gone.
+- **Who:** Sujas (domain and payment), Gourav (the rest). **Time:** 2 hours to set up, a wait of up to
+  3 days for the DKIM key, then 10 minutes a day for 21 days.
+- **Why first:** it is the longest wait, and it cannot be hurried. `ops/warmup_plan.csv` logs no sends and
+  both mailboxes are unset, although `config/caps.json` counts the warm-up from 28 October. Brand-new
+  mailboxes at full volume land in spam and damage the domain.
+- **Choose the provider before anything else.** On 22 December we read the providers' own rules:
+  - **Zoho Mail** (the first plan) says it cannot be used for promotional, marketing or automated email,
+    and gives no refund when it blocks an account for that. Three weeks of warm-up could be lost.
+  - **Google Workspace** forbids unsolicited *bulk* email. Its Gmail policy also says not to send
+    unsolicited commercial mail. A few approved emails a day to companies' registered addresses is far
+    from bulk, but it is not a written yes: put the question to the lawyer with item 4.
+  - **Microsoft 365** is retiring password sign-in for apps that send, with its removal expected in 2027;
+    our sender signs in that way.
+  The engine works with either of the first two; only the settings differ. Preflight warns while it is Zoho.
+- **How** (for Google Workspace; for Zoho, `ops/WEEK1_ACTIONS.md`, items 2 and 3):
+  1. Buy the outreach domain, never `solutionai.in` itself, in the company's name. Redirect its website to
+     `https://solutionai.in`.
+  2. Start Google Workspace on that domain with two users, each a real person. Turn on 2-Step
+     Verification for both.
+  3. Add Google's MX record, the SPF record `v=spf1 include:_spf.google.com ~all` (exactly one SPF
+     record), and DMARC at `_dmarc`: `v=DMARC1; p=none; rua=mailto:dmarc@<domain>`.
+  4. After 24 to 72 hours, make the DKIM key in the Admin console (Apps, Google Workspace, Gmail,
+     Authenticate email): 2048-bit, selector `google`. Publish it, wait, then press Start authentication.
+  5. Check: `python ops/check_email_dns.py <domain>`. Every line must say OK.
+  6. Turn IMAP on, and make one app password in each mailbox. In `.env`: `SMTP_HOST=smtp.gmail.com`,
+     `IMAP_HOST=imap.gmail.com`, `DKIM_SELECTOR=google`, and `MAILBOX_1_ADDRESS`, `_NAME`, `_TITLE`,
+     `_SMTP_PASSWORD`, then the same for mailbox 2.
+  7. Set `email.warmup_start` in `config/caps.json` to the first real day, and the dates in
+     `ops/warmup_plan.csv` to match. Send by hand, to people who will answer, and fill the `sent` column
+     each day. Commit it: each ship copies `ops/` and `config/` over the server's.
+- **Done when:** `preflight --live` shows PASS for both mailboxes' SMTP and IMAP and for MX, SPF, DKIM and
+  DMARC, and the warm-up log has its 21 days.
 
 ### 2. Download November's MCA incorporation file, and load it
 - **Who:** Gourav. **Time:** 15 minutes. **Cost:** free.

@@ -1287,6 +1287,17 @@ describe('launch tools', () => {
     assert.match(report, /READY to send/);
     assert.deepEqual(signedIn.sort(), ['gourav@outreach.example.in', 'sujas@outreach.example.in'], 'both mailboxes sign in; nothing is sent');
     assert.ok(results.some((r) => r.name === 'SPF outreach.example.in' && r.status === 'pass'));
+    // Zoho's own rules exclude the email these mailboxes are for: said before anyone warms them
+    const provider = (rs) => rs.find((r) => r.name === 'mail provider');
+    assert.equal(provider(results).status, 'warn');
+    assert.match(provider(results).detail, /cannot be used for promotional, marketing or automated email/);
+    // the same domain moved to Google: its own records pass, and Zoho's no longer do
+    const atGoogle = { ...o, transport: { ...o.transport, host: 'smtp.gmail.com' } };
+    const google = (spf) => preflight({ ...args, deps: atGoogle, dns: { resolveMx: async () => [{ exchange: 'smtp.google.com', priority: 1 }],
+      resolveTxt: async (name) => (name.startsWith('_dmarc.') ? [['v=DMARC1; p=none; rua=mailto:d@x.in']] : name.startsWith('google._domainkey.') ? [['v=DKIM1; p=MIIB']] : name.includes('._domainkey.') ? [] : [[spf]]) } });
+    const mail = (rs) => Object.fromEntries(rs.filter((r) => /^(MX|SPF|DKIM|DMARC|mail provider)/.test(r.name)).map((r) => [r.name.split(' ')[0], r.status]));
+    assert.deepEqual(mail(await google('v=spf1 include:_spf.google.com ~all')), { mail: 'pass', MX: 'pass', SPF: 'pass', DMARC: 'pass', DKIM: 'pass' });
+    assert.equal(mail(await google('v=spf1 include:zoho.in ~all')).SPF, 'fail');
 
     const { cfg: c2, o: o2 } = setup({ ...READY_ENV, PUBLIC_BASE_URL: '', PRIVACY_CONTACT: '' });
     await db.collection('ingest_runs').deleteOne({ _id: 'mca_monthly-2026-10' });

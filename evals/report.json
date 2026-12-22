@@ -1,8 +1,8 @@
 {
  "meta": {
-  "at": "2026-12-22T07:44:42.507Z",
-  "ist": "2026-12-22 13:14",
-  "seconds": 16.6,
+  "at": "2026-12-22T07:50:40.026Z",
+  "ist": "2026-12-22 13:20",
+  "seconds": 19.8,
   "harnessErrors": [],
   "blocked": []
  },
@@ -1330,11 +1330,11 @@
     },
     "missed": {}
    },
-   "seconds": 3.2
+   "seconds": 3
   },
   "database": {
    "ok": true,
-   "seconds": 3.6
+   "seconds": 3.8
   },
   "gate": {
    "cases": 39,
@@ -1906,7 +1906,7 @@
     }
    ],
    "disagreements": [],
-   "seconds": 3.8
+   "seconds": 5.4
   },
   "privacy": {
    "paths": [
@@ -2041,7 +2041,7 @@
    "cfg_used": {
     "llm": true
    },
-   "seconds": 0.5
+   "seconds": 0.7
   },
   "docs": {
    "items": 253,
@@ -2065,7 +2065,7 @@
     "never_read": [
      {
       "name": "EXPORT_S3_URI",
-      "where": ".env.example:188",
+      "where": ".env.example:191",
       "read_by_ops_only": true
      }
     ]
@@ -2078,15 +2078,15 @@
    "tests": {
     "real": {
      "node": 380,
-     "python": 433,
-     "total": 813,
+     "python": 444,
+     "total": 824,
      "node_how": "static count of test( and it( calls in services/test/*.test.js",
      "python_how": "pytest --collect-only (collects, runs nothing)"
     },
     "quoted": [],
     "mismatches": []
    },
-   "seconds": 2.3
+   "seconds": 3.1
   },
   "matching": {
    "matching": {
@@ -2257,7 +2257,7 @@
         "name_agreement": "same"
        }
       ],
-      "seconds": 1.3,
+      "seconds": 1.5,
       "pairs_scored": 20
      },
      "exact_only": {
@@ -3081,7 +3081,7 @@
     ],
     "leaked": []
    },
-   "seconds": 2.2,
+   "seconds": 2.9,
    "network_blocked": []
   }
  }
