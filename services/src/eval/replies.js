@@ -70,15 +70,16 @@ export async function evalReplies({ llm = null, file = TESTSET, autoAct = 0.8 } 
 
 /**
  * Writes the replies people have labelled in the inbox to replies_real.jsonl, with addresses, links
- * and numbers taken out (scrub). The file holds what founders wrote, so it is personal data: it is
+ * and numbers taken out (scrub): the ones a person relabelled and the ones a person confirmed (they
+ * chose the engine's own label), so the accuracy measured on it is not only the engine's mistakes. The file holds what founders wrote, so it is personal data: it is
  * kept on the server under the same retention as the inbox, never committed or shared.
  */
 export async function exportLabelledReplies(db, { file = REAL } = {}) {
-  const rows = await db.collection('inbound').find({ kind: 'reply', 'classification.by': 'person', label: { $type: 'string' }, text: { $type: 'string' } })
-    .sort({ received_at: 1 }).toArray();
+  const rows = await db.collection('inbound').find({ kind: 'reply', label: { $type: 'string' }, text: { $type: 'string' },
+    $or: [{ 'classification.by': 'person' }, { 'classification.confirmed_by': { $type: 'string' } }] }).sort({ received_at: 1, _id: 1 }).toArray();
   const lines = rows.map((m) => JSON.stringify({ id: createHash('sha256').update(m.idem_key).digest('hex').slice(0, 12),
     lang: /[ऀ-ॿ]/.test(m.text) ? 'hi' : 'en', subject: scrub(m.subject ?? ''), text: scrub(m.text), label: m.label,
-    engine_said: m.classification?.previous?.label ?? null }));
+    engine_said: m.classification?.by === 'person' ? m.classification?.previous?.label ?? null : m.label }));
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, lines.length ? `${lines.join('\n')}\n` : '');
   return { written: lines.length, file };

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -114,6 +114,8 @@ describe('reading an email', () => {
     assert.equal(m.subject, 'Re: test');
     assert.equal(m.inReplyTo, '<orig@x.in>', 'ids are compared in lower case');
     assert.equal(newText(m.text), 'हाँ, call me.', 'the quoted history is left out');
+    assert.equal(newText('On Fri, 20 Nov 2026 at 11:30, Gourav B <g@x.in> wrote:\n> Hello Vezras team,\n\nPlease remove me from your list.\n'),
+      'Please remove me from your list.', 'a reply written below the quote keeps its text');
     assert.equal(m.auto.yes, false);
     assert.equal(m.report, null);
   });
@@ -129,6 +131,10 @@ describe('reading an email', () => {
     const arf = parseMessage(['From: fbl@isp.in', 'To: g@x.in', 'Subject: abuse', 'MIME-Version: 1.0', 'Content-Type: multipart/report; report-type=feedback-report; boundary=q', '',
       '--q', 'Content-Type: message/feedback-report', '', 'Feedback-Type: abuse', '', '--q--', ''].join('\r\n'));
     assert.equal(arf.report.kind, 'feedback');
+    const redacted = parseMessage(['From: fbl@isp.in', 'To: g@x.in', 'Subject: abuse', 'MIME-Version: 1.0', 'Content-Type: multipart/report; report-type=feedback-report; boundary=q', '',
+      '--q', 'Content-Type: message/feedback-report', '', 'Feedback-Type: abuse', 'Original-Rcpt-To: <Info@Vezras.in>', '', '--q', 'Content-Type: text/rfc822-headers', '',
+      'From: g@x.in', 'To: info@vezras.in', 'Subject: x', '', '--q--', ''].join('\r\n'));
+    assert.equal(redacted.report.recipients[0].recipient, 'info@vezras.in', 'a report without the Message-ID still names the recipient');
     const ooo = parseMessage(mail({ subject: 'Automatic reply: your next filing dates', headers: ['Auto-Submitted: auto-replied'], body: 'I am out of office until Monday.' }));
     assert.equal(ooo.auto.yes, true);
     assert.equal(parseMessage(Buffer.from('not an email at all')).subject, '', 'nonsense never throws');
@@ -147,6 +153,11 @@ describe('reading an email', () => {
     assert.equal(c('What are your charges? Please call me after 3 pm.').label, 'interested', 'a time of day is not a date to come back after');
     assert.equal(c('We would like to talk, but only after the 15th').label, 'not_now');
     assert.ok(c('Unsubscribe').confidence >= 0.8);
+    assert.equal(c('Please don\u2019t email me again').label, 'unsubscribe', 'a typographic apostrophe, as phones and Outlook type it');
+    assert.equal(c('I didn\u2019t sign up for this').label, 'unsubscribe');
+    assert.equal(c('Please stop.').label, 'unsubscribe');
+    assert.equal(c('mail mat karo').label, 'unsubscribe');
+    assert.notEqual(c('Please stop by our office on Monday').label, 'unsubscribe', 'only a bare "please stop" is an opt-out');
   });
 
   test('the reply test set: no wrong suppression, and the tuned rules still pass', async () => {
@@ -305,6 +316,18 @@ describe('what the engine does with each email', () => {
     const warm = await read(o, mail({ from: 'warmup@mailwarm.example', subject: 'Quick hello', body: 'Lorem ipsum', id: '<w@m>' }), 41);
     assert.deepEqual([warm.status, warm.kind], ['ignored', 'other']);
     assert.equal((await db.collection('inbound').findOne({ uid: 41 })).text, null, 'nothing about our outreach: its text is not kept');
+    // the List-Unsubscribe mailto, sent from a forwarding inbox: the token in its subject names the email
+    const eml = readdirSync(outbox).find((f) => f.endsWith('.eml'));
+    const ref = /subject=unsubscribe%20([A-Za-z0-9_-]{22})>/.exec(readFileSync(path.join(outbox, eml), 'utf8'))[1];
+    await db.collection('leads').updateOne({ company_id: CID }, { $set: { stage: 'contacted' } });
+    const fwd = await read(o, mail({ from: 'rahul.v@gmail.example', subject: `unsubscribe ${ref}`, body: '', id: '<fwd@gmail.example>' }), 43);
+    assert.deepEqual([fwd.kind, fwd.label, fwd.status], ['reply', 'unsubscribe', 'done']);
+    assert.equal((await db.collection('inbound').findOne({ uid: 43 })).matched.how, 'unsubscribe_ref');
+    assert.equal(await o.suppression.isSuppressed({ email: 'rahul.v@gmail.example' }), true);
+    // one the engine cannot tie to an email: the sender is suppressed, and a person checks
+    const lost = await read(o, mail({ from: 'someone@icloud.example', subject: 'unsubscribe', body: '', id: '<u@icloud.example>' }), 44);
+    assert.deepEqual([lost.kind, lost.status], ['other', 'needs_person']);
+    assert.equal(await o.suppression.isSuppressed({ email: 'someone@icloud.example' }), true);
     const strayBounce = await read(o, dsn({ recipient: 'someone@else.in', original: '<warmup@x>' }), 42);
     assert.equal(strayBounce.status, 'done');
     assert.equal(await db.collection('activities').countDocuments({ type: 'bounced' }), 0, 'a bounce for warm-up mail never counts against the mailbox');
@@ -331,6 +354,15 @@ describe('what the engine does with each email', () => {
     assert.equal(await db.collection('activities').countDocuments({ type: 'handed_over' }), 1);
     assert.equal(await db.collection('audit_log').countDocuments({ action: 'inbound_decision' }), 1);
     await assert.rejects(decideInbound(db, { id: doc._id, label: 'spam', user: REVIEWER, suppression: o.suppression, queue: o.queue, clock }), /label must be/);
+    // the real-reply test set holds what people relabelled and what they confirmed, not only the engine's mistakes
+    await read(o, mail({ inReplyTo: sent.send.message_id, body: 'What are your fees for the annual filings?', id: '<fees@vezras.in>' }), 61);
+    const fees = await db.collection('inbound').findOne({ uid: 61 });
+    await decideInbound(db, { id: fees._id, label: fees.label, user: REVIEWER, suppression: o.suppression, queue: o.queue, clock });
+    const { exportLabelledReplies } = await import('../src/eval/replies.js');
+    const file = path.join(outbox, 'replies_real.jsonl');
+    assert.equal((await exportLabelledReplies(db, { file })).written, 2);
+    const rows = readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepEqual(rows.map((r) => [r.label, r.engine_said]), [['wrong_person', 'unclear'], [fees.label, fees.label]]);
   });
 
   test('a person confirming an unsure opt-out suppresses the sender and the address we wrote to', async () => {
@@ -366,6 +398,58 @@ describe('what the engine does with each email', () => {
     assert.deepEqual([seen[1].uidvalidity, seen[1].afterUid, r2['mailbox-1'].read], [7, 5, 0], 'the second read starts after the last UID');
     const broken = await readMailboxes(o, { readNewFn: async () => { throw new Error('connection refused'); }, log: quiet });
     assert.equal(broken['mailbox-1'].error, 'connection refused', 'one mailbox failing never stops the others');
+    const runs = await db.collection('ingest_runs').find({ source: 'inbox' }).toArray();
+    assert.deepEqual([runs.length, runs[0].status, runs[0].params.reads], [1, 'failed', 3], 'each read is recorded for the monitor; the hour\'s last one wins');
+  });
+
+  test('an email that fails half-way is fetched again and finished; a bad one never holds up the rest; a new UIDVALIDITY is followed', async () => {
+    const { o } = setup({ MAILBOX_1_IMAP_PASSWORD: 'imap-1' });
+    const sent = await sendFirst(o);
+    let blips = 1;                                     // the suppression write fails once (a database blip)
+    const suppression = { add: async (...a) => { if (blips > 0) { blips -= 1; throw new Error('db blip'); } return o.suppression.add(...a); } };
+    const deps = { ...o, suppression };
+    const box = { validity: 7, messages: [] };
+    const put = (uid, raw) => box.messages.push({ uid, internalDate: clock(), raw: Buffer.from(raw) });
+    const seen = [];
+    const fake = async (_b, args) => {
+      seen.push(args);
+      const same = args.uidvalidity === box.validity;
+      const fresh = box.messages.filter((m) => (same && args.afterUid ? m.uid > args.afterUid : true));
+      const again = same ? box.messages.filter((m) => args.retryUids.includes(m.uid) && !fresh.includes(m)) : [];
+      return { uidvalidity: box.validity, messages: [...again, ...fresh] };
+    };
+    put(11, mail({ inReplyTo: sent.send.message_id, id: '<u11@vezras.in>', body: 'Please unsubscribe me.' }));
+    put(12, mail({ inReplyTo: sent.send.message_id, id: '<u12@vezras.in>', body: 'What are your fees?' }));
+    const r1 = await readMailboxes(deps, { readNewFn: fake, log: quiet });
+    assert.deepEqual([r1['mailbox-1'].failed, r1['mailbox-1'].read], [1, 1], 'the failure did not stop the next email');
+    const half = await db.collection('inbound').findOne({ uid: 11 });
+    assert.deepEqual([half.status, half.tries, half.last_error], ['new', 1, 'db blip']);
+    assert.equal((await db.collection('ingest_runs').findOne({ source: 'inbox' })).status, 'partial');
+
+    const r2 = await readMailboxes(deps, { readNewFn: fake, log: quiet });
+    assert.deepEqual(seen[1].retryUids, [11], 'the unfinished email is asked for again');
+    assert.equal(seen[1].afterUid, 12);
+    assert.equal(r2['mailbox-1'].retried, 1);
+    assert.equal((await db.collection('inbound').findOne({ uid: 11 })).status, 'done');
+    assert.equal(await o.suppression.isSuppressed({ email: 'info@vezras.in' }), true, 'the opt-out is applied after all');
+
+    // one that fails every time goes to a person after MAX_TRIES, and stops being retried
+    blips = 100;
+    put(13, mail({ inReplyTo: sent.send.message_id, id: '<u13@vezras.in>', body: 'Remove me from your list.' }));
+    for (let i = 0; i < 5; i += 1) await readMailboxes(deps, { readNewFn: fake, log: quiet });
+    const stuck = await db.collection('inbound').findOne({ uid: 13 });
+    assert.deepEqual([stuck.status, stuck.tries], ['needs_person', 5]);
+    assert.match(stuck.actions[0], /could not be processed after 5 tries/);
+
+    // the server changes UIDVALIDITY: the folder is read again under the new one, and the reader carries on from there
+    blips = 0;
+    box.validity = 8;
+    box.messages = box.messages.map((m) => ({ ...m, uid: m.uid + 100 }));
+    await readMailboxes(deps, { readNewFn: fake, log: quiet });
+    put(120, mail({ inReplyTo: sent.send.message_id, id: '<u120@vezras.in>', body: 'Call me tomorrow.' }));
+    await readMailboxes(deps, { readNewFn: fake, log: quiet });
+    assert.deepEqual([seen.at(-1).uidvalidity, seen.at(-1).afterUid], [8, 113]);
+    assert.ok(await db.collection('inbound').findOne({ uid: 120, uidvalidity: 8, kind: 'reply' }), 'the new email is read');
   });
 });
 

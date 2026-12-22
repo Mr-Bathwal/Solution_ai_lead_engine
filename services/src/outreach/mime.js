@@ -71,7 +71,7 @@ export function rfc5322Date(at) {
   return `${DAYS[d.getUTCDay()]}, ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())} +0530`;
 }
 
-export const newMessageId = (domain) => `<${randomUUID()}@${domain}>`;
+export const newMessageId = (domain) => `<${randomUUID()}@${String(domain).toLowerCase()}>`;
 
 /** Header injection guard: a header value must not contain a line break. */
 const oneLine = (v, name) => {
@@ -80,8 +80,9 @@ const oneLine = (v, name) => {
 };
 
 /**
- * Builds the message. `from` and `to` are { name, address }; `unsubscribe` is { url, mailto } (null only
- * for the team's own mail);
+ * Builds the message. `from` and `to` are { name, address }; `unsubscribe` is { url, mailto, ref } (null
+ * only for the team's own mail); `ref`, the unsubscribe token, goes in the mailto's subject, so an
+ * opt-out sent from another address (a forwarding inbox) still names the email it answers;
  * `inReplyTo` threads a follow-up under the first email. Returns { raw, messageId }.
  */
 export function buildEmail({ from, to, subject, text, unsubscribe, inReplyTo = null, at = new Date(), messageId = null }) {
@@ -96,7 +97,8 @@ export function buildEmail({ from, to, subject, text, unsubscribe, inReplyTo = n
     ...(inReplyTo ? [['In-Reply-To', oneLine(inReplyTo, 'in-reply-to')], ['References', oneLine(inReplyTo, 'references')]] : []),
     // every outreach email has one; only the team's own mail (the daily summary) goes without
     ...(unsubscribe ? [
-      ['List-Unsubscribe', `<${oneLine(unsubscribe.url, 'unsubscribe url')}>, <mailto:${oneLine(unsubscribe.mailto, 'unsubscribe mailto')}?subject=unsubscribe>`],
+      ['List-Unsubscribe', `<${oneLine(unsubscribe.url, 'unsubscribe url')}>, <mailto:${oneLine(unsubscribe.mailto, 'unsubscribe mailto')}?subject=unsubscribe${
+        unsubscribe.ref ? `%20${encodeURIComponent(oneLine(unsubscribe.ref, 'unsubscribe ref'))}` : ''}>`],
       ['List-Unsubscribe-Post', 'List-Unsubscribe=One-Click'],
     ] : []),
     ['MIME-Version', '1.0'],

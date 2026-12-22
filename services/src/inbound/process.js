@@ -1,3 +1,4 @@
+import { Long } from 'mongodb';
 import { normalizeEmail } from '../util/normalize.js';
 import { MessageStore } from '../outreach/messages.js';
 import { stopOutreach } from '../outreach/stop.js';
@@ -27,10 +28,17 @@ import { readNew } from './imap.js';
  *     anything else               (warm-up mail, newsletters) ignored, and its text not kept
  *
  * Every step is idempotent, keyed on the mailbox, its UIDVALIDITY and the message's UID: a crash
- * half-way leaves the email at 'new', and the next run finishes it without doing anything twice.
+ * half-way leaves the email at 'new', and the next read fetches it again first and finishes it
+ * without doing anything twice. An email that fails is stored at 'new' with its error and does not
+ * hold up the rest of the mailbox; after MAX_TRIES failures it waits for a person in the inbox.
+ * Each read is recorded as an ingest_runs row (source 'inbox'), which the monitor watches.
  */
 
 const DAY = 86_400_000;
+export const MAX_TRIES = 5;
+const INT32_MAX = 2_147_483_647;
+/** IMAP UIDs are unsigned 32-bit: one above 2^31-1 is stored as a 64-bit integer, never a double. */
+const uidValue = (n) => (Number.isInteger(n) && n > INT32_MAX ? Long.fromNumber(n) : n);
 const SENT = ['sent', 'send_unknown', 'bounced'];
 
 /** IMAP settings per mailbox, from MAILBOX_<n>_IMAP_PASSWORD (or the SMTP password) and IMAP_HOST / IMAP_PORT. */
@@ -55,12 +63,16 @@ async function insertActivity(db, doc) {
   }
 }
 
-async function findMessage(db, parsed) {
+const MAILTO_OPT_OUT = /^\s*unsubscribe(?:\s+([A-Za-z0-9_-]{22}))?\s*$/i;
+
+async function findMessage(db, parsed, tokens = null) {
   const ids = [parsed.inReplyTo, ...parsed.references, parsed.report?.originalMessageId].filter(Boolean);
   if (ids.length) {
+    // the parser lower-cases ids, and the engine writes its Message-IDs in lower case (mime.js newMessageId)
     const m = await db.collection('messages').findOne({ 'send.message_id': { $in: ids } }, { sort: { 'send.at': -1 } });
     if (m) {
-      const how = parsed.inReplyTo === m.send.message_id ? 'in_reply_to' : parsed.report?.originalMessageId === m.send.message_id ? 'bounce_original' : 'references';
+      const mid = m.send.message_id.toLowerCase();
+      const how = parsed.inReplyTo === mid ? 'in_reply_to' : parsed.report?.originalMessageId === mid ? 'bounce_original' : 'references';
       return { message: m, how };
     }
   }
@@ -70,6 +82,13 @@ async function findMessage(db, parsed) {
   if (addresses.length) {
     const m = await db.collection('messages').findOne({ 'recipient.address': { $in: addresses }, status: { $in: SENT } }, { sort: { 'send.at': -1 } });
     if (m) return { message: m, how: parsed.report ? 'bounce_original' : 'address' };
+  }
+  // the List-Unsubscribe mailto, sent from another address than the one written to: its subject names the email
+  const ref = !parsed.report && MAILTO_OPT_OUT.exec(parsed.subject ?? '')?.[1];
+  if (ref && tokens) {
+    const t = await tokens.resolve(ref, 'unsubscribe');
+    const m = t?.message_id && await db.collection('messages').findOne({ _id: t.message_id });
+    if (m) return { message: m, how: 'unsubscribe_ref' };
   }
   return { message: null, how: 'none' };
 }
@@ -111,7 +130,7 @@ export async function processInbound(deps, { mailbox, uid, uidvalidity, internal
 
   const parsed = parseMessage(raw);
   const now = clock();
-  const { message, how } = await findMessage(db, parsed);
+  const { message, how } = await findMessage(db, parsed, deps.tokens);
   const kind = kindOf(parsed, message);
   const receivedAt = internalDate ?? parsed.date ?? now;
   const text = kind === 'reply' || kind === 'auto_reply' ? newText(parsed.text).slice(0, 4000) : null;
@@ -123,8 +142,8 @@ export async function processInbound(deps, { mailbox, uid, uidvalidity, internal
     const r = classifyByRules({ subject: parsed.subject, text });
     if (r.label === 'wrong_person') classification = r;        // "this address is no longer in use": a person checks
   }
-  const doc = existing ?? {
-    idem_key: idem, mailbox, uid, uidvalidity,
+  const fresh = {
+    idem_key: idem, mailbox, uid: uidValue(uid), uidvalidity: uidValue(uidvalidity),
     header_message_id: parsed.messageId, in_reply_to: parsed.inReplyTo, references: parsed.references,
     from: kind === 'other' ? { address: parsed.from.address, name: null } : parsed.from,
     subject: parsed.subject.slice(0, 300), kind,
@@ -137,7 +156,13 @@ export async function processInbound(deps, { mailbox, uid, uidvalidity, internal
     text, status: 'new', actions: [], handled: null, received_at: receivedAt, erased_at: null,
     expires_at: new Date(receivedAt.getTime() + (ic.retention_days ?? 400) * DAY), created_at: now, updated_at: now,
   };
-  if (!existing) {
+  let doc = fresh;
+  if (existing) {
+    // an earlier run stored it and stopped (a crash, a failed write): this run finishes it, from a fresh parse
+    const { created_at: _created, ...rest } = fresh;
+    await db.collection('inbound').updateOne({ _id: existing._id }, { $set: rest });
+    doc = { ...existing, ...rest };
+  } else {
     try {
       doc._id = (await db.collection('inbound').insertOne(doc)).insertedId;
     } catch (err) {
@@ -203,6 +228,13 @@ async function act(deps, { doc, parsed, message, kind, classification, now }) {
   }
 
   if (kind === 'auto_reply') return { actions: ['an automatic reply: nothing to do'], status: classification ? 'needs_person' : 'done' };
+  if (kind === 'other' && !parsed.report && !parsed.auto?.yes && MAILTO_OPT_OUT.test(parsed.subject ?? '') && !newText(parsed.text).trim()) {
+    // an unsubscribe mailto the engine cannot tie to an email it sent: the sender is never written to, and a person checks
+    const from = normalizeEmail(parsed.from?.address);
+    if (from) await suppression.add({ email: from }, { reason: 'unsubscribe', source: { via: 'email_unmatched', inbound: doc.idem_key } });
+    return { actions: [`an unsubscribe request the engine could not tie to an email it sent: ${from ? 'the sender is suppressed; ' : ''}check whether it came from a contacted company`],
+      status: 'needs_person' };
+  }
   if (kind === 'other') return { actions: ['not about our outreach'], status: 'ignored' };
 
   // a reply from the founder (or someone at the company)
@@ -237,12 +269,43 @@ async function act(deps, { doc, parsed, message, kind, classification, now }) {
   return { actions, status: 'needs_person' };
 }
 
-/** The last UID read in a mailbox folder, and its UIDVALIDITY, from what is already stored. */
+/**
+ * The last UID read in a mailbox folder, and its UIDVALIDITY, from what is already stored. The
+ * UIDVALIDITY is the one of the email stored last (created_at): after the server changes it, the
+ * re-read starts storing emails under the new one, and the next read carries on from those, rather
+ * than re-reading the oldest emails of the folder for ever.
+ */
 async function cursorFor(db, mailbox) {
-  const last = await db.collection('inbound').find({ mailbox }).sort({ received_at: -1, uid: -1 }).limit(1).next();
+  const last = await db.collection('inbound').find({ mailbox }).sort({ created_at: -1, uid: -1 }).limit(1).next();
   if (!last) return { uidvalidity: null, afterUid: null };
   const top = await db.collection('inbound').find({ mailbox, uidvalidity: last.uidvalidity }).sort({ uid: -1 }).limit(1).next();
-  return { uidvalidity: last.uidvalidity, afterUid: top.uid };
+  return { uidvalidity: Number(last.uidvalidity), afterUid: Number(top.uid) };
+}
+
+/** An email that could not be processed: kept at 'new' with the error, or handed to a person after MAX_TRIES. */
+async function recordFailure(deps, { mailbox, uid, uidvalidity, internalDate, err }) {
+  const { db, cfg, clock = () => new Date() } = deps;
+  const now = clock();
+  const idem = `in:${mailbox}:${uidvalidity}:${uid}`;
+  const error = String(err?.message ?? err).slice(0, 500);
+  const doc = await db.collection('inbound').findOneAndUpdate({ idem_key: idem, status: 'new' },
+    { $inc: { tries: 1 }, $set: { last_error: error, updated_at: now } }, { returnDocument: 'after' });
+  if (doc) {
+    if (doc.tries >= MAX_TRIES) {
+      await db.collection('inbound').updateOne({ _id: doc._id }, { $set: { status: 'needs_person', updated_at: now,
+        actions: [`could not be processed after ${doc.tries} tries (${error}): read it in the mailbox and act on it by hand`] } });
+    }
+    return;
+  }
+  const receivedAt = internalDate ?? now;
+  try {   // failed before it was stored: a placeholder, so the email is fetched again rather than skipped
+    await db.collection('inbound').insertOne({ idem_key: idem, mailbox, uid: uidValue(uid), uidvalidity: uidValue(uidvalidity), kind: 'other', status: 'new',
+      from: null, subject: null, text: null, label: null, classification: null, matched: null, dsn: null, actions: [], handled: null,
+      tries: 1, last_error: error, received_at: receivedAt, erased_at: null,
+      expires_at: new Date(receivedAt.getTime() + (cfg.inbound?.retention_days ?? 400) * DAY), created_at: now, updated_at: now });
+  } catch (e) {
+    if (e?.code !== 11000) throw e;
+  }
 }
 
 /**
@@ -252,25 +315,45 @@ async function cursorFor(db, mailbox) {
 export async function readMailboxes(deps, { readNewFn = readNew, log = console } = {}) {
   const { db, cfg, clock = () => new Date() } = deps;
   const ic = cfg.inbound ?? {};
+  const started = clock();
   const out = {};
   for (const [id, box] of Object.entries(deps.imap ?? {})) {
     if (!box.configured) {
       out[id] = { skipped: 'no address or IMAP password configured' };
       continue;
     }
-    const stats = { read: 0, reply: 0, bounce: 0, complaint: 0, auto_reply: 0, other: 0, needs_person: 0, duplicate: 0 };
+    const stats = { read: 0, reply: 0, bounce: 0, complaint: 0, auto_reply: 0, other: 0, needs_person: 0, duplicate: 0, retried: 0, failed: 0 };
     try {
       const cursor = await cursorFor(db, id);
       const startDate = ic.start_date ? new Date(`${ic.start_date}T00:00:00+05:30`) : null;
       const since = new Date(Math.max(startDate?.getTime() ?? 0, clock().getTime() - (ic.first_read_days ?? 30) * DAY));
+      // emails stored but never finished (a crash, a failed write) are fetched again, before the new ones
+      const retryUids = cursor.uidvalidity === null ? [] : (await db.collection('inbound')
+        .find({ mailbox: id, uidvalidity: cursor.uidvalidity, status: 'new', uid: { $exists: true } }, { projection: { uid: 1 } })
+        .sort({ uid: 1 }).limit(20).toArray()).map((d) => Number(d.uid));
       const r = await readNewFn(box, { folder: ic.folder ?? 'INBOX', uidvalidity: cursor.uidvalidity, afterUid: cursor.afterUid, since,
-        limit: ic.max_per_run ?? 200, maxBytes: ic.max_bytes ?? 262_144 });
+        limit: ic.max_per_run ?? 200, maxBytes: ic.max_bytes ?? 262_144, retryUids });
       for (const m of r.messages) {
-        const res = await processInbound(deps, { mailbox: id, uid: m.uid, uidvalidity: r.uidvalidity, internalDate: m.internalDate, raw: m.raw });
-        stats.read += 1;
-        if (res.duplicate) stats.duplicate += 1;
-        else stats[res.kind] = (stats[res.kind] ?? 0) + 1;
-        if (res.status === 'needs_person') stats.needs_person += 1;
+        try {
+          const res = await processInbound(deps, { mailbox: id, uid: m.uid, uidvalidity: r.uidvalidity, internalDate: m.internalDate, raw: m.raw });
+          stats.read += 1;
+          if (retryUids.includes(m.uid) && r.uidvalidity === cursor.uidvalidity) stats.retried += 1;
+          if (res.duplicate) stats.duplicate += 1;
+          else stats[res.kind] = (stats[res.kind] ?? 0) + 1;
+          if (res.status === 'needs_person') stats.needs_person += 1;
+        } catch (err) {        // one bad email never holds up the rest of the mailbox
+          stats.failed += 1;
+          log.error?.(`[inbox] ${id} UID ${m.uid}: ${err.message}`);
+          await recordFailure(deps, { mailbox: id, uid: m.uid, uidvalidity: r.uidvalidity, internalDate: m.internalDate, err });
+        }
+      }
+      for (const f of r.refused ?? []) {
+        stats.failed += 1;
+        await recordFailure(deps, { mailbox: id, uid: f.uid, uidvalidity: r.uidvalidity, internalDate: null, err: new Error(`the server would not give it: ${f.error}`) });
+      }
+      for (const uid of r.gone ?? []) {     // stopped half-way, and since deleted from the mailbox: a person checks
+        await db.collection('inbound').updateOne({ idem_key: `in:${id}:${r.uidvalidity}:${uid}`, status: 'new' }, { $set: { status: 'needs_person', updated_at: clock(),
+          actions: ['processing stopped half-way and the email is no longer in the mailbox: check what it needed by hand'] } });
       }
       if (r.more) stats.more = true;
     } catch (err) {
@@ -279,7 +362,24 @@ export async function readMailboxes(deps, { readNewFn = readNew, log = console }
     }
     out[id] = stats;
   }
+  await recordRead(db, out, { started, clock });
   return out;
+}
+
+/**
+ * The latest read, in an ingest_runs row per hour (source 'inbox', the hour's last read wins and
+ * params.reads counts them), so the monitor sees a reader that fails or stops.
+ */
+async function recordRead(db, out, { started, clock }) {
+  const boxes = Object.entries(out).filter(([, s]) => !s.skipped);
+  if (!boxes.length) return;                            // nothing configured yet: nothing to watch
+  const errors = boxes.filter(([, s]) => s.error);
+  const failed = boxes.reduce((n, [, s]) => n + (s.failed ?? 0), 0);
+  const status = errors.length === boxes.length ? 'failed' : errors.length || failed ? 'partial' : 'ok';
+  const notes = [...errors.map(([id, s]) => `${id}: ${s.error}`), ...(failed ? [`${failed} email(s) could not be processed; they are tried again`] : [])];
+  await db.collection('ingest_runs').updateOne({ _id: `inbox-${started.toISOString().slice(0, 13)}` }, {
+    $set: { source: 'inbox', status, stats: Object.fromEntries(boxes), notes: notes.map((n) => n.slice(0, 300)), started_at: started, finished_at: clock() },
+    $inc: { 'params.reads': 1 } }, { upsert: true });
 }
 
 /** The labels a person can choose in the inbox. */

@@ -29,7 +29,8 @@ const RULES = {
     /\bun-?subscribe\b/, /\bopt[\s-]?out\b/, /\bremove (me|us|my|our|this|from)\b/, /\b(didn'?t|did not|never) (ask|asked|sign(ed)? up|subscribe[d]?|opt(ed)? in)\b/, /\btake (me|us) off\b/,
     /\b(stop|quit) (emailing|e-?mailing|sending|writing|contacting|spamming|mailing)\b/, /\bno more (e-?mails?|mails?|messages)\b/,
     /\b(do not|don't|dont|never) (e-?mail|mail|contact|write|message|send)\b/, /\bnot interested\b/, /\bspam(ming)?\b/,
-    /\bblock(ed)? (you|this)\b/, /^\s*stop\.?\s*$/, /\bleave (me|us) alone\b/,
+    /\bblock(ed)? (you|this)\b/, /^\s*stop\.?\s*$/, /\bleave (me|us) alone\b/, /\b(please|pls|plz|kindly) stop( (it|this|these|them|now|all of (it|this)))?\s*[.!]*\s*$/m,
+    /\b(e-?mail|mail|message|msg|contact|call)\s+(mat|na|nahi)\s+(karo|karein|karen|kijiye|bhejo|bhejiye)\b/,
     /बंद कर/, /मत भेज/, /न भेज/, /(ई-?मेल|मेल) मत/, /हटा द/, /रुचि नहीं/, /दिलचस्पी नहीं/, /अनसब्सक्राइब/,
     /\bmat bhej/, /\bband kar/, /\bhata (do|dein|de)\b/, /\binterest nahi/, /\bnahi chahiye\b/,
   ],
@@ -119,9 +120,12 @@ export function withoutSignOff(text) {
 }
 
 /** The rules' answer: { label, confidence, by: 'rules', reasons }. */
+// typographic apostrophes (the default on phones and in Outlook) read as the plain one: "don’t" is "don't"
+const plainQuotes = (s) => s.replace(/[\u2018\u2019\u02BC\u2032]/g, "'");
+
 export function classifyByRules({ subject = '', text = '' }) {
-  const body = scrub(text).toLowerCase();
-  const subj = scrub(subject).toLowerCase().replace(/^\s*((re|fwd?|aw)\s*:\s*)+/i, '');
+  const body = plainQuotes(scrub(text).toLowerCase());
+  const subj = plainQuotes(scrub(subject).toLowerCase()).replace(/^\s*((re|fwd?|aw)\s*:\s*)+/i, '');
   const hits = {};
   for (const [label, rxs] of Object.entries(RULES)) {
     const found = rxs.filter((rx) => rx.test(body) || (label === 'unsubscribe' && rx.test(subj)));

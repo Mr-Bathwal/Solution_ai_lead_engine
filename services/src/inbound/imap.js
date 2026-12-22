@@ -211,19 +211,36 @@ export class ImapClient {
  * `uidvalidity`, otherwise those received since `since`. Returns { uidvalidity, messages }, at most
  * `limit` of them, oldest first.
  */
-export async function readNew(opts, { folder = 'INBOX', uidvalidity = null, afterUid = null, since, limit = 200, maxBytes } = {}) {
+/**
+ * The emails after `afterUid` (or, the first time or after a UIDVALIDITY change, since `since`), at
+ * most `limit`, plus `retryUids` (stored but never finished) fetched again first. Returns
+ * { uidvalidity, messages, more, refused: [{ uid, error }] the server would not give, gone: retry
+ * UIDs no longer in the folder }.
+ */
+export async function readNew(opts, { folder = 'INBOX', uidvalidity = null, afterUid = null, since, limit = 200, maxBytes, retryUids = [] } = {}) {
   const client = new ImapClient(opts);
   await client.connect();
   try {
     const box = await client.examine(folder);
     const sameBox = uidvalidity !== null && box.uidvalidity === uidvalidity && afterUid;
     const uids = await client.searchUids(sameBox ? { fromUid: afterUid + 1 } : { since });
+    const again = box.uidvalidity === uidvalidity ? retryUids.filter((u) => !uids.includes(u)) : [];
     const messages = [];
-    for (const uid of uids.slice(0, limit)) {
-      const m = await client.fetch(uid, { maxBytes });
+    const refused = [];
+    const gone = [];
+    for (const uid of [...again, ...uids.slice(0, limit)]) {
+      let m;
+      try {
+        m = await client.fetch(uid, { maxBytes });
+      } catch (err) {
+        if (err?.status !== 'NO') throw err;
+        refused.push({ uid, error: err.message });     // the server refused this one message: reported, the rest still read
+        continue;
+      }
       if (m) messages.push(m);
+      else if (again.includes(uid)) gone.push(uid);
     }
-    return { uidvalidity: box.uidvalidity, messages, more: uids.length > limit };
+    return { uidvalidity: box.uidvalidity, messages, more: uids.length > limit, refused, gone };
   } finally {
     await client.logout();
   }

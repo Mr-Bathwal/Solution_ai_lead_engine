@@ -274,7 +274,7 @@ export function outreachHandlers(deps) {
       }
       const email = buildEmail({
         from: { name: mb.name, address: mb.address }, to: { name: null, address: msg.recipient.address }, subject: msg.draft.subject, text,
-        unsubscribe: { url: `${base}/u/${unsubToken}`, mailto: mb.address }, inReplyTo, at: clock(),
+        unsubscribe: { url: `${base}/u/${unsubToken}`, mailto: mb.address, ref: unsubToken }, inReplyTo, at: clock(),
       });
       handedOver = true;
       let result;

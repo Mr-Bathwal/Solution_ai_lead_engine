@@ -677,6 +677,8 @@ describe('platform events and attribution', () => {
       { _id: 'llm_paise:2026-11', meter: 'llm_paise', period: '2026-11', count: 12345, cap: 40000, updated_at: clock() },
       { _id: 'vendor.full_profile:2026-11', meter: 'vendor.full_profile', period: '2026-11', count: 200, cap: 200, updated_at: clock() },
     ]);
+    // a payment from one of the platform's other customers (no lead: holdout null) is not the engine's result
+    await db.collection('activities').insertOne({ at: clock(), type: 'paid', channel: 'platform', company_id: 'U72900UP2020PTC000001', holdout: null, idem_key: 'platform:b', data: { amount_paise: 50000 } });
     const c = await costs(db, { month: '2026-11', fixed: [{ item: 'Mailboxes', inr: 166 }] });
     assert.equal(c.total_inr, 1289.45);
     assert.equal(c.per_paying_inr, c.total_inr, 'one paying client');
@@ -856,9 +858,11 @@ describe('WhatsApp replies and Meta\'s webhook', () => {
       const stopMsg = { from: '919876543210', id: 'wamid.STOP1', timestamp: String(Date.parse(NOW) / 1000), type: 'text', text: { body: 'STOP' } };
       assert.equal((await post(msgs(stopMsg), 'x'.repeat(32))).status, 403, 'an unsigned or wrongly signed event is refused');
 
-      // STOP
+      // STOP, whose first delivery was stored and then failed half-way (left at 'new'): the redelivery does it
+      await db.collection('inbound').insertOne({ idem_key: 'in:whatsapp:wamid.STOP1', channel: 'whatsapp', mailbox: 'whatsapp', kind: 'reply', status: 'new',
+        actions: [], received_at: clock(), created_at: clock(), updated_at: clock(), expires_at: clock() });
       const r = await (await post(msgs(stopMsg))).json();
-      assert.equal(r.stop, 1);
+      assert.equal(r.stop, 1, 'a STOP left half-done is finished, not taken for a duplicate');
       assert.equal((await o.ledger.statusForAddress({ channel: 'whatsapp', address: '+919876543210', purpose: 'deadline_reminders' })).granted, false);
       assert.equal((await db.collection('jobs').findOne({ idem_key: 'reminder:test' })).status, 'cancelled');
       assert.equal((await db.collection('inbound').findOne({ idem_key: 'in:whatsapp:wamid.STOP1' })).status, 'done');

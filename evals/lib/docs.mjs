@@ -90,7 +90,7 @@ function checkCommands() {
     for (const m of text.matchAll(/(?:\bpython\s+-m\s+|(?<![\w/.-]))leadengine\s+([a-z][a-z-]*)(?:\s+([a-z][a-z-]*))?/g)) {
       const [top, sub] = [m[1], m[2]];
       // "leadengine" is also the server's Unix user (cron's user column, sudo -u leadengine bash): not the CLI
-      if (['cd', 'bash', 'sh', 'sudo', 'env'].includes(top)) continue;
+      if (['cd', 'bash', 'sh', 'sudo', 'env', 'flock'].includes(top)) continue;
       if (!py.has(top)) {
         note(top, 'python', false, m.index, 'not a command of the ingest CLI');
         continue;
@@ -185,7 +185,9 @@ function checkEnv() {
   // a template read (MAILBOX_<n>_ADDRESS) is documented when .env.example has at least one of its kind
   const templated = (name) => patterns.some((p) => name.endsWith(`_${p.suffix}`) && /^[A-Z]+_\d+_/.test(name));
   const opsText = walk(path.join(ROOT, 'ops'), (p) => /\.(sh|service|cron|conf|json|md)$/.test(p)).map((f) => readFileSync(f, 'utf8')).join('\n');
-  const notDocumented = [...reads].filter(([n]) => !documented.has(n)).map(([n, where]) => ({ name: n, where }));
+  // the operating system's own variables are not the engine's settings
+  const SYSTEM = new Set(['PATH', 'HOME', 'TZ', 'NODE_ENV', 'TMPDIR']);
+  const notDocumented = [...reads].filter(([n]) => !documented.has(n) && !SYSTEM.has(n)).map(([n, where]) => ({ name: n, where }));
   const templatesUndocumented = [...new Map(patterns.map((p) => [p.suffix, p])).values()]
     .filter((p) => ![...documented.keys()].some((n) => n.endsWith(`_${p.suffix}`) && /^[A-Z]+_\d+_/.test(n))).map((p) => ({ name: `<MAILBOX_n>_${p.suffix}`, where: p.where }));
   const notRead = [...documented].filter(([n]) => !reads.has(n) && !templated(n)).map(([n, line]) => ({

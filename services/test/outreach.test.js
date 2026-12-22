@@ -214,8 +214,9 @@ describe('the email itself', () => {
     assert.ok(qp.split('\r\n').every((l) => l.length <= 76));
     assert.equal(decodeQp(qp).replace(/\r\n/g, '\n'), text);
     const { raw, messageId } = buildEmail({ from: { name: 'Gourav B', address: 'g@outreach.example.in' }, to: { address: 'info@vezras.in' }, subject, text: 'Hello',
-      unsubscribe: { url: 'https://pages.example.in/u/abc', mailto: 'g@outreach.example.in' }, at: new Date(NOW) });
-    assert.match(raw, /^List-Unsubscribe: <https:\/\/pages\.example\.in\/u\/abc>, <mailto:g@outreach\.example\.in\?subject=unsubscribe>$/m);
+      unsubscribe: { url: 'https://pages.example.in/u/abc', mailto: 'g@outreach.example.in', ref: 'Abc_def-0123456789ABCD' }, at: new Date(NOW) });
+    assert.match(raw, /^List-Unsubscribe: <https:\/\/pages\.example\.in\/u\/abc>, <mailto:g@outreach\.example\.in\?subject=unsubscribe%20Abc_def-0123456789ABCD>$/m,
+      'the mailto names the email, for an opt-out sent from another address');
     assert.match(raw, /^List-Unsubscribe-Post: List-Unsubscribe=One-Click$/m);
     assert.match(raw, /^Date: Fri, 20 Nov 2026 11:30:00 \+0530$/m);
     assert.match(messageId, /^<[0-9a-f-]+@outreach\.example\.in>$/);

@@ -49,17 +49,20 @@ export async function checks(db, { caps, cfg, secret, clock = () => new Date(), 
   if (overdue) add('jobs.overdue', 'jobs', 'critical', `${overdue} job(s) are more than ${cfg.jobs.overdue_minutes_critical} minutes overdue: is the worker running?`, overdue, 0);
 
   // ---- queues ------------------------------------------------------------------------------------------
-  const [oldestDraft, oldestReply, oldestCall, unknown] = await Promise.all([
+  const [oldestDraft, oldestReply, oldestCall, unknown, unfinished] = await Promise.all([
     db.collection('messages').find({ status: { $in: ['awaiting_approval', 'qc_failed'] } }).sort({ created_at: 1 }).limit(1).next(),
     db.collection('inbound').find({ status: 'needs_person' }).sort({ received_at: 1 }).limit(1).next(),
     db.collection('calls').find({ $or: [{ status: { $in: ['blocked', 'failed', 'unknown'] } }, { outcome: { $in: ['interested', 'wants_person', 'call_later'] } }],
       'handled.at': { $exists: false } }).sort({ updated_at: 1 }).limit(1).next(),
     db.collection('messages').countDocuments({ status: 'send_unknown' }),
+    // stored by the mailbox reader (or the WhatsApp webhook) and never finished: each read retries them
+    db.collection('inbound').countDocuments({ status: 'new', created_at: { $lt: new Date(now.getTime() - 3_600_000) } }),
   ]);
   const q = cfg.queues;
   if (age(oldestDraft?.created_at, now) > q.approval_oldest_hours_warn) add('queue.approvals', 'queues', 'warn', `a draft has waited ${Math.floor(age(oldestDraft.created_at, now))} hours for approval`, Math.floor(age(oldestDraft.created_at, now)), q.approval_oldest_hours_warn);
   if (age(oldestReply?.received_at, now) > q.inbox_oldest_hours_warn) add('queue.inbox', 'queues', 'warn', `a reply has waited ${Math.floor(age(oldestReply.received_at, now))} hours for a person`, Math.floor(age(oldestReply.received_at, now)), q.inbox_oldest_hours_warn);
   if (age(oldestCall?.updated_at, now) > q.calls_oldest_hours_warn) add('queue.calls', 'queues', 'warn', `a call back has waited ${Math.floor(age(oldestCall.updated_at, now))} hours for a person`, Math.floor(age(oldestCall.updated_at, now)), q.calls_oldest_hours_warn);
+  if (unfinished) add('inbox.unfinished', 'queues', 'warn', `${unfinished} email(s) or WhatsApp message(s) stopped half-way more than an hour ago and are being retried: see inbox.log`, unfinished, 0);
   if (unknown) add('email.send_unknown', 'email', 'warn', `${unknown} email(s) had their send interrupted: check the Sent folder and settle them on the message's page`, unknown, 0);
 
   // ---- email health ------------------------------------------------------------------------------------------

@@ -24,7 +24,7 @@ export function mailboxesFromEnv(env, ids) {
     const address = (env[`${p}_ADDRESS`] ?? '').trim();
     out[id] = {
       id,
-      address: address || null,
+      address: address.toLowerCase() || null,        // lower-cased: replies and reports are matched on it, and on our Message-IDs
       name: (env[`${p}_NAME`] ?? '').trim() || null,
       title: (env[`${p}_TITLE`] ?? '').trim() || null,
       user: (env[`${p}_SMTP_USER`] ?? '').trim() || address || null,

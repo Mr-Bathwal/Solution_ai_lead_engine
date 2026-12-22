@@ -212,7 +212,10 @@ export function parseMessage(raw) {
       report = { kind: 'delivery', recipients: parseDsn(textOf(p)), originalMessageId: null, feedbackType: null };
     } else if (p.type === 'message/feedback-report') {
       const f = fields(textOf(p));
-      report = { kind: 'feedback', recipients: [], originalMessageId: null, feedbackType: (f.get('feedback-type')?.[0] ?? 'abuse').toLowerCase() };
+      // the complained-about recipient, for reports whose copy of the email has no Message-ID (redacted ones)
+      const rcpt = parseAddress(f.get('original-rcpt-to')?.[0] ?? '').address;
+      report = { kind: 'feedback', recipients: rcpt ? [{ recipient: rcpt, action: null, status: null, diagnostic: null }] : [], originalMessageId: null,
+        feedbackType: (f.get('feedback-type')?.[0] ?? 'abuse').toLowerCase() };
     }
   }
   // the original message (or its headers) inside a report tells which of our emails it is about
@@ -222,6 +225,8 @@ export function parseMessage(raw) {
         const inner = parseHeaders(splitHead(p.body ?? Buffer.alloc(0)).head);
         const mid = ids(inner.get('message-id')?.[0])[0];
         if (mid) report.originalMessageId = mid;
+        const to = parseAddress(inner.get('to')?.[0] ?? '').address;
+        if (report.kind === 'feedback' && !report.recipients.length && to) report.recipients.push({ recipient: to, action: null, status: null, diagnostic: null });
       }
     }
   }
@@ -271,15 +276,19 @@ const QUOTE_HEAD = [
   /^\s*-{2,}\s*Forwarded message\s*-{2,}/im,
 ];
 
-/** The new part of a reply: quoted history, '>' lines and the signature are left out. */
+/**
+ * The new part of a reply: quoted history, '>' lines and the signature are left out. A reply written
+ * below the quote (nothing above the "On ... wrote:" line) keeps the unquoted lines after it.
+ */
 export function newText(text) {
-  let t = String(text ?? '').replace(/\r\n?/g, '\n');
-  let cut = t.length;
+  const all = String(text ?? '').replace(/\r\n?/g, '\n');
+  let cut = all.length;
   for (const rx of QUOTE_HEAD) {
-    const m = rx.exec(t);
+    const m = rx.exec(all);
     if (m && m.index < cut) cut = m.index;
   }
-  t = t.slice(0, cut);
+  let t = all.slice(0, cut);
+  if (!t.trim() && cut < all.length) t = all.slice(cut).split('\n').slice(1).join('\n');      // bottom-posted
   t = t.split('\n').filter((l) => !/^\s*>/.test(l)).join('\n');
   const sig = t.search(/^-- ?$/m);
   if (sig > 0) t = t.slice(0, sig);

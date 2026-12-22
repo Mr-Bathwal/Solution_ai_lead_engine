@@ -99,7 +99,9 @@ export function whatsappHooks(deps) {
     const person = await personFor(phone);
     const now = clock();
     const idem = `in:whatsapp:${msg.id}`;
-    if (await db.collection('inbound').findOne({ idem_key: idem }, { projection: { _id: 1 } })) return 'duplicate';
+    // a message stored at 'new' was not finished (its first handling threw, so Meta sent it again): redo it
+    const existing = await db.collection('inbound').findOne({ idem_key: idem }, { projection: { _id: 1, status: 1 } });
+    if (existing && existing.status !== 'new') return 'duplicate';
     const isStop = STOP_RX.test(text) || (classifyByRules({ text }).label === 'unsubscribe' && classifyByRules({ text }).confidence >= 0.8);
     const classification = isStop ? { label: 'unsubscribe', confidence: 1, by: 'rules', model: null, version: 'whatsapp-stop-v1', reasons: ['STOP on WhatsApp'] }
       : await classifyReply({ subject: '', text }, { llm: deps.llm, companyId: person?.company_ids?.[0] ?? null,
@@ -116,7 +118,7 @@ export function whatsappHooks(deps) {
       received_at: msg.timestamp ? new Date(Number(msg.timestamp) * 1000) : now, erased_at: null,
       expires_at: new Date(now.getTime() + (cfg.inbound?.retention_days ?? 400) * DAY), created_at: now, updated_at: now,
     };
-    if (!(await insertOnce(db, 'inbound', doc))) return 'duplicate';
+    if (!existing && !(await insertOnce(db, 'inbound', doc))) return 'duplicate';
     const actions = [];
     let status = 'needs_person';
     if (isStop) {

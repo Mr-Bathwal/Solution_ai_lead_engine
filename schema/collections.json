@@ -459,7 +459,7 @@
       ]
     },
     "ingest_runs": {
-      "purpose": "One document per collector, knowledge-base or nightly run: what was fetched, what changed, what failed. At most one nightly run is 'running' at a time (the one_running_nightly index is its lock).",
+      "purpose": "One document per collector, knowledge-base or nightly run: what was fetched, what changed, what failed. The mailbox reader keeps one per hour (source 'inbox', _id inbox-<UTC hour>) holding its latest read. At most one nightly run is 'running' at a time (the one_running_nightly index is its lock).",
       "validator": {
         "$jsonSchema": {
           "bsonType": "object",
@@ -2509,6 +2509,7 @@
                     "references",
                     "bounce_original",
                     "address",
+                    "unsubscribe_ref",
                     "none"
                   ]
                 }
@@ -2537,6 +2538,21 @@
                 "ignored"
               ],
               "description": "new while the engine is still acting on it; needs_person until someone has dealt with it; done when the engine dealt with it alone; ignored when it is not about our outreach (warm-up mail, newsletters)."
+            },
+            "tries": {
+              "bsonType": [
+                "int",
+                "null"
+              ],
+              "minimum": 1,
+              "description": "How many reads failed to process it; at 5 it waits for a person instead."
+            },
+            "last_error": {
+              "bsonType": [
+                "string",
+                "null"
+              ],
+              "description": "Why the last try failed."
             },
             "actions": {
               "bsonType": "array",

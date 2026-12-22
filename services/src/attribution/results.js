@@ -109,7 +109,9 @@ export async function costs(db, { month, fixed = [] }) {
   const [shortlisted, engaged, paying] = await Promise.all([
     db.collection('leads').countDocuments({ 'shortlist.month': month, holdout: false }),
     db.collection('activities').distinct('company_id', { ...inMonth, holdout: { $ne: true }, $or: [{ type: { $in: ['replied', 'claimed', 'call_requested'] } }, { type: 'call_completed', 'data.status': 'connected' }] }),
-    db.collection('activities').distinct('company_id', { ...inMonth, type: 'paid', holdout: { $ne: true } }),
+    // a payment counts only from a company the engine has a lead for, outside the holdout: the platform's
+    // other customers (holdout null) are not the engine's results
+    db.collection('activities').distinct('company_id', { ...inMonth, type: 'paid', holdout: false }),
   ]);
   const per = (n) => (n ? Math.round((total / n) * 100) / 100 : null);
   return { month, lines, total_inr: Math.round(total * 100) / 100,

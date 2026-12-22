@@ -1,7 +1,7 @@
 {
  "meta": {
-  "at": "2026-12-21T19:32:12.719Z",
-  "ist": "2026-12-22 01:02",
+  "at": "2026-12-22T00:38:30.878Z",
+  "ist": "2026-12-22 06:08",
   "seconds": 15.4,
   "harnessErrors": [],
   "blocked": []
@@ -29,7 +29,7 @@
   ],
   [
    "6. Docs agree with the code",
-   "245 items checked; 0 mismatch(es)"
+   "247 items checked; 0 mismatch(es)"
   ]
  ],
  "findings": [
@@ -2140,10 +2140,10 @@
    "seconds": 0.5
   },
   "docs": {
-   "items": 245,
+   "items": 247,
    "problems": 0,
    "commands": {
-    "checked": 59,
+    "checked": 60,
     "missing": [],
     "node_commands": 40,
     "python_commands": 12
@@ -2156,7 +2156,7 @@
    },
    "env": {
     "documented": 82,
-    "read_in_code": 69,
+    "read_in_code": 70,
     "not_in_env_example": [],
     "never_read": [
      {
@@ -2173,9 +2173,9 @@
    },
    "tests": {
     "real": {
-     "node": 272,
-     "python": 297,
-     "total": 569,
+     "node": 275,
+     "python": 299,
+     "total": 574,
      "node_how": "static count of test( and it( calls in services/test/*.test.js",
      "python_how": "pytest --collect-only (collects, runs nothing)"
     },
@@ -2195,7 +2195,7 @@
     ],
     "mismatches": []
    },
-   "seconds": 2.2
+   "seconds": 2.3
   },
   "matching": {
    "matching": {
