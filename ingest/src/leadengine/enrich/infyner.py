@@ -15,8 +15,10 @@ found"), so a corrected FIELD_NAMES takes effect at once.
 
 Failures are told apart. 404, or an empty record, is "not found". A 200 that carries an error
 envelope ({"status": "error"}, {"success": false}) is an error, never data. 401/403 (a bad or expired
-key), and 429/5xx that outlast the retries, raise VendorUnavailable: the step stops instead of
-spending the day's quota on calls that cannot succeed.
+key), 429 that outlasts the retries, and three server errors in a row raise VendorUnavailable: the
+step stops instead of spending the day's quota on calls that cannot succeed. Every call is paid or
+counts against a free quota, so it is retried only when the vendor certainly did nothing (no
+connection, or 429); a read timeout or a 5xx is not asked again in the same run.
 
 Data from this vendor is MCA master data, which companies file under the Companies Act, so its
 legal basis is "published under law". Directors' personal phone numbers ("director contact") are
@@ -55,7 +57,7 @@ class NotConfigured(Exception):
 
 
 class VendorUnavailable(Exception):
-    """The vendor refused the key (401/403) or stayed overloaded (429/5xx after retries): stop the step."""
+    """The vendor refused the key (401/403), kept answering 429, or gave several server errors in a row: stop the step."""
 
 
 ENVELOPES = ("data", "result")
@@ -150,6 +152,15 @@ class VendorAnswer:
     raw: bytes = b""
     http_status: int | None = None
     error: str | None = None
+    charge_unknown: bool = False  # the request reached the vendor and the answer was lost: it may have been billed
+
+
+def _not_sent(exc: Exception) -> bool:
+    """True when the request certainly never reached the vendor (no connection was made), so asking
+    again cannot charge twice. A read timeout or a dropped answer may follow work the vendor billed."""
+    if isinstance(exc, requests.ConnectTimeout):
+        return True
+    return isinstance(exc, requests.ConnectionError) and "Failed to establish a new connection" in str(exc)
 
 
 class InfynerClient:
@@ -163,23 +174,36 @@ class InfynerClient:
                                      "User-Agent": "SolutionAI-LeadEngine/1.0"})
         self.sandbox = api_key.startswith("pk_test_")
 
+    MAX_SERVER_ERRORS = 3          # in a row, across calls: then the vendor is down and the step stops
+
     def _get(self, path: str, params: dict | None = None) -> VendorAnswer:
+        """One call. Every call is metered (a paid profile, or a unit of the free daily quota), so it is
+        asked again only when the vendor certainly did nothing: no connection was made, or it answered
+        429 (too many requests). A timeout after sending or a server error is not retried here; the
+        answer is cached as an error for a day and the next night asks once more, on the meter."""
         for attempt in range(self.retries + 1):
             try:
                 r = self.session.get(f"{self.base}{path}", params=params, timeout=self.timeout)
             except requests.RequestException as exc:    # dropped connections, timeouts, broken chunked bodies ...
-                if attempt == self.retries:
-                    return VendorAnswer("error", error=type(exc).__name__)
-                self.sleep(2 ** attempt * 2)
-                continue
+                if _not_sent(exc) and attempt < self.retries:
+                    self.sleep(2 ** attempt * 2)
+                    continue
+                return VendorAnswer("error", error=type(exc).__name__, charge_unknown=not _not_sent(exc))
             if r.status_code in (401, 403):
                 raise VendorUnavailable(f"HTTP {r.status_code}: the vendor refused the API key")
-            if r.status_code in (429, 500, 502, 503, 504):
+            if r.status_code == 429:
                 if attempt < self.retries:
                     ra = r.headers.get("Retry-After", "")
                     self.sleep(min(float(ra), 60) if ra.isdigit() else 2 ** attempt * 2)
                     continue
-                raise VendorUnavailable(f"HTTP {r.status_code} after {self.retries + 1} attempts")
+                raise VendorUnavailable(f"HTTP 429 after {self.retries + 1} attempts")
+            if r.status_code in (500, 502, 503, 504):
+                self.server_errors = getattr(self, "server_errors", 0) + 1
+                if self.server_errors >= self.MAX_SERVER_ERRORS:
+                    raise VendorUnavailable(f"HTTP {r.status_code}: {self.server_errors} server errors in a row")
+                return VendorAnswer("error", raw=r.content, http_status=r.status_code, error=f"HTTP {r.status_code}",
+                                    charge_unknown=r.status_code != 503)
+            self.server_errors = 0
             if r.status_code == 404:
                 return VendorAnswer("not_found", raw=r.content, http_status=404)
             if not 200 <= r.status_code < 300:

@@ -1,6 +1,6 @@
 # Lead engine evals: report
 
-Run 2026-12-22T01:08:12.074Z (IST 2026-12-22 06:38), 15.6 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
+Run 2026-12-22T01:29:08.107Z (IST 2026-12-22 06:59), 15 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
 
 ## Scorecard
 
@@ -11,7 +11,7 @@ Run 2026-12-22T01:08:12.074Z (IST 2026-12-22 06:38), 15.6 s, by `node evals/run.
 | 3. Compliance gate | 39/39 cases agree (100.0%); 0 disagreement(s), 0 harness error(s) |
 | 4. Privacy egress | 13 outside calls over 6 services; no canary left the engine |
 | 5. Matching and websites | 48 pairs: precision 100.0%, recall 47.1% (linked or sent to review 34/34); websites 30/30, directories and social networks rejected 23/23; web search egress clean |
-| 6. Docs agree with the code | 247 items checked; 0 mismatch(es) |
+| 6. Docs agree with the code | 248 items checked; 0 mismatch(es) |
 
 ## Findings
 
@@ -228,11 +228,11 @@ Canary personal data (fixtures/canaries.json) planted in the company record, the
 
 ## 6. Docs agree with the code
 
-- **CLI commands:** 60 distinct commands named in README.md, docs/HANDOVER.md and ops/ (against 40 Node commands and 12 ingest commands): all exist.
+- **CLI commands:** 61 distinct commands named in README.md, docs/HANDOVER.md and ops/ (against 40 Node commands and 12 ingest commands): all exist.
 - **OpenAPI:** 21 paths (18 served by the engine): every engine path is served and every platform path has a client. Admin JSON routes not in the contract (informational): none.
 - **.env.example:** 82 variables documented, 70 read by the code. Read but not documented: none. Documented but never read by the code: EXPORT_S3_URI (read by ops/deploy scripts only).
 - **Config files:** 13 referenced, 11 parsed: all exist and parse.
-- **Test counts:** real 285 Node (static count of test( and it( calls in services/test/*.test.js) and 332 Python (pytest --collect-only (collects, runs nothing)). Quoted: README.md:13 total 618; docs/HANDOVER.md:158 node 286; docs/HANDOVER.md:159 python 332. All close.
+- **Test counts:** real 285 Node (static count of test( and it( calls in services/test/*.test.js) and 353 Python (pytest --collect-only (collects, runs nothing)). Quoted: README.md:13 total 639; docs/HANDOVER.md:158 node 286; docs/HANDOVER.md:159 python 353. All close.
 
 ## Limits of this run
 

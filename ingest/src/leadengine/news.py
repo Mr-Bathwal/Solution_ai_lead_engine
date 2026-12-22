@@ -102,10 +102,16 @@ def web_url(u: str) -> str | None:
     return urlunsplit((p.scheme.lower(), p.netloc, p.path, query, ""))
 
 
+# RFC 822 knows only American and military zone names; Indian feeds write "IST". parsedate_to_datetime
+# reads an unknown name as no zone at all, which would put the story five and a half hours late.
+ZONE_NAMES = {"IST": "+0530"}
+
+
 def _date(s: str) -> datetime | None:
     s = (s or "").strip()
     if not s:
         return None
+    s = re.sub(r"\b(" + "|".join(ZONE_NAMES) + r")\s*$", lambda m: ZONE_NAMES[m[1]], s)
     for parse in (parsedate_to_datetime, datetime.fromisoformat):       # RSS's RFC 822, Atom's ISO 8601
         try:
             d = parse(s)
@@ -144,7 +150,8 @@ def parse_feed(content: bytes, publisher: str) -> list[Item]:
         url = web_url(_link(el))
         if not title or not url:
             continue
-        when = next((_date(_text(child[k])) for k in ("pubDate", "published", "updated", "date") if k in child), None)
+        # the first date field that parses: a feed may carry an empty or odd pubDate beside a good updated
+        when = next((d for k in ("pubDate", "published", "updated", "date") if k in child and (d := _date(_text(child[k])))), None)
         out.append(Item(title, url, when, publisher))
     return out
 

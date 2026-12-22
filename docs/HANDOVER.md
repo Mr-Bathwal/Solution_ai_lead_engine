@@ -104,7 +104,7 @@ To make the engine's own secrets (everything above that is not an outside accoun
 | **The nightly failed** or is stale | a step or the whole batch failed | `/var/log/leadengine/nightly.log`. Each step can be re-run alone (`leadengine kb build`, `enrich run`, `need run`). |
 | **The consent ledger does not verify** | someone changed or removed consent records | Stop sending (`OUTREACH_TRANSPORT=outbox`), keep the anchor file safe, and tell Gourav and Sujas the same day. |
 | **A founder asks how we got their email** | — | It is the company's registered email, published in the MCA register under the Companies Act. Offer to stop at once, and suppress it. |
-| **An erasure request** | DPDP | `node src/cli.js erase email <address> --by <you>` (and `erase phone <number>`), with an admin `MONGODB_URI`. If it names a company (the address was its registered email), finish with `leadengine privacy erase-raw <CIN>`. Reply that it is done. Only a keyed hash stays, so we never contact them again. |
+| **An erasure request** | DPDP | `node src/cli.js erase email <address> --by <you>` (and `erase phone <number>`), with an admin `MONGODB_URI`. If it names a company (the address was its registered email), finish with `leadengine privacy erase-raw <CIN>`. If they are named as a founder on a portal, also run `leadengine privacy erase-name "<their name>" --apply`. Reply that it is done. Only a keyed hash stays, so we never contact them again. |
 | **"I unsubscribed by mistake"** | the unsubscribe page promises a person will put it right | `node src/cli.js unsuppress email <address> --by <you> --note "<their words, and the date>"`, with an admin `MONGODB_URI`. It never lifts an erasure request, a complaint or a hard bounce, and it does not restart cold email: it lets through what they then ask for (reminders, a call back). |
 | **A founder replied STOP on WhatsApp** | — | Nothing to do: the engine withdrew the consent and confirmed it. It shows as handled in the Inbox. |
 | **DLT approval is late** | — | Leave voice off. Founders who ask for a call are listed on the Calls page; a person calls them. |
@@ -156,7 +156,7 @@ About 45 minutes, with Sujas and Murari's team, on 25 November. Bring the server
 ## Tests
 
 - **`services`:** `npm test`, 286 tests against a throwaway MongoDB.
-- **`ingest`:** `.venv/bin/python -m pytest`, 332 tests.
+- **`ingest`:** `.venv/bin/python -m pytest`, 353 tests.
 - **On every push:** GitHub Actions runs both suites on Linux with a real mongod (`.github/workflows/ci.yml`).
 - **The four test sets:** `eval:qc`, `eval:replies`, `leadengine eval extraction` and `leadengine kb eval`.
 

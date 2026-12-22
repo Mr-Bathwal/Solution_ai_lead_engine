@@ -7,6 +7,7 @@ import pytest
 
 from conftest import ATLAS, MCA_DIR
 from leadengine.records import RunContext
+from leadengine.util import IST
 from leadengine.sources.mca import McaMonthlySource, parse_report, to_company
 
 
@@ -46,7 +47,7 @@ def test_parse_layout():
     assert rep.companies[0]["name"] == "ADOZMART ECOM PRIVATE LIMITED"
     assert rep.companies[1]["registered_on"] == "2026-09-29", "Excel datetime cells are handled"
     assert rep.period == "2026-09"
-    assert rep.generated_at == datetime(2026, 10, 5, 0, 20, 4)
+    assert rep.generated_at == datetime(2026, 10, 5, 0, 20, 4, tzinfo=IST), "MCA's stamp is India time"
 
 
 def test_source_keeps_only_up(tmp_path, raw):
@@ -75,3 +76,21 @@ def test_real_september_report_matches_atlas(raw):
     theirs = {r["cin_llpin"] for r in csv.DictReader(open(atlas_csv, encoding="utf-8")) if f.name in r["source_name"]}
     assert ours == theirs
     assert 2000 < len(ours) < 3500
+
+
+def test_dates_stored_as_numbers_are_read_and_unreadable_dates_make_the_run_partial(db, raw, tmp_path):
+    from leadengine.pipeline import run_source
+    from leadengine.sink import MongoSink
+    from leadengine.sources.mca import McaMonthlySource, parse_report
+
+    serial = [("U62099UP2026PTC259408", "Private", "SERIAL DATE PRIVATE LIMITED", 46294, "Non-government company", "62")]
+    assert parse_report(make_report(serial)).companies[0]["registered_on"] == "2026-09-29"
+    odd = [(f"U62099UP2026PTC2594{i:02d}", "Private", f"ODD {i} PRIVATE LIMITED", "Sept 29th", "", "62") for i in range(10)]
+    f = tmp_path / "Incorporation-Report-20261005.xlsx"
+    f.write_bytes(make_report(ROWS[:3] + odd))
+    s = run_source(McaMonthlySource(f), sink=MongoSink(db), rawstore=raw, log=lambda m: None)
+    assert s.status == "partial" and s.stats["rows_without_date"] == 10
+    assert any("could not be read" in n for n in s.notes)
+    f.write_bytes(make_report(ROWS))
+    s = run_source(McaMonthlySource(f), sink=MongoSink(db), rawstore=raw, log=lambda m: None)
+    assert s.status == "ok" and "rows_without_date" not in s.stats

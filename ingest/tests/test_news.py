@@ -238,3 +238,13 @@ def test_the_command_runs_the_news(companies, mongo_uri, monkeypatch, capsys):
     assert out["matched"] == 1 and companies.signals.count_documents({}) == 0
     assert cli.main(["ingest", "news"]) == 0
     assert companies.signals.count_documents({"status": "proposed"}) == 1
+
+
+@pytest.mark.parametrize("given, utc", [
+    ("Mon, 05 Oct 2026 10:00:00 IST", "2026-10-05T04:30:00+00:00"),
+    ("Mon, 05 Oct 2026 10:00:00 +0530", "2026-10-05T04:30:00+00:00"),
+    ("Mon, 05 Oct 2026 10:00:00 GMT", "2026-10-05T10:00:00+00:00"),
+    ("2026-10-05T10:00:00+05:30", "2026-10-05T04:30:00+00:00"),
+])
+def test_feed_dates_keep_their_zone_ist_included(given, utc):
+    assert news._date(given).astimezone(timezone.utc).isoformat() == utc

@@ -105,6 +105,13 @@ class FileRawStore:
                 yield p.relative_to(self.root).as_posix()
 
 
+def _s3_missing(exc: Exception) -> bool:
+    """Whether an S3 error says the object is not there (botocore's ClientError carries the code in
+    .response); a refusal (403), throttling or a network error is not "missing"."""
+    code = str(((getattr(exc, "response", None) or {}).get("Error") or {}).get("Code", ""))
+    return code in ("404", "NoSuchKey", "NotFound")
+
+
 class S3RawStore:
     kind = "s3"
 
@@ -120,12 +127,12 @@ class S3RawStore:
 
     def put(self, data: bytes, *, source: str, url: str, content_type: str = "", redact: bool = True,
             personal: bool = False, locator: str | None = None) -> RawRef:
-        from botocore.exceptions import ClientError
-
         sha, key, stored, redacted = _prepare(data, source, url, content_type, redact, locator)
         try:
             self.s3.head_object(Bucket=self.bucket, Key=self._full(key))
-        except ClientError:
+        except Exception as exc:
+            if not _s3_missing(exc):         # a refused or failed check must not overwrite (or re-bill) the object
+                raise
             # S3 metadata must be ASCII: a search URL can carry Devanagari, so it is percent-encoded.
             self.s3.put_object(Bucket=self.bucket, Key=self._full(key), Body=gzip.compress(stored, mtime=0),
                                ContentEncoding="gzip", ContentType=content_type or "application/octet-stream",
@@ -137,7 +144,12 @@ class S3RawStore:
 
     def get(self, ref: RawRef | dict) -> bytes:
         key = ref["key"] if isinstance(ref, dict) else ref.key
-        body = self.s3.get_object(Bucket=self.bucket, Key=self._full(key))["Body"].read()
+        try:
+            body = self.s3.get_object(Bucket=self.bucket, Key=self._full(key))["Body"].read()
+        except Exception as exc:
+            if _s3_missing(exc):             # the same error the local store raises: callers skip it alike
+                raise FileNotFoundError(key) from exc
+            raise
         return gzip.decompress(body)
 
     def keys_under(self, prefix: str):

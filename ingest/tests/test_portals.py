@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 
@@ -91,6 +92,68 @@ def test_weekly_run_retries_a_startup_whose_profile_failed(raw):
     assert recs[0].payload["profile_parsed"] is True and ctx.stats["profiles_fetched"] == 1
 
 
+def _directory(pages):
+    """A Startup in UP directory whose page n answers pages[n-1] (an HTML string), and profiles DETAIL."""
+    from leadengine.net.fetcher import FetchResult
+
+    class Fetcher:
+        def __init__(self):
+            self.urls = []
+
+        def get(self, url):
+            self.urls.append(url)
+            if "startup_user_details" in url:
+                body = DETAIL
+            else:
+                m = re.search(r"connect_network/(\d+)/$", url)
+                body = pages[int(m[1]) - 1 if m else 0]
+            return FetchResult(url, url, 200, body.encode(), "text/html", None, 0.1)
+    return Fetcher()
+
+
+def _cards(*uplcs, last=3):
+    links = "".join(f'<a href="{startinup.DIRECTORY}{n}/">{n}</a>' for n in range(2, last + 1))
+    return "<div id='tab_default_1'>" + "".join(
+        f'<a href="https://www.startinup.up.gov.in/crm/Welcome/startup_user_details/{u}">'
+        f'<img src="https://www.startinup.up.gov.in/crm/assets/user/images/Documents/Startup/A_STARTUP_UP_{u}/startup_logo/1.png">'
+        f'<h3>Startup {u}</h3><p>Agra , Agra</p></a>' for u in uplcs) + "</div>" + links
+
+
+def test_a_directory_page_that_lists_nobody_or_too_few_is_a_failed_page(raw):
+    # page 2 answers 200 with no cards (a block page): the run must not look complete
+    f = _directory([_cards("UPLC_00000001", "UPLC_00000002"), "<html>Please try later</html>", _cards("UPLC_00000005")])
+    ctx = RunContext(run_id="t", fetcher=f, rawstore=raw, known_keys=lambda *a, **k: set(), log=lambda m: None)
+    list(startinup.StartinupSource("none").collect(ctx))
+    assert ctx.stats["directory_pages_failed"] == 1 and ctx.stats["cards"] == 3
+    # page 2 lists one startup where a full page lists two: also a failed page (its startups are still kept)
+    f = _directory([_cards("UPLC_00000001", "UPLC_00000002"), _cards("UPLC_00000003"), _cards("UPLC_00000005")])
+    ctx = RunContext(run_id="t", fetcher=f, rawstore=raw, known_keys=lambda *a, **k: set(), log=lambda m: None)
+    recs = list(startinup.StartinupSource("none").collect(ctx))
+    assert ctx.stats["directory_pages_failed"] == 1 and len(recs) == 4
+    # the last page may be short
+    f = _directory([_cards("UPLC_00000001", "UPLC_00000002"), _cards("UPLC_00000003", "UPLC_00000004"), _cards("UPLC_00000005")])
+    ctx = RunContext(run_id="t", fetcher=f, rawstore=raw, known_keys=lambda *a, **k: set(), log=lambda m: None)
+    list(startinup.StartinupSource("none").collect(ctx))
+    assert not ctx.stats.get("directory_pages_failed")
+
+
+def test_a_directory_only_run_keeps_every_parsed_profile(raw):
+    f = _directory([_cards("UPLC_00000001", "UPLC_00000002", last=1)])
+    ctx = RunContext(run_id="t", fetcher=f, rawstore=raw, known_keys=lambda *a, **k: {"UPLC_00000001"}, log=lambda m: None)
+    recs = list(startinup.StartinupSource("none").collect(ctx))
+    assert [r.natural_key for r in recs] == ["UPLC_00000002"], "the parsed one is not replaced by its bare card"
+    assert ("startinup", "UPLC_00000001") in ctx.seen and not any("startup_user_details" in u for u in f.urls)
+
+
+def test_a_profile_that_always_fails_neither_marks_every_run_partial_nor_stops_retirement():
+    from leadengine.pipeline import is_partial, listing_whole
+    one_broken = {"cards": 2400, "profiles_fetched": 40, "profiles_failed": 1}
+    assert not is_partial(one_broken) and listing_whole(one_broken)
+    host_down = {"cards": 2400, "profiles_fetched": 40, "profiles_failed": 12}
+    assert is_partial(host_down) and listing_whole(host_down), "partial, but the listing itself was read whole"
+    assert not listing_whole({"directory_pages_failed": 1}) and not listing_whole({"truncated": 1})
+
+
 def test_one_failed_incubator_profile_does_not_fail_the_run(raw):
     import requests
     from leadengine.net.fetcher import FetchResult
@@ -113,6 +176,16 @@ def test_one_failed_incubator_profile_does_not_fail_the_run(raw):
     recs = list(incubators.IncubatorSource(sisfs=False).collect(ctx))
     assert ctx.stats["profiles_failed"] == 1 and ctx.stats["profiles"] == 1
     assert [r.natural_key.split("|")[-1] for r in recs if r.source == "incubator_portfolio"] == ["UPLC_00000007"]
+
+
+def test_an_incubator_profile_without_its_approval_date_keeps_its_name_and_portfolio():
+    body = ('<div class="company-name">Engagement Level :|Explorer|Active on Portal Since :|{date}BioNEST-BHU|'
+            'Banaras Hindu University|Sector :|Life Sciences</div><div id="menu1"><div class="col-md-3">'
+            '<a href="startup_user_details/z"><img src="/A_STARTUP_UP_UPLC_00000007/x.png"><h4>Seven</h4></a></div></div>')
+    for date in ("", "06 Jan 2023|"):
+        prof = incubators.parse_portfolio(body.format(date=date))
+        assert (prof["name"], prof["host"]) == ("BioNEST-BHU", "Banaras Hindu University"), date
+        assert [r.natural_key for r in incubators.portfolio_records(prof, "u", None)] == ["inc:bionestbhu@banarashinduuniversity|UPLC_00000007"]
 
 
 def test_upsm_scrubs_personal_fields():
@@ -150,6 +223,51 @@ def test_upsm_skips_only_the_failed_page(raw):
     keys = [r.natural_key for r in upsm.UpsmSource().collect(ctx)]
     assert keys == ["UPLC_00000001", "UPLC_00000003"], "page 3 is still read after page 2 fails"
     assert ctx.stats["api_pages_failed"] == 1
+
+
+def _upsm_fetcher(home: bytes, api):
+    from leadengine.net.fetcher import FetchResult
+
+    class Fetcher:
+        def __init__(self):
+            self.urls = []
+
+        def get(self, url):
+            self.urls.append(url)
+            body = home if url == upsm.DIRECTORY_PAGE else json.dumps(api(url)).encode()
+            return FetchResult(url, url, 200, body, "application/json", None, 0.1)
+    return Fetcher()
+
+
+HOME = b'<select id="districtFilter"><option value="">All</option><option value="9">Prayagraj</option></select>'
+
+
+def test_upsm_layout_changes_never_give_an_ok_run(raw):
+    rows = lambda n: [{"id": str(i), "user_acknowledgement_no": f"A/STARTUP/UP/UPLC/{i:08d}"} for i in range(n)]  # noqa: E731
+    # the district list was renamed: nothing can be read, and the run says so
+    ctx = RunContext(run_id="t", fetcher=_upsm_fetcher(b"<select id='districts'></select>", lambda u: {}), rawstore=raw, log=lambda m: None)
+    assert list(upsm.UpsmSource().collect(ctx)) == [] and ctx.stats["unavailable"] == 1
+    # the pagination block was renamed: a full page with no way to know if more follow
+    ctx = RunContext(run_id="t", fetcher=_upsm_fetcher(HOME, lambda u: {"data": {"records": rows(50), "paging": {}}}),
+                     rawstore=raw, log=lambda m: None)
+    assert len(list(upsm.UpsmSource().collect(ctx))) == 50 and ctx.stats["api_pages_failed"] == 1
+    # the records list was renamed
+    ctx = RunContext(run_id="t", fetcher=_upsm_fetcher(HOME, lambda u: {"data": {"items": rows(3)}}), rawstore=raw, log=lambda m: None)
+    assert list(upsm.UpsmSource().collect(ctx)) == [] and ctx.stats["api_pages_failed"] == 1
+    # a short last page with no pagination block is just the end of a small district
+    ctx = RunContext(run_id="t", fetcher=_upsm_fetcher(HOME, lambda u: {"data": {"records": rows(3)}}), rawstore=raw, log=lambda m: None)
+    assert len(list(upsm.UpsmSource().collect(ctx))) == 3 and not ctx.stats.get("api_pages_failed")
+
+
+def test_a_recognised_incubator_table_that_lists_nobody_is_unavailable(raw):
+    from leadengine.net.fetcher import FetchResult
+
+    class Fetcher:
+        def get(self, url):
+            return FetchResult(url, url, 200, b"<html><p>Coming soon</p></html>", "text/html", None, 0.1)
+
+    ctx = RunContext(run_id="t", fetcher=Fetcher(), rawstore=raw, log=lambda m: None)
+    assert list(incubators.IncubatorSource(portfolios=False).collect(ctx)) == [] and ctx.stats["unavailable"] == 1
 
 
 def test_recognised_incubator_table_drops_contacts():

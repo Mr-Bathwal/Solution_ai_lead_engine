@@ -135,3 +135,41 @@ def test_a_reviewers_different_is_not_a_former_listing(db, raw, loaded):
     build.build(db, raw, log=lambda m: None, use_splink=False)
     ids = db.companies.find_one({"_id": "U62099UP2026PTC100001"})["ids"]
     assert ids["uplc"] == [] and not ids.get("uplc_former")
+
+
+class Incubators:
+    """An incubator run: the recognised table, and one incubator's portfolio listing `portfolio`."""
+    name = "incubator"
+    complete_listing = True
+    portfolios = True
+
+    def __init__(self, portfolio, profiles_failed=0):
+        self.portfolio, self.profiles_failed = list(portfolio), profiles_failed
+
+    def complete_listings(self, stats):
+        from leadengine.sources.incubators import IncubatorSource
+        return IncubatorSource.complete_listings(self, stats)
+
+    def collect(self, ctx):
+        if self.profiles_failed:
+            ctx.stats["profiles_failed"] += self.profiles_failed
+            ctx.stats["profiles_fetched"] += 100            # a few failures of many: the run is still "ok"
+        yield Record("incubator", "inc:aicbimtech", {"name": "AIC BIMTECH"}, "published_by_company")
+        for k in self.portfolio:
+            yield Record("incubator_portfolio", f"inc:aicbimtech|{k}", {"incubator": "AIC BIMTECH", "uplc": k},
+                         "published_by_company")
+
+
+def test_a_startup_an_incubator_drops_loses_the_incubator_after_two_whole_runs(db, raw):
+    every = _keys(30)
+    sink = MongoSink(db)
+    run = lambda keys, **kw: run_source(Incubators(keys, **kw), sink=sink, rawstore=raw, **QUIET)  # noqa: E731
+    run(every)
+    # a profile failed: the portfolio was not read whole, so its links never count as missed
+    s = run(every[1:], profiles_failed=1)
+    assert s.status == "ok" and db.ingest_runs.find_one({"_id": s.run_id})["complete_listings"] == ["incubator"]
+    run(every[1:])
+    assert _gone(db) == [], "one whole run is not two"
+    s = run(every[1:])
+    assert s.stats["retired"] == 1 and _gone(db) == [f"inc:aicbimtech|{every[0]}"]
+    assert f"inc:aicbimtech|{every[0]}" not in {r["natural_key"] for r in sink.current("incubator_portfolio", listed_only=True)}

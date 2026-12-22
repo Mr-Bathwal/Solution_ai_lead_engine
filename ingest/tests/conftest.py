@@ -50,7 +50,11 @@ def mongo_uri():
             time.sleep(0.1)
     yield uri
     proc.terminate()
-    proc.wait(timeout=20)
+    try:                       # on Windows, exit waits for the disk: hundreds of test databases take a while
+        proc.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=60)
     shutil.rmtree(dbpath, ignore_errors=True)
 
 

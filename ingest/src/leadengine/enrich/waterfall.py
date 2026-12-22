@@ -20,7 +20,9 @@ taken from the cache carries the date the vendor gave it, not the date it was re
 Without a vendor key the paid and quota steps are skipped and the run says so; nothing is faked.
 With a sandbox key (pk_test_...) the calls are made and cached under their own provider name, but
 nothing is written to companies or people: sandbox answers are test data. If the vendor refuses the
-key or stays overloaded, the step stops (VendorUnavailable) instead of burning the quota.
+key or stays overloaded, the step stops (VendorUnavailable) instead of burning the quota. A metered
+call is never repeated automatically once it may have reached the vendor (infyner._get), so a unit of
+the meter is one vendor call; an answer lost after sending is recorded at its price.
 """
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -173,8 +175,10 @@ class Waterfall:
         doc = cache.put(self.db, self.provider, op, key, status=a.status,
                         result={"fields": a.fields, "items": a.items, "error": a.error} if a.status != "not_found" else None,
                         kind=kind, raw_ref={"key": raw_key} if raw_key else None,
-                        cost_inr=COST_INR.get(op, 0.0) if a.status != "error" else 0.0, now=self.clock())
+                        cost_inr=COST_INR.get(op, 0.0) if a.status != "error" or a.charge_unknown else 0.0, now=self.clock())
         self.stats[f"{op}_{a.status}"] += 1
+        if a.charge_unknown:
+            self.stats[f"{op}_answer_lost_may_be_charged"] += 1
         return doc, False
 
     def _keep_erased(self, cid: str, sets: dict) -> dict:
@@ -196,7 +200,7 @@ class Waterfall:
 
     def _basic(self, month, limit):
         for cid in self.basic_targets(month)[: limit or None]:
-            doc, capped = self._cached_call("lookup", cid, "basic_lookup", lambda: self.client.lookup(cid))
+            doc, capped = self._cached_call("lookup", cid, "basic_lookup", lambda cid=cid: self.client.lookup(cid))
             if capped:
                 break
             if doc and doc["status"] == "found":
@@ -207,7 +211,7 @@ class Waterfall:
 
     def _profiles(self, month, limit):
         for cid in self.profile_targets(month)[: limit or None]:
-            doc, capped = self._cached_call("profile", cid, "full_profile", lambda: self.client.profile(cid))
+            doc, capped = self._cached_call("profile", cid, "full_profile", lambda cid=cid: self.client.profile(cid))
             if capped:
                 self.log("enrich: the monthly cap on full profiles is reached; the rest wait for next month")
                 break
@@ -252,7 +256,7 @@ class Waterfall:
             if not k.clean or not form:
                 continue
             doc, capped = self._cached_call("search", f"{k.clean}|{form}", "name_search",
-                                            lambda: self.client.search(s.names[0]))
+                                            lambda s=s: self.client.search(s.names[0]))
             if capped:
                 break
             if not doc or doc["status"] != "found":
@@ -272,7 +276,7 @@ class Waterfall:
             if self.db.companies.find_one({"_id": cin}, {"_id": 1}):
                 self.stats["resolve_already_known"] += 1
                 continue
-            look, capped = self._cached_call("lookup", cin, "basic_lookup", lambda: self.client.lookup(cin))
+            look, capped = self._cached_call("lookup", cin, "basic_lookup", lambda cin=cin: self.client.lookup(cin))
             if capped:
                 break
             fields = (look or {}).get("result", {}).get("fields", {}) if look and look["status"] == "found" else {}

@@ -507,7 +507,14 @@
             },
             "complete": {
               "bsonType": "bool",
-              "description": "the run read a portal's whole listing (every page, no limit, status ok); only such runs can retire a startup"
+              "description": "the run read a portal's whole listing (every directory or API page, no limit); only such runs can retire a startup"
+            },
+            "complete_listings": {
+              "bsonType": "array",
+              "items": {
+                "bsonType": "string"
+              },
+              "description": "the sources whose listing the run read whole (an incubator run: incubator and, when every profile was read, incubator_portfolio)"
             }
           }
         }
@@ -1028,7 +1035,7 @@
       ]
     },
     "suppressions": {
-      "purpose": "One do-not-contact list for every channel. Keyed on an HMAC of the normalised address under CONTACT_KEY_SECRET (kept outside the database); erasure requests keep only the key. The application can add and update entries but never delete one.",
+      "purpose": "One do-not-contact list for every channel. Keyed on an HMAC of the normalised address under CONTACT_KEY_SECRET (kept outside the database); erasure requests keep only the key. The application can add and update entries but never delete one. Kind 'name' is a founder's name erased from the portal records (ingest erasure.py): later crawls drop it; it never blocks contact.",
       "validator": {
         "$jsonSchema": {
           "bsonType": "object",
@@ -1041,13 +1048,14 @@
           "properties": {
             "_id": {
               "bsonType": "string",
-              "pattern": "^(email|phone|domain):[0-9a-f]{64}$"
+              "pattern": "^(email|phone|domain|name):[0-9a-f]{64}$"
             },
             "kind": {
               "enum": [
                 "email",
                 "phone",
-                "domain"
+                "domain",
+                "name"
               ]
             },
             "value": {

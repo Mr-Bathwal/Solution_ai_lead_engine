@@ -21,6 +21,7 @@ and date of every attribute. Portal records carry no CIN; the knowledge base lin
 """
 import secrets
 from collections import Counter
+from dataclasses import replace
 from datetime import datetime, timezone
 from itertools import islice
 
@@ -87,9 +88,11 @@ def _state_update(r: Record, run_id: str) -> list:
 
 
 class MongoSink:
-    def __init__(self, db: Database, batch_size: int = 500):
+    def __init__(self, db: Database, batch_size: int = 500, erased_names=None):
         self.db = db
         self.batch_size = batch_size
+        self._erased = erased_names           # erasure.ErasedNames, loaded on the first team list
+        self.erased_raw_keys: set[str] = set()   # pages that named an erased person: the run deletes them
 
     # ---- runs -------------------------------------------------------------------------------
     def start_run(self, run_id: str, source: str, params: dict):
@@ -97,12 +100,15 @@ class MongoSink:
                                         "stats": {}, "notes": [], "started_at": datetime.now(timezone.utc),
                                         "finished_at": None})
 
-    def finish_run(self, run_id: str, status: str, stats: dict, notes: list, complete: bool = False):
+    def finish_run(self, run_id: str, status: str, stats: dict, notes: list, complete: bool = False,
+                   listings: list[str] | None = None):
         """`complete`: the run read a portal's whole listing (every page, no limit), so a startup it
-        did not see was not listed at that time. Only such runs can retire a startup."""
+        did not see was not listed at that time. Only such runs can retire a startup. `listings`: the
+        sources whose listing it read whole (an incubator run writes the incubators and their portfolios)."""
         self.db.ingest_runs.update_one({"_id": run_id}, {"$set": {
             "status": status, "stats": {k: v for k, v in stats.items()}, "notes": notes[-200:],
-            "finished_at": datetime.now(timezone.utc), "complete": bool(complete)}})
+            "finished_at": datetime.now(timezone.utc), "complete": bool(complete),
+            "complete_listings": sorted(listings or [])}})
 
     def retire_unlisted(self, source: str, runs: int = RETIRE_AFTER_RUNS, max_share: float = RETIRE_MAX_SHARE) -> dict:
         """Marks the startups a portal no longer lists (gone_since), and drops them from matching.
@@ -112,7 +118,9 @@ class MongoSink:
         every version, and a startup listed again is un-retired by the run that sees it. If more than
         `max_share` of the listed startups would go at once, nothing is retired and the run says why:
         a portal that lost half its listing overnight is broken or redesigned, not emptied."""
-        done = list(self.db.ingest_runs.find({"source": source, "status": "ok", "complete": True},
+        # a complete run reads the whole listing whatever else it missed (a profile page that failed
+        # makes a run partial, not its listing incomplete)
+        done = list(self.db.ingest_runs.find({"$or": [{"source": source, "complete": True}, {"complete_listings": source}]},
                                              {"started_at": 1}).sort("started_at", -1).limit(runs))
         if len(done) < runs:
             return {"retired": 0}
@@ -170,12 +178,31 @@ class MongoSink:
                     stats["records_repeated_in_run"] += 1
                     continue
                 in_run.add(sid)
+                if "team" in r.personal_fields and r.payload.get("team"):
+                    r = self._without_erased_names(r, stats)
                 batch.append(r)
                 if len(batch) >= self.batch_size:
                     flush()
         finally:
             flush()
         return stats
+
+    def _without_erased_names(self, r: Record, stats: Counter) -> Record:
+        """A person who asked to be erased (erasure.py) is dropped from a team list before it is stored,
+        and the page that named them is not kept."""
+        if self._erased is None:
+            from .erasure import ErasedNames
+            self._erased = ErasedNames(self.db)
+        if not self._erased:
+            return r
+        team = r.payload["team"]
+        kept = [t for t in team if not (isinstance(t, dict) and self._erased.erased(t.get("name")))]
+        if len(kept) == len(team):
+            return r
+        stats["team_names_erased"] += len(team) - len(kept)
+        if r.raw_ref is not None and r.raw_ref.personal:
+            self.erased_raw_keys.add(r.raw_ref.key)
+        return replace(r, payload={**r.payload, "team": kept}, raw_ref=None)
 
     def _write_source_records(self, batch: list[Record], run_id: str, stats: Counter):
         ids = list({state_id(r.source, r.natural_key) for r in batch})

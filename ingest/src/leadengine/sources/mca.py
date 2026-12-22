@@ -15,7 +15,7 @@ import io
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import openpyxl
@@ -23,9 +23,11 @@ import openpyxl
 from ..ids import parse_cin
 from ..names import normalize_name
 from ..records import Record, RunContext
-from ..util import parse_date
+from ..util import IST, parse_date
 
 SOURCE = "mca_monthly"
+EXCEL_EPOCH = date(1899, 12, 30)
+UNDATED_SHARE = 0.02          # more companies than this without a readable date: the format changed
 PAGE_URL = "https://www.mca.gov.in/content/mca/global/en/data-and-reports/company-llp-info/incorporated-closed-month.html"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -55,6 +57,16 @@ def _cells(row) -> list[str]:
     return ["" if v is None else (v.isoformat() if isinstance(v, datetime) else str(v)).strip() for v in row]
 
 
+def _excel_serial(value: str) -> date | None:
+    """A date cell stored as a number (Excel's day count from 30 Dec 1899), as a text cell shows it:
+    "46300" or "46300.0". Only days from 2000 to 2100 are read, so a stray count is not taken for a date."""
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return None
+    return EXCEL_EPOCH + timedelta(days=int(n)) if 36526 <= n < 73051 else None
+
+
 def parse_report(data: bytes) -> McaReport:
     wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     rep = McaReport()
@@ -66,7 +78,7 @@ def parse_report(data: bytes) -> McaReport:
                 joined = " ".join(vals)
                 m = re.search(r"Date:\s*(\d{2}-[A-Za-z]{3}-\d{4}\s+\d{2}:\d{2}:\d{2})", joined)
                 if m and rep.generated_at is None:
-                    rep.generated_at = datetime.strptime(m[1], "%d-%b-%Y %H:%M:%S")
+                    rep.generated_at = datetime.strptime(m[1], "%d-%b-%Y %H:%M:%S").replace(tzinfo=IST)   # MCA writes India time
                 low = [re.sub(r"\s+", " ", v).lower() for v in vals]
                 for k in ("cin", "llpin", "fcin"):
                     if k in low:
@@ -75,8 +87,8 @@ def parse_report(data: bytes) -> McaReport:
                 continue
             if not any(vals):
                 continue
-            rec = {h: v for h, v in zip(head, vals) if h}
-            d = parse_date(rec.get("registered_on"))
+            rec = {h: v for h, v in zip(head, vals, strict=False) if h}   # a short row leaves the last columns empty
+            d = parse_date(rec.get("registered_on")) or _excel_serial(rec.get("registered_on"))
             rec["registered_on"] = d.isoformat() if d else ""
             {"cin": rep.companies, "llpin": rep.llps, "fcin": rep.foreign}[kind].append(rec)
     wb.close()
@@ -108,6 +120,14 @@ class McaMonthlySource:
             yield Record(source=SOURCE, natural_key=cin.value, payload=payload, legal_basis="published_under_law",
                          url=PAGE_URL, company_id=cin.value, raw_ref=ref)
         ctx.stats["companies_up"] = sum(by_registrar.values())
+        undated = sum(1 for row in rep.companies if not row.get("registered_on"))
+        if undated:
+            ctx.stats["rows_without_date"] = undated
+            if undated > UNDATED_SHARE * max(ctx.stats["companies_india"], 1):
+                # a new date format: every cohort and deadline would be blank, so a person must look
+                ctx.stats["dates_unread"] = 1
+                ctx.note(f"{undated} of {ctx.stats['companies_india']} companies have a registration date that could not "
+                         f"be read (has the file's date format changed?)")
         for code, n in by_registrar.items():
             ctx.stats[f"companies_up_{code}"] = n
         ctx.stats["llps_india_state_unknown"] = len(rep.llps)

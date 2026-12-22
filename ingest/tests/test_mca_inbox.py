@@ -64,6 +64,22 @@ def test_a_file_that_is_not_the_report_is_set_aside_with_the_reason(db, raw, tmp
     assert db.ingest_runs.count_documents({"source": "mca_monthly", "status": {"$in": ["ok", "partial"]}}) == 0
 
 
+def test_a_good_file_stays_in_the_inbox_when_the_engine_itself_fails(db, raw, tmp_path):
+    import pytest
+
+    class FullDisk:
+        def put(self, *a, **kw):
+            raise OSError(28, "No space left on device")
+
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    (inbox / "Incorporation-Report-20261005.xlsx").write_bytes(make_report(ROWS))
+    with pytest.raises(OSError):
+        load_inbox(db, sink=MongoSink(db), rawstore=FullDisk(), inbox=inbox, log=_quiet)
+    assert (inbox / "Incorporation-Report-20261005.xlsx").exists(), "not moved to failed/: the file is fine"
+    assert not (inbox / "failed").exists()
+
+
 def test_the_nightly_loads_the_inbox_first_and_alerts_on_a_bad_file(db, tmp_path, monkeypatch):
     import leadengine.enrich.waterfall as waterfall
     import leadengine.kb.build as kb_build
@@ -95,3 +111,32 @@ def test_the_nightly_loads_the_inbox_first_and_alerts_on_a_bad_file(db, tmp_path
     run = db.ingest_runs.find_one({"source": "nightly"})
     assert run["stats"]["steps"]["mca_inbox"] == "failed" and run["status"] == "partial" and code == 1
     assert any("wrong.xlsx" in n for n in run["notes"])
+
+
+def test_loading_by_hand_checks_the_file_as_the_inbox_does(db, mongo_uri, tmp_path, monkeypatch, capsys):
+    import io
+
+    import openpyxl
+    monkeypatch.setenv("MONGODB_URI", mongo_uri)
+    monkeypatch.setenv("LEAD_DB", db.name)
+    monkeypatch.setenv("RAW_STORE", str(tmp_path / "raw"))
+    good = tmp_path / "Incorporation-Report-20261005.xlsx"
+    good.write_bytes(make_report(ROWS))
+    wb = openpyxl.Workbook()
+    wb.active.append(["Some other spreadsheet"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    other = tmp_path / "budget.xlsx"
+    other.write_bytes(buf.getvalue())
+    broken = tmp_path / "broken.xlsx"
+    broken.write_bytes(b"PK\x03\x04 not really a zip")
+
+    assert cli.main(["ingest", "mca", str(good)]) == 0
+    run = db.ingest_runs.find_one({"source": "mca_monthly"})
+    assert run["params"]["sha256"] == sha256_file(good) and run["params"]["via"] == "cli", "the inbox sees it was loaded"
+    assert cli.main(["ingest", "mca", str(other)]) == 1
+    assert db.ingest_runs.find_one({"params.file": "budget.xlsx"})["status"] == "failed"
+    assert cli.main(["ingest", "mca", str(broken), str(tmp_path / "missing.xlsx"), str(good)]) == 1
+    err = capsys.readouterr().err
+    assert "broken.xlsx: could not be read" in err and "missing.xlsx: no such file" in err
+    assert db.ingest_runs.count_documents({"params.file": good.name}) == 2, "the good file after them is still loaded"

@@ -85,12 +85,18 @@ def parse_portfolio(html) -> dict:
     banner = s.find(class_="company-name") or s
     parts = [" ".join(p.split()) for p in banner.get_text("|").split("|") if p.strip()]
     name, host = "", ""
-    for i, p in enumerate(parts):
-        if re.match(r"\d{2} \w{3} \d{4}$", p) and i + 1 < len(parts):
-            name = parts[i + 1]
-            if i + 2 < len(parts) and not parts[i + 2].startswith("Sector"):
-                host = parts[i + 2]
-            break
+    # "Active on Portal Since :", then the date (some profiles leave it empty), the name and the host
+    label = next((i for i, p in enumerate(parts) if re.match(r"active on portal since", p, re.I)), None)
+    date_at = next((i for i, p in enumerate(parts) if re.match(r"\d{2} \w{3} \d{4}$", p)), None)
+    start = None
+    if label is not None:
+        start = label + 1 + (1 if label + 1 < len(parts) and re.match(r"\d{2} \w{3} \d{4}$", parts[label + 1]) else 0)
+    elif date_at is not None:
+        start = date_at + 1
+    if start is not None and start < len(parts) and not re.match(r"sector\b", parts[start], re.I):
+        name = parts[start]
+        if start + 1 < len(parts) and not re.match(r"sector\b", parts[start + 1], re.I):
+            host = parts[start + 1]
     sec = re.search(r"Sector\s*:\s*\|?\s*([^|]+)", banner.get_text("|"))
     web = [a["href"] for a in banner.find_all("a", href=True) if a["href"].startswith("http") and "startinup" not in a["href"]]
     startups, seen = [], set()
@@ -138,6 +144,16 @@ def sisfs_records(body: dict, ref, fetched_at=None):
 
 class IncubatorSource:
     name = "incubator"
+    complete_listing = True
+
+    def complete_listings(self, stats: dict) -> list[str]:
+        """What a run that read the recognised table and the directory whole may retire: the table's
+        incubators, and the portfolio links only if every incubator profile was read too (a profile that
+        failed would retire every startup it lists)."""
+        out = ["incubator"]
+        if self.portfolios and not stats.get("profiles_failed"):
+            out.append("incubator_portfolio")
+        return out
 
     # sisfs: the Seed Fund API is on startupindia.gov.in, which the engine does not crawl (caps.json
     # crawl.blocked_hosts refuses it); off by default, and kept only for an owner's deliberate change.
@@ -164,7 +180,11 @@ class IncubatorSource:
         r = fetch("recognised-incubator table", f.get, RECOGNISED_URL)
         if r:
             ref = ctx.rawstore.put(r.content, source="incubator", url=r.url, content_type=r.content_type, personal=True)
-            for row in parse_recognised(r.content):
+            rows = parse_recognised(r.content)
+            if not rows:                        # the table moved or changed: the run must not look whole
+                ctx.note("recognised-incubator table: no incubators found on the page (has its layout changed?)")
+                ctx.stats["unavailable"] += 1
+            for row in rows:
                 ctx.stats["recognised"] += 1
                 yield Record(source="incubator", natural_key=incubator_key(row["name"], row.get("host", "")), payload=row,
                              legal_basis="published_by_company", url=RECOGNISED_URL, raw_ref=ref)
@@ -182,7 +202,12 @@ class IncubatorSource:
                 ref = ctx.rawstore.put(p.content, source="incubator_portfolio", url=p.url, content_type=p.content_type,
                                        personal=True)
                 ctx.stats["profiles"] += 1
-                for rec in portfolio_records(parse_portfolio(p.content), p.url, ref):
+                prof = parse_portfolio(p.content)
+                if not prof["name"] and prof["startups"]:
+                    # its startups cannot be tied to an incubator: the portfolio listing is not whole
+                    ctx.stats["portfolio_unparsed"] += 1
+                    ctx.note(f"incubator profile {link['name']}: no incubator name found; {len(prof['startups'])} startups not read")
+                for rec in portfolio_records(prof, p.url, ref):
                     ctx.stats["portfolio_links"] += 1
                     yield rec
         if self.sisfs:

@@ -18,8 +18,11 @@ from __future__ import annotations
 
 import hashlib
 import shutil
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
+
+from openpyxl.utils.exceptions import InvalidFileException
 
 from .config import ROOT
 from .pipeline import run_source
@@ -69,6 +72,12 @@ def _period(notes: list[str]) -> str | None:
     return None
 
 
+# What a damaged workbook, or a file that is not a workbook, raises while it is read. Anything else
+# (the raw store's disk is full, the database is down) is the engine's trouble, not the file's: the
+# file stays in the inbox for the next run and the error is raised.
+DAMAGED = (zipfile.BadZipFile, InvalidFileException, KeyError, ValueError, IndexError, EOFError)
+
+
 def load_inbox(db, *, sink, rawstore, inbox: Path, log=print, now=None) -> dict:
     """Loads every waiting file. Returns what happened to each, for the nightly run's record."""
     now = now or datetime.now(timezone.utc)
@@ -85,7 +94,7 @@ def load_inbox(db, *, sink, rawstore, inbox: Path, log=print, now=None) -> dict:
         try:
             s = run_source(McaMonthlySource(path), sink=sink, rawstore=rawstore, log=log,
                            params={"file": path.name, "sha256": digest, "via": "inbox", "size": path.stat().st_size})
-        except Exception as exc:                 # a damaged workbook, or not a workbook at all
+        except DAMAGED as exc:                   # a damaged workbook, or not a workbook at all
             why = f"{type(exc).__name__}: {exc}"[:300]
             moved = _move(path, inbox / "failed")
             moved.with_name(moved.name + ".why.txt").write_text(f"{now.isoformat()} could not be read: {why}\n", encoding="utf-8")

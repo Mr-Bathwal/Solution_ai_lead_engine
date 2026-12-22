@@ -228,6 +228,35 @@ def test_a_refused_key_stops_the_step_instead_of_burning_the_quota(db, raw):
     assert len(overloaded.calls) == 3, "429 is retried, then the step stops"
 
 
+def test_a_paid_call_is_never_repeated_once_it_may_have_reached_the_vendor(db, raw):
+    import requests
+    from leadengine.enrich.infyner import VendorUnavailable
+    # a read timeout after sending: one request, recorded as an error at its price (it may have been billed)
+    s = Scripted(requests.ReadTimeout("slow"), Resp(200, {"data": {"cin": VEZRAS, "companyName": "X PRIVATE LIMITED"}}))
+    a = _client(s).profile(VEZRAS)
+    assert len(s.calls) == 1 and a.status == "error" and a.charge_unknown
+    # no connection was made: asking again cannot charge twice
+    s = Scripted(requests.ConnectTimeout("no route"), Resp(200, {"data": {"cin": VEZRAS, "companyName": "X PRIVATE LIMITED"}}))
+    a = _client(s).profile(VEZRAS)
+    assert len(s.calls) == 2 and a.status == "found" and not a.charge_unknown
+    # a server error is answered once; three in a row stop the step
+    s = Scripted(Resp(502, {}))
+    c = _client(s)
+    assert c.profile(VEZRAS).status == "error" and len(s.calls) == 1
+    c.profile(VEZRAS)
+    try:
+        c.profile(VEZRAS)
+        raise AssertionError("the third server error in a row stops the step")
+    except VendorUnavailable:
+        pass
+    assert len(s.calls) == 3
+    # through the waterfall: one meter unit, one vendor call, the price recorded for a lost answer
+    db.companies.insert_one(_company(VEZRAS, "VEZRAS TECHNOLOGIES PRIVATE LIMITED"))
+    s = Scripted(requests.ReadTimeout("slow"))
+    out = Waterfall(db, raw, CAPS, client=_client(s), log=lambda m: None).run(None, steps=("basic",))
+    assert len(s.calls) == 1 and out["lookup_answer_lost_may_be_charged"] == 1
+
+
 def test_any_requests_error_is_an_error_answer_not_a_crash():
     a = _client(Scripted(requests.exceptions.ChunkedEncodingError("broken"))).lookup(VEZRAS)
     assert a.status == "error" and a.error == "ChunkedEncodingError"

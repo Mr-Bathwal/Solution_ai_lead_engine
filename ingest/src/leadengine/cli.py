@@ -40,6 +40,8 @@
                                                  period (design 7.7; a dry run unless --apply)
   leadengine privacy erase-raw CIN [CIN ...]     delete the vendor's raw answers about these companies (after
                                                  an erasure request that blanked a registered email)
+  leadengine privacy erase-name "NAME" [--apply] remove a founder a portal named from every stored team list
+                                                 and profile page; later crawls drop them (a dry run unless --apply)
 
   leadengine eval extraction [--build]           the portal parsers against the 200-page golden set
                                                  (--build chooses the pages and records their output)
@@ -164,6 +166,9 @@ def main(argv=None):
     pv_ret.add_argument("--apply", action="store_true", help="delete (otherwise only count)")
     pv_er = pvs.add_parser("erase-raw")
     pv_er.add_argument("cins", nargs="+")
+    pv_en = pvs.add_parser("erase-name")
+    pv_en.add_argument("name", help="the person's full name, as the portal shows it")
+    pv_en.add_argument("--apply", action="store_true", help="erase (otherwise only count)")
 
     nd = sub.add_parser("need")
     nds = nd.add_subparsers(dest="action", required=True)
@@ -214,6 +219,14 @@ def main(argv=None):
             return _need(a, db, st)
         if a.cmd == "nightly":
             return nightly(db, st, month=a.month or this_month(), enrich=not a.no_enrich)
+        if a.cmd == "privacy" and a.action == "erase-name":
+            from .erasure import contact_key_secret, erase_name
+            secret = contact_key_secret(st.env)
+            if not secret:
+                print("CONTACT_KEY_SECRET is not set: the erased name is kept only as a keyed hash, which needs it", file=sys.stderr)
+                return 2
+            _json(erase_name(db, open_rawstore(st.raw_store), a.name, secret=secret, apply=a.apply, actor=_operator()))
+            return 0
         if a.cmd == "privacy" and a.action in ("retention", "erase-raw"):
             from .retention import erase_vendor_raw, run_retention
             raw = open_rawstore(st.raw_store)
@@ -223,7 +236,11 @@ def main(argv=None):
                     return 2
                 print(json.dumps(run_retention(db, raw, months=a.months, apply=a.apply)))
                 return 0
-            print(json.dumps({cin.upper(): erase_vendor_raw(raw, cin.upper()) for cin in a.cins}))
+            out = {cin.upper(): erase_vendor_raw(raw, cin.upper()) for cin in a.cins}
+            db.audit_log.insert_one({"at": datetime.now(timezone.utc), "actor": _operator(), "role": "admin", "action": "erasure",
+                                     "target": {"type": "company", "id": None}, "fields": ["raw_store.vendor"],
+                                     "detail": {"companies": len(out), "raw_removed": sum(out.values())}})
+            print(json.dumps(out))
             return 0
         if a.cmd == "privacy":
             return _privacy(a, st)
@@ -248,8 +265,32 @@ def main(argv=None):
         if a.cmd == "ingest":
             fetcher = None if a.source == "mca" else make_fetcher(st, a.source)
             if a.source == "mca":
+                # the inbox's checks, for a file loaded by hand: it exists, it is a readable workbook,
+                # it holds companies, and its hash is recorded so the inbox knows it was loaded
+                from .mca_inbox import DAMAGED, sha256_file
+                bad = 0
                 for f in sorted(a.files):
-                    summaries.append(run_source(McaMonthlySource(f), sink=sink, rawstore=raw, params={"file": f.name}))
+                    if not f.is_file():
+                        print(f"{f}: no such file", file=sys.stderr)
+                        bad += 1
+                        continue
+                    try:
+                        s = run_source(McaMonthlySource(f), sink=sink, rawstore=raw,
+                                       params={"file": f.name, "sha256": sha256_file(f), "via": "cli", "size": f.stat().st_size})
+                    except DAMAGED as exc:
+                        print(f"{f}: could not be read ({type(exc).__name__}: {exc})", file=sys.stderr)
+                        bad += 1
+                        continue
+                    if not s.stats.get("companies_india"):
+                        why = "no companies in it: not MCA's monthly incorporation report"
+                        db.ingest_runs.update_one({"_id": s.run_id}, {"$set": {"status": "failed"}, "$push": {"notes": why}})
+                        s.status = "failed"
+                        print(f"{f}: {why}", file=sys.stderr)
+                    summaries.append(s)
+                if bad:
+                    for s in summaries:
+                        _print_summary(s)
+                    return 1
             else:
                 src = {
                     "startinup": lambda: StartinupSource(a.details, a.max_pages),
@@ -374,6 +415,15 @@ def _eval(a, st):
     r = eval_extraction(raw)
     print(json.dumps(r, indent=1))
     return 0 if r["same"] + sum(k.get("missing", 0) for k in r["kinds"].values()) == r["pages"] else 1
+
+
+def _operator() -> str:
+    """Who ran a command, for the audit log: the login name, never a credential."""
+    import getpass
+    try:
+        return f"cli:{getpass.getuser()}"
+    except Exception:          # no login name (a container without one)
+        return "cli"
 
 
 def _privacy(a, st):

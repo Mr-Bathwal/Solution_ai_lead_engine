@@ -243,8 +243,11 @@ class StartinupSource:
         # card-only record left by a failed profile fetch is retried next week; and in every mode a
         # failed profile fetch for one of these keeps the good record instead of replacing it with
         # the bare card (a profile-host outage must not degrade every startup for a month).
-        parsed = ctx.known_keys(SOURCE, {"payload.profile_parsed": True}) if self.details != "none" else set()
+        # computed in "none" mode too: a directory-only run must keep each parsed profile, not replace
+        # it with the bare card
+        parsed = ctx.known_keys(SOURCE, {"payload.profile_parsed": True})
         seen = set()
+        full_page = None          # cards on a full page (page 1): a shorter page before the last is a soft failure
         for n in range(1, n_last + 1):
             try:
                 r = first if n == 1 else f.get(page_url(n))
@@ -256,8 +259,17 @@ class StartinupSource:
                 continue
             if n % 25 == 0:
                 ctx.log(f"startinup: page {n} of {n_last}, {ctx.stats['profiles_fetched']} new profiles so far")
+            cards = parse_cards(r.content)
+            # a 200 with no cards (a block page, an error page, changed markup), or a page before the last
+            # with fewer cards than a full one, did not list what it should: the run retires nothing
+            if not cards or (full_page and n < n_last and len(cards) < full_page):
+                ctx.stats["directory_pages_failed"] += 1
+                ctx.note(f"directory page {n} listed {len(cards)} startups" + (f" (a full page lists {full_page})" if full_page else ""))
+                if not cards:
+                    continue
+            full_page = full_page or (len(cards) if n < n_last else None)
             ref = ctx.rawstore.put(r.content, source=SOURCE, url=r.url, content_type=r.content_type)
-            for card in parse_cards(r.content):
+            for card in cards:
                 key = natural_key(card, None)
                 if key in seen:
                     continue
@@ -333,7 +345,7 @@ class StartinupCacheSource(StartinupSource):
                             details[det["uplc"]] = (det, fetched, ref, m["url"])
         ctx.stats["cards"] = len(cards)
         ctx.stats["profiles"] = len(details)
-        for key, (card, fetched, ref) in cards.items():
+        for card, fetched, ref in cards.values():
             det = details.get(card.get("uplc"))
             detail, url, raw = (det[0], det[3], det[2]) if det else (None, card["url"], ref)
             ctx.stats["with_profile" if det else "card_only"] += 1

@@ -123,9 +123,13 @@ class UpsmSource:
             return
         ctx.rawstore.put(home.content, source=SOURCE, url=home.url, content_type=home.content_type)
         every = district_ids(home.content)
+        if not every:                          # the district list was renamed or moved: nothing can be read
+            ctx.note("the directory page lists no districts (has its layout changed?); stopping")
+            ctx.stats["unavailable"] += 1
+            return
         districts = every[: self.max_districts]
         ctx.stats["districts"] = len(districts)
-        if not districts or len(districts) < len(every):
+        if len(districts) < len(every):
             ctx.stats["truncated"] = 1          # not the whole listing: retires nothing
         seen = set()
         for did, dname in districts:
@@ -139,6 +143,8 @@ class UpsmSource:
                     if not failure:
                         body = r.json()
                         failure = None if isinstance(body, dict) else "answered something other than a JSON object"
+                        if not failure and not isinstance(((body.get("data") or {}) if isinstance(body.get("data"), dict) else {}).get("records"), list):
+                            failure = "answered without a data.records list (has the API changed?)"
                 except requests.RequestException as exc:
                     failure = type(exc).__name__
                 except ValueError:           # an HTML error page with a 200
@@ -161,6 +167,11 @@ class UpsmSource:
                         seen.add(rec.natural_key)
                         yield rec
                 last = pag.get("last_page") or last
+                if not pag and len(rows) >= self.page_size:
+                    # a full page and no pagination block (renamed?): the rest of the district is unknown
+                    ctx.stats["api_pages_failed"] += 1
+                    ctx.note(f"{dname} page {page}: a full page with no pagination information; the district may be longer")
+                    break
                 if not pag.get("has_next"):
                     break
                 page += 1
