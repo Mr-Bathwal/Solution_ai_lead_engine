@@ -12,9 +12,12 @@ import { normalizeEmail, normalizePhone } from '../util/normalize.js';
  *   consent ledger    the address is blanked on every entry (the chain stays valid: it hashes the key)
  *   people            the contact is removed; a person left with no contact is removed
  *   messages          the recipient address is blanked
- *   inbound           the sender, subject and text of their emails are blanked
+ *   inbound           the sender, subject and text of their emails and WhatsApp messages are blanked,
+ *                     and the recipient on bounce reports
  *   calls             the number and the transcript are blanked
- *   companies         a registered email that is this person's own address is blanked
+ *   companies         a registered or website email that is this address is blanked and marked
+ *                     erased: enrichment and the website crawler never write it back
+ *   enrichment_cache  the data vendor's cached answers holding the address lose it
  *   audit_log         one 'erasure' row: who asked for it to be done, and how much was removed
  *
  * Raw portal pages never held addresses or numbers (they are removed before storing). The data
@@ -57,11 +60,22 @@ export async function erase(db, { kind, value, user, secret, note = null, clock 
       { $set: { 'recipient.address': null, 'recipient.erased_at': now, updated_at: now } })).modifiedCount;
     out.inbound = (await db.collection('inbound').updateMany({ 'from.address': address },
       { $set: { from: null, subject: null, text: null, erased_at: now, updated_at: now } })).modifiedCount;
+    out.bounce_reports = (await db.collection('inbound').updateMany({ 'dsn.recipients.recipient': address },
+      { $set: { 'dsn.recipients.$[r].recipient': null, 'dsn.recipients.$[r].diagnostic': null, erased_at: now, updated_at: now } },
+      { arrayFilters: [{ 'r.recipient': address }] })).modifiedCount;
     out.company_ids = (await db.collection('companies').find({ 'attrs.registered_email.value': address }, { projection: { _id: 1 } }).toArray()).map((c) => c._id);
     out.companies = (await db.collection('companies').updateMany({ 'attrs.registered_email.value': address },
       { $set: { 'attrs.registered_email.value': null, 'attrs.registered_email.erased_at': now } })).modifiedCount;
+    out.website_emails = (await db.collection('companies').updateMany({ 'attrs.website_email.value': address },
+      { $set: { 'attrs.website_email.value': null, 'attrs.website_email.erased_at': now } })).modifiedCount;
+    // the vendor's cached answers would otherwise put the address back at the next enrichment
+    out.cached_answers = (await db.collection('enrichment_cache').updateMany({ 'result.fields.email': address },
+      { $set: { 'result.fields.email': null } })).modifiedCount;
   } else {
     out.calls = (await db.collection('calls').updateMany({ to: address }, { $set: { to: null, transcript: null, agent_variables: null, erased_at: now, updated_at: now } })).modifiedCount;
+    // WhatsApp messages: the number, the profile name and the text
+    out.inbound = (await db.collection('inbound').updateMany({ 'from.address': address },
+      { $set: { from: null, subject: null, text: null, erased_at: now, updated_at: now } })).modifiedCount;
   }
   await db.collection('audit_log').insertOne({ at: clock(), actor: user, role: 'admin', action: 'erasure', target: { type: kind, id: null }, fields: null, detail: { done: true, ...out } });
   return out;

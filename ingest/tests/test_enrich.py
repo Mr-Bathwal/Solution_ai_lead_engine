@@ -259,6 +259,22 @@ def test_registered_emails_are_flagged_personal_unless_a_role_address(db, raw):
         assert db.companies.find_one({"_id": VEZRAS})["attrs"]["registered_email"]["personal"] is personal, email
 
 
+def test_an_erased_registered_email_is_never_written_back(db, raw):
+    db.companies.delete_many({})
+    db.enrichment_cache.delete_many({})
+    doc = _company(VEZRAS, "VEZRAS TECHNOLOGIES PRIVATE LIMITED")
+    now = datetime.now(timezone.utc)
+    doc["attrs"]["registered_email"] = {"value": None, "source": "infyner", "seen_at": now, "erased_at": now}
+    db.companies.insert_one(doc)
+    rec = {**VENDOR_RECORDS[VEZRAS], "emailId": "rahul.verma@gmail.com"}
+    wf = Waterfall(db, raw, CAPS, client=_client(FakeVendor({VEZRAS: rec})), log=lambda m: None)
+    wf.run(None, steps=("basic",))
+    attrs = db.companies.find_one({"_id": VEZRAS})["attrs"]
+    assert attrs["registered_email"]["value"] is None and attrs["registered_email"]["erased_at"]
+    assert attrs["company_status"]["value"] == "Active", "the rest of the answer is still applied"
+    assert wf.stats["erased_emails_kept_blank"] == 1
+
+
 def test_caps_count_indian_days_and_months():
     nightly = datetime(2026, 10, 31, 23, 30, tzinfo=timezone.utc)      # 05:00 IST on 1 November
     assert period("daily", nightly) == "2026-11-01" and period("monthly", nightly) == "2026-11"

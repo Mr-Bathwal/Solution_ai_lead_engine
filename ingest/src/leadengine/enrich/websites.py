@@ -311,6 +311,10 @@ class Websites:
         if form_url:
             sets["attrs.contact_form"] = {"value": form_url, "source": "company_website", "confidence": "medium", "seen_at": now}
             self.stats["contact_forms_found"] += 1
+        if "attrs.website_email" in sets:
+            cur = self.db.companies.find_one({"_id": c["_id"]}, {"attrs.website_email.erased_at": 1}) or {}
+            if ((cur.get("attrs") or {}).get("website_email") or {}).get("erased_at"):
+                del sets["attrs.website_email"]          # an erasure request blanked it: never written back
         self.db.companies.update_one({"_id": c["_id"]}, {"$set": sets})
         cache.put(self.db, PROVIDER, "contacts", c["_id"], status="found" if (email or form_url) else "not_found",
                   result={"email": bool(email), "form": form_url, "pages": len(seen)}, kind="contact", now=now)

@@ -938,7 +938,16 @@ describe('an erasure request', () => {
     for (const [channel, purpose, address] of [['email', 'deadline_reminders', email], ['voice', 'callback', phone]]) {
       await o.ledger.grant({ subject: { type: 'person', id: String(pid) }, channel, purpose, address, wording: 'w', wordingVersion: 'claim-v2', capturedVia: 'company_page_claim' });
     }
-    await db.collection('companies').updateOne({ _id: CID }, { $set: { 'attrs.registered_email.value': email } });
+    await db.collection('companies').updateOne({ _id: CID }, { $set: { 'attrs.registered_email.value': email,
+      'attrs.website_email': { value: email, source: 'company_website', confidence: 'medium', seen_at: clock() } } });
+    // the vendor's cached answer, a bounce report naming the address, and a WhatsApp message from the number
+    await db.collection('enrichment_cache').insertOne({ _id: `infyner:lookup:${CID}`, provider: 'infyner', op: 'lookup', key: CID, status: 'found', result: { fields: { email, roc: 'RoC-Kanpur' } },
+      fetched_at: clock(), expires_at: clock() });
+    await db.collection('inbound').insertOne({ idem_key: 'in:mailbox-1:1:2', mailbox: 'mailbox-1', uid: 2, uidvalidity: 1, kind: 'bounce', status: 'done', from: { address: 'mailer-daemon@zoho.in', name: null },
+      subject: null, text: null, actions: [], dsn: { kind: 'delivery', recipients: [{ recipient: email, action: 'failed', status: '5.1.1', diagnostic: `550 ${email} unknown` }] },
+      received_at: clock(), created_at: clock(), updated_at: clock(), expires_at: clock() });
+    await db.collection('inbound').insertOne({ idem_key: 'in:whatsapp:wamid.1', channel: 'whatsapp', mailbox: 'whatsapp', kind: 'reply', status: 'handled', from: { address: phone, name: 'Rahul V' },
+      subject: null, text: 'Rahul here, call later', actions: [], received_at: clock(), created_at: clock(), updated_at: clock(), expires_at: clock() });
     await db.collection('messages').insertOne({ idem_key: `msg:${CID}:first_touch`, company_id: CID, kind: 'first_touch', channel: 'email', language: 'en', status: 'sent',
       recipient: { address: email, legal_basis: 'published_under_law' }, evidence: { version: 'pack-v1', hash: '0'.repeat(64), pack: {} }, history: [], created_at: clock(), updated_at: clock(), expires_at: clock() });
     await db.collection('inbound').insertOne({ idem_key: 'in:mailbox-1:1:1', mailbox: 'mailbox-1', uid: 1, uidvalidity: 1, kind: 'reply', status: 'handled', from: { address: email, name: 'Rahul' },
@@ -948,10 +957,13 @@ describe('an erasure request', () => {
 
     const e = await erase(db, { kind: 'email', value: 'Rahul.Verma@Gmail.com', user: 'admin@solutionai.in', secret: TEST_SECRET, clock });
     assert.deepEqual([e.consents, e.messages, e.inbound, e.companies, e.contacts_removed, e.people_removed], [1, 1, 1, 1, 1, 0]);
+    assert.deepEqual([e.website_emails, e.cached_answers, e.bounce_reports], [1, 1, 1]);
     const p = await erase(db, { kind: 'phone', value: '98765 43210', user: 'admin@solutionai.in', secret: TEST_SECRET, clock });
-    assert.deepEqual([p.consents, p.calls, p.people_removed], [1, 1, 1], 'a person with no contact left is removed');
-    const everything = JSON.stringify(await Promise.all(['people', 'consents', 'messages', 'inbound', 'calls', 'suppressions', 'companies'].map((c) => db.collection(c).find({}).toArray())));
-    for (const secret of ['rahul.verma@gmail.com', '9876543210', 'Call me on my mobile', 'This is Rahul']) assert.ok(!everything.includes(secret), secret);
+    assert.deepEqual([p.consents, p.calls, p.people_removed, p.inbound], [1, 1, 1, 1], 'a person with no contact left is removed');
+    const everything = JSON.stringify(await Promise.all(['people', 'consents', 'messages', 'inbound', 'calls', 'suppressions', 'companies', 'enrichment_cache'].map((c) => db.collection(c).find({}).toArray())));
+    for (const secret of ['rahul.verma@gmail.com', '9876543210', 'Call me on my mobile', 'This is Rahul', 'Rahul here', 'Rahul V']) assert.ok(!everything.includes(secret), secret);
+    const company = await db.collection('companies').findOne({ _id: CID });
+    assert.ok(company.attrs.registered_email.erased_at && company.attrs.website_email.erased_at, 'marked, so enrichment never writes them back');
     assert.ok((await o.suppression.check({ email })).some((h) => h.reason === 'erasure_request'), 'still never contacted');
     assert.ok((await o.suppression.check({ phone })).length);
     assert.equal((await o.ledger.verify()).ok, true, 'the consent ledger still verifies');

@@ -178,10 +178,20 @@ class Waterfall:
         self.stats[f"{op}_{a.status}"] += 1
         return doc, False
 
+    def _keep_erased(self, cid: str, sets: dict) -> dict:
+        """An address an erasure request blanked (Node's `erase`) is never written back from a vendor answer."""
+        if "attrs.registered_email" in sets:
+            cur = self.db.companies.find_one({"_id": cid}, {"attrs.registered_email.erased_at": 1}) or {}
+            if ((cur.get("attrs") or {}).get("registered_email") or {}).get("erased_at"):
+                sets = {k: v for k, v in sets.items() if k != "attrs.registered_email"}
+                self.stats["erased_emails_kept_blank"] += 1
+        return sets
+
     def _write(self, cid: str, sets: dict, now) -> bool:
         if self.sandbox:
             self.stats["sandbox_answers_not_applied"] += 1
             return False
+        sets = self._keep_erased(cid, sets)
         self.db.companies.update_one({"_id": cid}, {"$set": {**sets, "updated_at": now}, "$addToSet": {"sources": PROVIDER}})
         return True
 
@@ -285,7 +295,7 @@ class Waterfall:
             return
         llp = is_llpin(cin)
         raw_key = (raw_ref or {}).get("key")
-        sets = _company_sets(fields, "lookup", raw_key, now)
+        sets = self._keep_erased(cin, _company_sets(fields, "lookup", raw_key, now))
         sets |= {"name": name, "name_norm": normalize_name(name).key, "updated_at": now,
                  "attrs.legal_name": _attr("lookup", name, raw_key, now),
                  "attrs.incorporation_date": _attr("lookup", inc.isoformat(), raw_key, now)}
