@@ -46,9 +46,12 @@ jobs:
         working-directory: services
         run: npm run lint            # the version is pinned in package.json
       - name: ShellCheck (deployment and CI scripts)
-        run: pipx run --spec "shellcheck-py==${SHELLCHECK_PY_VERSION}" shellcheck -x ops/deploy/*.sh .github/workflows/*.sh
+        run: |
+          set -o pipefail
+          pip install --quiet --disable-pip-version-check "shellcheck-py==${SHELLCHECK_PY_VERSION}"
+          shellcheck -x -f gcc ops/deploy/*.sh .github/workflows/*.sh | sed -E 's/^([^:]+):([0-9]+):[0-9]+: [a-z]+: (.*)$/::error file=\1,line=\2::\3/'
       - name: OpenAPI (the platform contract)
-        run: npx --yes "@redocly/cli@${REDOCLY_VERSION}" lint --format=stylish docs/platform-openapi.yaml
+        run: npx --yes "@redocly/cli@${REDOCLY_VERSION}" lint --format=github-actions docs/platform-openapi.yaml
 
   audit:
     name: dependency audit
