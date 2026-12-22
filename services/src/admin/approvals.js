@@ -29,7 +29,16 @@ function shownRecipient(r, user) {
   return { ...r, address: r.personal && user?.role !== 'admin' ? maskEmail(r.address) : r.address };
 }
 
-export async function approvalQueue(db, { user, limit = 50 } = {}) {
+/** An admin sees a person's mailbox unmasked: like every view of personal data, it is logged first. */
+async function logRecipientView(db, user, messages, clock) {
+  const shown = messages.filter((m) => m.recipient?.personal && m.recipient?.address && user?.role === 'admin');
+  if (!shown.length) return;
+  await db.collection('audit_log').insertOne({ at: clock(), actor: user.email, role: user.role, action: 'view_personal',
+    target: { type: 'message', id: shown.length === 1 ? String(shown[0]._id) : null }, fields: ['recipient_address'],
+    detail: shown.length === 1 ? null : { messages: shown.slice(0, 50).map((m) => String(m._id)), count: shown.length } });
+}
+
+export async function approvalQueue(db, { user, limit = 50, clock = () => new Date() } = {}) {
   const store = new MessageStore(db);
   const [waiting, recent, counts] = await Promise.all([
     store.waiting({ limit }),
@@ -39,6 +48,7 @@ export async function approvalQueue(db, { user, limit = 50 } = {}) {
   ]);
   const names = new Map((await db.collection('companies').find({ _id: { $in: [...waiting, ...recent].map((m) => m.company_id) } }, { projection: { name: 1 } }).toArray())
     .map((c) => [c._id, c.name]));
+  await logRecipientView(db, user, [...waiting, ...recent], clock);
   const row = (m) => ({
     id: String(m._id), company_id: m.company_id, company_name: names.get(m.company_id) ?? m.company_id, kind: m.kind, language: m.language,
     status: m.status, subject: m.draft?.subject ?? '', drafter: m.draft?.drafter ?? null, qc_passed: m.qc?.passed ?? null,
@@ -48,11 +58,12 @@ export async function approvalQueue(db, { user, limit = 50 } = {}) {
   return { waiting: waiting.map(row), recent: recent.map(row), counts };
 }
 
-export async function approvalDetail(db, id, { user } = {}) {
+export async function approvalDetail(db, id, { user, clock = () => new Date() } = {}) {
   const _id = asId(id);
   if (!_id) return null;
   const m = await db.collection('messages').findOne({ _id });
   if (!m) return null;
+  await logRecipientView(db, user, [m], clock);
   const company = await db.collection('companies').findOne({ _id: m.company_id }, { projection: { name: 1 } });
   return {
     id: String(m._id), company_id: m.company_id, company_name: company?.name ?? m.company_id, kind: m.kind, language: m.language, status: m.status,

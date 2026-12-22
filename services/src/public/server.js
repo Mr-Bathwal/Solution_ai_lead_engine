@@ -1,7 +1,8 @@
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { failureCounter } from '../admin/server.js';
+import { parseMultipart } from '../admin/mca.js';
 import { maskEmail } from '../admin/queries.js';
 import { displayName, istDate } from '../outreach/evidence.js';
 import { stopOutreach } from '../outreach/stop.js';
@@ -56,6 +57,21 @@ function readBody(req, max = MAX_BODY) {
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
+}
+
+/**
+ * A posted form's fields, url-encoded or multipart: RFC 8058's own one-click example posts
+ * multipart/form-data, and a mail provider that does so must not lose the opt-out.
+ */
+export function formParams(body, contentType = '') {
+  if (/^multipart\/form-data/i.test(contentType)) {
+    try {
+      return new URLSearchParams(parseMultipart(Buffer.from(body, 'utf8'), contentType).fields);
+    } catch {
+      return new URLSearchParams();
+    }
+  }
+  return new URLSearchParams(body);
 }
 
 const CALL_SLOTS = ['morning', 'afternoon', 'evening', 'any'];
@@ -256,6 +272,35 @@ export function createPublicServer({
    * WhatsApp confirmation and call back, and the hand-over to the platform's sign-up.
    */
   async function completeClaim(res, { page, view, claim, confirmedAt = null }) {
+    // A double tap on a slow phone posts the same claim twice at once. The second waits for the first,
+    // then finds the person it recorded: one person, one set of consents, one confirmation, one call back.
+    const hold = `claim:${page.company_id}:${tokenId(claim.email).slice(0, 24)}`;
+    const holder = randomBytes(8).toString('hex');
+    if (!(await holdClaim(hold, holder))) return send(res, 503, 'This claim is still being recorded. Please reload the page in a minute.', 'text/plain; charset=utf-8');
+    try {
+      return await recordClaim(res, { page, view, claim, confirmedAt });
+    } finally {
+      await db.collection('locks').updateOne({ _id: hold, holder }, { $set: { holder: null, held_until: null, updated_at: clock() } });
+    }
+  }
+
+  /** Takes the claim's hold, waiting up to 15 s for a claim already being recorded. */
+  async function holdClaim(id, holder) {
+    for (let i = 0; i < 60; i += 1) {
+      const now = clock();
+      try {
+        const r = await db.collection('locks').findOneAndUpdate({ _id: id, $or: [{ holder: null }, { held_until: { $lt: now } }] },
+          { $set: { holder, held_until: new Date(now.getTime() + 60_000), updated_at: now } }, { upsert: true, returnDocument: 'after' });
+        if (r?.holder === holder) return true;
+      } catch (err) {
+        if (err?.code !== 11000) throw err;           // held: the upsert collided with the holder's document
+      }
+      await new Promise((resolve) => { setTimeout(resolve, 250); });
+    }
+    return false;
+  }
+
+  async function recordClaim(res, { page, view, claim, confirmedAt = null }) {
     const { email, phone, chosen, lang } = claim;
     const cid = page.company_id;
     const at = clock();
@@ -275,6 +320,9 @@ export function createPublicServer({
     const proof = { page_token: page._id, form: claim.wording_version, notice: cfg.claim.privacy_notice_version, ip_hash: claim.ip_hash,
       notice_text_hash: claim.notice_text_hash, ...(lang === 'hi' ? { language: 'hi' } : {}), ...(confirmedAt ? { email_confirmed: true } : {}) };
     for (const o of chosen) {
+      // the same person agreeing again in the same words (a repeated claim) adds nothing to the ledger
+      const held = await ledger.statusForAddress({ channel: o.channel, address: o.channel === 'email' ? email : phone, purpose: o.purpose });
+      if (held.granted && held.entry?.subject?.id === String(personId) && held.entry?.wording_version === claim.wording_version && held.entry?.wording === o.text) continue;
       await ledger.grant({ subject: { type: 'person', id: String(personId) }, channel: o.channel, purpose: o.purpose,
         address: o.channel === 'email' ? email : phone, wording: o.text, wordingVersion: claim.wording_version,
         capturedVia: 'company_page_claim', proof, recordedBy: 'company_page' });
@@ -322,7 +370,7 @@ export function createPublicServer({
       return send(res, 200, unsubscribePage({ masked: target ? maskEmail(target) : 'this address', csrf: sign(`unsub:${doc._id}`), action: base }, { org }));
     }
     const body = await readBody(req);
-    const params = new URLSearchParams(body);
+    const params = formParams(body, req.headers['content-type']);
     const oneClick = params.get('List-Unsubscribe') === 'One-Click';
     if (!oneClick && !same(params.get('csrf') ?? '', sign(`unsub:${doc._id}`))) {
       return send(res, 403, 'This form has expired. Go back, reload the page and try again.', 'text/plain; charset=utf-8');

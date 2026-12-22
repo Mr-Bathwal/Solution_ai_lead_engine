@@ -74,7 +74,10 @@ export class MessageStore {
     let subject = msg.draft.subject;
     let body = msg.draft.body;
     let qc = msg.qc;
-    const edited = Boolean(edit) && (edit.subject !== subject || edit.body !== body);
+    // browsers post a textarea's line breaks as CRLF: an untouched draft must not count as edited
+    // (sampling reads an edit as the reviewer disagreeing with the check)
+    const same = (a, b) => String(a ?? '').replace(/\r\n?/g, '\n').trim() === String(b ?? '').replace(/\r\n?/g, '\n').trim();
+    const edited = Boolean(edit) && (!same(edit.subject, subject) || !same(edit.body, body));
     if (edited) {
       subject = String(edit.subject ?? '').replace(/\r\n?/g, '\n').trim();
       body = String(edit.body ?? '').replace(/\r\n?/g, '\n').trim();

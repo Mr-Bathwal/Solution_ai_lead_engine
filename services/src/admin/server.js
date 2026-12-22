@@ -273,6 +273,7 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
     }
     const exDl = /^\/(admin|api)\/exports\/(exp_[0-9a-z]{12})\/download$/.exec(path);
     if (exDl && req.method === 'GET') {
+      if (!can(user, 'reviewer')) return isApi ? json(res, 403, { error: 'reviewers only' }) : send(res, 403, String(errorPage(403, 'Only reviewers can download exports.', await ctxFor(user))));
       try {
         const r = await downloadExport(db, { id: exDl[2], user, suppression: outreach?.suppression ?? null, clock });
         return send(res, 200, r.csv, 'text/csv; charset=utf-8', { 'Content-Disposition': `attachment; filename="${r.filename}"` });
@@ -383,7 +384,10 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
         const fail = async (status, message) => (isApi ? json(res, status, { error: message }) : send(res, status, String(errorPage(status, message, await ctxFor(user)))));
         try {
           if (ap[3] === '/resolve') {
-            const r = await resolveUnknown(db, { id: ap[2], wasSent: form.sent === 'yes', user, queue: outreach.queue, clock });
+            // anything but a clear answer is refused: "not sent" re-sends, so it must never be a default
+            const answer = String(form.sent ?? '').trim().toLowerCase();
+            if (!['yes', 'true', 'no', 'false'].includes(answer)) return fail(400, 'Say whether the email went out: sent=yes or sent=no.');
+            const r = await resolveUnknown(db, { id: ap[2], wasSent: answer === 'yes' || answer === 'true', user, queue: outreach.queue, clock });
             return isApi ? json(res, 200, { saved: true, ...r }) : redirect(res, `/admin/approvals/${ap[2]}?recorded=1`);
           }
           if (ap[3]) {
@@ -396,7 +400,7 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
           if (!r.ok) {
             const failed = r.qc.checks.filter((c) => !c.ok).map((c) => c.detail).join('; ');
             if (isApi) return json(res, 422, { error: 'the edited text fails the quality check', checks: r.qc.checks });
-            const m = await approvalDetail(db, ap[2], { user });
+            const m = await approvalDetail(db, ap[2], { user, clock });
             m.draft = { ...m.draft, subject: form.subject, body: form.body };
             m.qc = r.qc;
             return send(res, 422, String(approvalPage(m, await ctxFor(user, `Not approved: the edited text fails the quality check (${failed}).`))));
@@ -521,14 +525,14 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
       return isApi ? json(res, 200, v) : send(res, 200, String(companyPage(v, await ctxFor(user))));
     }
     if (path === '/admin/approvals' || path === '/api/approvals') {
-      const q = await approvalQueue(db, { user });
+      const q = await approvalQueue(db, { user, clock });
       if (outreach?.cfg) q.sampling = await samplingState(db, outreach.cfg, { clock });   // all drafts to a person, or a sample, and why
       if (isApi) return json(res, 200, q);
       return send(res, 200, String(approvalsPage(q, await ctxFor(user, url.searchParams.get('decided') ? 'Saved. An approved email goes out when the compliance gate allows it.' : null))));
     }
     const apGet = /^\/(admin|api)\/approvals\/([0-9a-f]{24})$/.exec(path);
     if (apGet) {
-      const m = await approvalDetail(db, apGet[2], { user });
+      const m = await approvalDetail(db, apGet[2], { user, clock });
       if (!m) return isApi ? json(res, 404, { error: 'no such message' }) : send(res, 404, String(errorPage(404, 'No such message.', await ctxFor(user))));
       return isApi ? json(res, 200, m) : send(res, 200, String(approvalPage(m, await ctxFor(user, url.searchParams.get('recorded') ? 'Recorded.' : null))));
     }

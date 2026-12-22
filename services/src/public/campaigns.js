@@ -25,10 +25,10 @@ export function activeCampaign(cfg, code, now = new Date()) {
 }
 
 /** "Gomti Foods Pvt. Ltd." -> "gomtifoods", the way the knowledge base keys names (name_norm). */
+const FORM_WORDS = /\b(private\s+limited|pvt\.?\s*ltd\.?|p\.?\s*ltd\.?|limited|ltd\.?|llp|opc)\b/g;
+
 export function nameKey(q) {
-  return String(q ?? '').toLowerCase()
-    .replace(/\b(private\s+limited|pvt\.?\s*ltd\.?|p\.?\s*ltd\.?|limited|ltd\.?|llp|opc)\b/g, ' ')
-    .replace(/[^a-z0-9]/g, '');
+  return String(q ?? '').toLowerCase().replace(FORM_WORDS, ' ').replace(/[^a-z0-9]/g, '');
 }
 
 /** Up to `limit` companies whose name starts with the query, or the one with that CIN. */
@@ -40,7 +40,12 @@ export async function findCompanies(db, query, { limit = 5 } = {}) {
   }
   const key = nameKey(q);
   if (key.length < 3) return null;                           // too short to search
-  const rows = await db.collection('companies').find({ name_norm: { $regex: `^${key}` } },
+  // name_norm (the knowledge base's key) also drops generic words such as Services or Technologies,
+  // so "Aarox Services" would miss AAROX SERVICES PRIVATE LIMITED (stored as "aarox"). The register
+  // name is searched as well, word by word from the start; the words are [a-z0-9] only.
+  const words = String(q).toLowerCase().replace(FORM_WORDS, ' ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+  const byName = words.length ? [{ name: { $regex: `^${words.join('[^A-Za-z0-9]+')}`, $options: 'i' } }] : [];
+  const rows = await db.collection('companies').find({ $or: [{ name_norm: { $regex: `^${key}` } }, ...byName] },
     { projection: { name: 1, kind: 1, 'attrs.incorporation_date.value': 1, 'attrs.registered_district.value': 1, 'attrs.district.value': 1 } })
     .sort({ name: 1 }).limit(limit).toArray();
   return rows.map(view);

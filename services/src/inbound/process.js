@@ -304,14 +304,25 @@ export async function decideInbound(db, { id, label = null, handled = false, not
     set.label = label;
     set.classification = { ...(doc.classification ?? {}), label, confidence: 1, by: 'person', model: null, reasons: [`chosen by ${user.email}`],
       previous: doc.classification ? { label: doc.classification.label, by: doc.classification.by, confidence: doc.classification.confidence } : null };
-    if (['unsubscribe', 'wrong_person'].includes(label) && doc.from?.address) {
-      await suppression.add({ [doc.channel === 'whatsapp' ? 'phone' : 'email']: doc.from.address },
-        { reason: label === 'unsubscribe' ? 'unsubscribe' : 'wrong_contact', source: { via: 'admin', by: user.email, inbound: doc.idem_key } });
-      actions.push(`suppressed the address (${label.replace('_', ' ')}, by ${user.email})`);
-      if (doc.matched?.company_id) {
-        await stopOutreach(db, queue, doc.matched.company_id, `marked ${label.replace('_', ' ')} by a person`, { by: user.email, clock });
-        await db.collection('leads').updateOne({ company_id: doc.matched.company_id, stage: { $in: ['discovered', 'shortlisted', 'contacted', 'engaged'] } }, { $set: { stage: 'closed', updated_at: now } });
-      }
+  } else if (label && doc.classification) {
+    // a person confirming the classifier's label is a decision too (kept for the reply test set)
+    set['classification.confirmed_by'] = user.email;
+  }
+  // An opt-out or a wrong address chosen by a person suppresses, whether the person changed the label or
+  // confirmed the one the classifier proposed: an unsure opt-out (below the auto-act threshold) waits for
+  // exactly this click. Both the sender and the address we wrote to are suppressed: a forwarded mailbox
+  // answers from another address. Adding an address already on the list changes nothing.
+  if (label && ['unsubscribe', 'wrong_person'].includes(label)) {
+    const kind = doc.channel === 'whatsapp' ? 'phone' : 'email';
+    const sent = doc.matched?.message_id ? await db.collection('messages').findOne({ _id: doc.matched.message_id }, { projection: { 'recipient.address': 1 } }) : null;
+    const addresses = [...new Set([doc.from?.address, kind === 'email' ? sent?.recipient?.address : null].filter(Boolean).map((a) => String(a).toLowerCase()))];
+    for (const address of addresses) {
+      await suppression.add({ [kind]: address }, { reason: label === 'unsubscribe' ? 'unsubscribe' : 'wrong_contact', source: { via: 'admin', by: user.email, inbound: doc.idem_key } });
+    }
+    if (addresses.length) actions.push(`suppressed ${addresses.length === 1 ? 'the address' : `${addresses.length} addresses`} (${label.replace('_', ' ')}, by ${user.email})`);
+    if (doc.matched?.company_id) {
+      await stopOutreach(db, queue, doc.matched.company_id, `marked ${label.replace('_', ' ')} by a person`, { by: user.email, clock });
+      await db.collection('leads').updateOne({ company_id: doc.matched.company_id, stage: { $in: ['discovered', 'shortlisted', 'contacted', 'engaged'] } }, { $set: { stage: 'closed', updated_at: now } });
     }
   }
   if (handled) {

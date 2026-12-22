@@ -122,7 +122,9 @@ export async function listCompanies(db, { q = '', stage, cohort, page = 1, size 
   const filter = {};
   const term = String(q).trim();
   if (term) {
-    filter.$or = /^[A-Z0-9-]{8,21}$/i.test(term)
+    // a CIN or LLPIN finds that company; any other word is searched in the name (a long word such as
+    // TECHNOLOGIES is not an id)
+    filter.$or = /^([UL][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}|[A-Z]{3}-[0-9]{4})$/i.test(term)
       ? [{ _id: term.toUpperCase() }]
       : [{ name: { $regex: escapeRegex(term), $options: 'i' } }];
   }
@@ -202,9 +204,14 @@ export async function companyView(db, id, { personal = false } = {}) {
   if (people.length) personalFields.push('directors');
   if (startups.some((s) => s.team_count)) personalFields.push('portal_team');
   if (emailPersonal) personalFields.push('registered_email');
+  // the website crawler falls back to a person's address when a site lists no role address
+  const siteAttr = company.attrs?.website_email;
+  const sitePersonal = registeredEmailIsPersonal(siteAttr);
+  if (sitePersonal) personalFields.push('website_email');
   if (!personal) {
     for (const s of startups) s.team = s.team_count ? [{ name: `${s.team_count} team member(s), hidden`, role: '' }] : [];
     if (emailPersonal) emailAttr.value = maskEmail(emailAttr.value);
+    if (sitePersonal) siteAttr.value = maskEmail(siteAttr.value);
   }
   if (lead?.needs) lead.needs = safeNeeds(lead.needs);
   const timeline = [

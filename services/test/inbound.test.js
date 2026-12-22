@@ -333,6 +333,21 @@ describe('what the engine does with each email', () => {
     await assert.rejects(decideInbound(db, { id: doc._id, label: 'spam', user: REVIEWER, suppression: o.suppression, queue: o.queue, clock }), /label must be/);
   });
 
+  test('a person confirming an unsure opt-out suppresses the sender and the address we wrote to', async () => {
+    const { o } = setup();
+    const sent = await sendFirst(o);
+    await read(o, mail({ from: 'founder@gmail.example', inReplyTo: sent.send.message_id, body: 'Hmm' }), 61);
+    const doc = await db.collection('inbound').findOne({ uid: 61 });
+    // the classifier proposed an opt-out below the auto-act threshold: nothing was suppressed yet
+    await db.collection('inbound').updateOne({ _id: doc._id }, { $set: { label: 'unsubscribe', 'classification.label': 'unsubscribe', 'classification.confidence': 0.7 } });
+    assert.equal(await o.suppression.isSuppressed({ email: 'info@vezras.in' }), false);
+    const r = await decideInbound(db, { id: doc._id, label: 'unsubscribe', handled: true, user: REVIEWER, suppression: o.suppression, queue: o.queue, clock });
+    assert.match(r.actions.join(' '), /suppressed 2 addresses/);
+    for (const email of ['founder@gmail.example', 'info@vezras.in']) assert.equal(await o.suppression.isSuppressed({ email }), true, email);
+    assert.equal((await db.collection('inbound').findOne({ _id: doc._id })).classification.confirmed_by, REVIEWER.email);
+    assert.equal((await db.collection('leads').findOne({ company_id: CID })).stage, 'closed');
+  });
+
   test('readMailboxes reads each configured mailbox from where it stopped', async () => {
     const { o } = setup({ MAILBOX_1_IMAP_PASSWORD: 'imap-1' });
     const sent = await sendFirst(o);

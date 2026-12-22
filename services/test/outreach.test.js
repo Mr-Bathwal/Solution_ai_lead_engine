@@ -502,6 +502,14 @@ describe('the company page, the claim and unsubscribing', () => {
       assert.equal((await db.collection('leads').findOne({ company_id: CID })).stage, 'claimed');
       assert.equal((await db.collection('messages').findOne({ _id: msg._id })).status, 'cancelled', 'the cold draft is withdrawn');
       assert.ok(await db.collection('jobs').findOne({ type: JOB_WA_CONFIRM }), 'the WhatsApp confirmation is queued');
+      // a double tap: the same claim posted twice at once is recorded once
+      const again = [['csrf', csrf], ['name', 'Asha Verma'], ['role', 'Director'], ['email', 'asha@vezras.in'], ['whatsapp', '98765 43210'],
+        ['consent', 'email_reminders'], ['consent', 'whatsapp_reminders']];
+      const both = await Promise.all([post(again), post(again)]);
+      assert.deepEqual(both.map((r) => r.status), [200, 200]);
+      assert.equal(await db.collection('people').countDocuments({ company_ids: CID }), 1);
+      assert.equal(await db.collection('consents').countDocuments(), 2, 'the same agreement in the same words is not recorded again');
+      assert.equal(await db.collection('jobs').countDocuments({ type: JOB_WA_CONFIRM }), 1);
       const verified = await new ConsentLedger(db, { secret: TEST_SECRET }).verify();
       assert.equal(verified.ok, true);
     } finally {
@@ -524,6 +532,25 @@ describe('the company page, the claim and unsubscribing', () => {
       assert.equal(await o.suppression.isSuppressed({ email: 'info@vezras.in' }), true);
       assert.equal((await db.collection('leads').findOne({ company_id: CID })).stage, 'closed');
       assert.equal(await db.collection('activities').countDocuments({ type: 'unsubscribed' }), 1);
+    } finally {
+      srv.close();
+    }
+  });
+
+  test('a one-click unsubscribe posted as multipart/form-data (RFC 8058\'s own example) is honoured too', async () => {
+    const { o, cfg } = setup();
+    await serve(o, cfg);
+    try {
+      const msg = await draftAndApprove(o);
+      await o.handlers[JOB_SEND](await claimJob(o, JOB_SEND));
+      const token = await o.tokens.issue({ purpose: 'unsubscribe', companyId: CID, messageId: msg._id });
+      const boundary = '----le8058';
+      const body = `--${boundary}\r\nContent-Disposition: form-data; name="List-Unsubscribe"\r\n\r\nOne-Click\r\n--${boundary}--\r\n`;
+      const r = await fetch(`${base}/u/${token}`, { method: 'POST', headers: { 'content-type': `multipart/form-data; boundary=${boundary}` }, body });
+      assert.equal(r.status, 200);
+      assert.equal(await o.suppression.isSuppressed({ email: 'info@vezras.in' }), true);
+      const junk = await fetch(`${base}/u/${token}`, { method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=x' }, body: 'not multipart at all' });
+      assert.equal(junk.status, 403, 'a broken multipart body is not a one-click request');
     } finally {
       srv.close();
     }

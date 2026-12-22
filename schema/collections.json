@@ -2930,7 +2930,7 @@
       ]
     },
     "locks": {
-      "purpose": "Short-lived holds that make check-then-act steps safe across workers: 'lead:<company_id>' while a message to that company is being sent (contact budget), and 'ledger:consents', which every consent-ledger transaction updates so that entries are added one at a time. The application can add and update these but never delete one.",
+      "purpose": "Short-lived holds that make check-then-act steps safe across workers: 'lead:<company_id>' while a message to that company is being sent (contact budget), 'ledger:consents', which every consent-ledger transaction updates so that entries are added one at a time, and 'claim:<company_id>:<address key>' while a claim is recorded, so a double-submitted form is recorded once. The application can add and update these but never delete one.",
       "validator": {
         "$jsonSchema": {
           "bsonType": "object",
@@ -2941,7 +2941,7 @@
           "properties": {
             "_id": {
               "bsonType": "string",
-              "pattern": "^(lead|ledger):.+$"
+              "pattern": "^(lead|ledger|claim):.+$"
             },
             "holder": {
               "bsonType": [
