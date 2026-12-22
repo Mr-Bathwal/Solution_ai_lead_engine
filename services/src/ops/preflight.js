@@ -61,6 +61,20 @@ async function timed(promise, ms = 10_000) {
   }
 }
 
+/** Whether replies the mail server puts in Spam are read; `c` is a signed-in IMAP client. */
+async function spamFolder(c, id, setting) {
+  const name = `${id} Spam folder`;
+  if (setting === 'off') return warn('email', name, 'not read (inbound.spam_folder is "off"): a reply that lands there is lost', 'set inbound.spam_folder to "auto" in config/outreach.json');
+  try {
+    const folder = setting === 'auto' ? await timed(c.findSpam(), 20_000) : setting;
+    if (!folder) return warn('email', name, 'the server shows none: a reply that lands there is missed', 'show the Spam folder to IMAP in the mailbox\'s settings (Gmail: Settings, Labels), or name it in config/outreach.json (inbound.spam_folder)');
+    await timed(c.examine(folder), 20_000);
+    return ok('email', name, `"${folder}" is read too, for replies that land there`);
+  } catch (err) {
+    return warn('email', name, `cannot be read: ${err.message.slice(0, 160)}`, 'check inbound.spam_folder in config/outreach.json');
+  }
+}
+
 export async function preflight({ cfg, spec, db, deps, live = false, fetch = globalThis.fetch, clock = () => new Date(), smtpCheck = verifySmtp,
   imapFactory = (o) => new ImapClient(o), dns = nodeDns, warmupLog = readWarmupLog() }) {
   const env = cfg.env ?? {};
@@ -196,6 +210,7 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
         await timed(c.connect(), 20_000);
         await timed(c.examine('INBOX'), 20_000);
         add(ok('email', `${id} IMAP`, 'signs in and opens the inbox read-only'));
+        add(await spamFolder(c, id, cfg.outreach?.inbound?.spam_folder ?? 'auto'));
       } catch (err) {
         add(fail('email', `${id} IMAP`, err.message.slice(0, 160), `${provider?.imapHelp ?? 'turn IMAP on for the mailbox'}, and check IMAP_HOST; replies are not read without it`));
       } finally {

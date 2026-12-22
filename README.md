@@ -176,7 +176,7 @@ It answers send, wait (without using up a retry) or stop.
 
 ## What Week 4 delivers
 
-**Replies come back.** `inbox:read` reads the outreach mailboxes every ten minutes, read-only (`services/src/inbound/`). Each email is matched to the email it answers, then:
+**Replies come back.** `inbox:read` reads the outreach mailboxes every ten minutes, read-only (`services/src/inbound/`). It reads their Spam folders too, because mail servers put real replies there, and takes from them only what concerns an email we sent. Each email is matched to the email it answers, then:
 - a bounce suppresses the address and counts against the mailbox at once;
 - a complaint stops everything for that company;
 - an out-of-office changes nothing;

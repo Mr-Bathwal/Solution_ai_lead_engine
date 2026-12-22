@@ -1,8 +1,8 @@
 import { buildEmail } from '../outreach/mime.js';
 import { sendSmtp } from '../outreach/smtp.js';
-import { readNew } from '../inbound/imap.js';
+import { SPAM, readNew } from '../inbound/imap.js';
 import { parseMessage } from '../inbound/parse.js';
-import { readMailboxes } from '../inbound/process.js';
+import { IN_SPAM, readMailboxes } from '../inbound/process.js';
 import { MessageStore } from '../outreach/messages.js';
 import { JOB_DRAFT, JOB_SEND, mailboxFor, planOutreach } from '../outreach/sequence.js';
 import { STAGING_CID, assertStaging, seedStaging } from './staging.js';
@@ -57,6 +57,7 @@ export async function runSmoke(deps, { dbName, caps, root, buildDeps, sendReply 
   let o = deps;
   let msg = null;
   let delivered = null;
+  let inSpam = false;
 
   if (!await step('settings', async () => {
     if (deps.transport.kind !== 'smtp') throw new Error('OUTREACH_TRANSPORT must be smtp: the test sends a real email');
@@ -111,15 +112,16 @@ export async function runSmoke(deps, { dbName, caps, root, buildDeps, sendReply 
   if (!await step('delivered', async () => {
     const until = Date.now() + waitMs;
     while (Date.now() < until) {
-      const r = await readNewFn(o.imap[receiverId], { since, limit: 50 });
-      const m = r.messages.map((x) => ({ x, p: parseMessage(x.raw) })).find(({ p }) => p.messageId === msg.send.message_id.toLowerCase());
-      if (m) {
-        delivered = m;
-        break;
+      for (const folder of ['INBOX', SPAM]) {
+        const r = await readNewFn(o.imap[receiverId], { folder, since, limit: 50 });
+        delivered = r.messages.map((x) => ({ x, p: parseMessage(x.raw) })).find(({ p }) => p.messageId === msg.send.message_id.toLowerCase()) ?? null;
+        inSpam = folder === SPAM;
+        if (delivered) break;
       }
+      if (delivered) break;
       await sleep(pollMs);
     }
-    if (!delivered) throw new Error(`not in ${receiver.address} within ${waitMs / 1000} s: check the Spam folder and the mailbox's sending limits`);
+    if (!delivered) throw new Error(`not in ${receiver.address} within ${waitMs / 1000} s, in the inbox or in Spam: check the mailbox's sending limits`);
     const head = delivered.x.raw.toString('latin1').split(/\r?\n\r?\n/)[0];
     const problems = [];
     if (!/^List-Unsubscribe:/im.test(head)) problems.push('no List-Unsubscribe header');
@@ -129,7 +131,7 @@ export async function runSmoke(deps, { dbName, caps, root, buildDeps, sendReply 
     if (problems.length) throw new Error(problems.join('; '));
     const dkim = /^DKIM-Signature:/im.test(head) ? 'DKIM-signed' : 'NOT DKIM-signed (publish the DKIM key)';
     const auth = /^Authentication-Results:.*$/im.exec(head)?.[0]?.slice(0, 160) ?? 'no Authentication-Results header';
-    return `arrived; headers and links present; ${dkim}; ${auth}`;
+    return `arrived${inSpam ? ' IN THE SPAM FOLDER: check SPF, DKIM, DMARC and the warm-up before writing to founders' : ' in the inbox'}; headers and links present; ${dkim}; ${auth}`;
   })) return done();
 
   if (!await step('reply', async () => {
@@ -151,7 +153,7 @@ export async function runSmoke(deps, { dbName, caps, root, buildDeps, sendReply 
     const lead = await o.db.collection('leads').findOne({ company_id: STAGING_CID });
     if (doc.label !== 'interested') throw new Error(`labelled ${doc.label}, expected interested`);
     if (lead.stage !== 'engaged') throw new Error(`the lead is ${lead.stage}, expected engaged`);
-    return `matched by ${doc.matched.how}; labelled interested (${Math.round(doc.classification.confidence * 100)}%); lead engaged; waits in the inbox`;
+    return `${doc.folder === IN_SPAM ? 'found in the Spam folder; ' : ''}matched by ${doc.matched.how}; labelled interested (${Math.round(doc.classification.confidence * 100)}%); lead engaged; waits in the inbox`;
   })) return done();
 
   await step('pages and one-click unsubscribe', async () => {

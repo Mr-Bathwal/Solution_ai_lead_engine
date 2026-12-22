@@ -45,7 +45,7 @@ MAILBOX_1_IMAP_PASSWORD=<optional, a separate app password>
 ```
 - In Zoho Mail settings, make sure IMAP access is on for both mailboxes (Settings → Mail Accounts → IMAP).
 - The engine only reads: emails stay unread for whoever answers them in Zoho.
-- If the warm-up tool files its mail into a folder of its own, leave it there. The engine reads only `INBOX` (`inbound.folder` in `config/outreach.json`).
+- If the warm-up tool files its mail into a folder of its own, leave it there. The engine reads only `INBOX` (`inbound.folder` in `config/outreach.json`) and the Spam folder, which it finds by itself (`inbound.spam_folder`).
 
 ## 2. Platform events
 

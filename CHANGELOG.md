@@ -8,6 +8,8 @@ A review of the whole codebase, start to end. The most important corrections:
 
 **Reaching people**
 - An email is neither lost nor sent twice when the worker stops half-way.
+- A founder's reply that the mail server puts in Spam is read like any other, so nobody has to look for it
+  there. Unrelated spam is not kept, and the monitor warns when a mailbox hides its Spam folder.
 - More ways of saying "stop" are understood, in replies and on calls, and none is lost to a database error.
 - Names the quality check wrongly refused are accepted; those companies could never have been emailed.
 - A reminder needs only the confirmed dates. Schemes are shown only when they are confirmed too.

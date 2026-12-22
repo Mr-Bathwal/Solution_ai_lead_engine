@@ -455,7 +455,7 @@ async function main() {
         const o = buildOutreach(cfg, db);
         const read = await readMailboxes(o);
         console.log(JSON.stringify(read, null, 1));
-        if (Object.values(read).some((m) => m.error)) process.exitCode = 1;
+        if (Object.values(read).some((m) => m.error || m.spam?.error)) process.exitCode = 1;
         break;
       }
       case 'monitor': {

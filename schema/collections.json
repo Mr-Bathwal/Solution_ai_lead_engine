@@ -2407,7 +2407,14 @@
             "idem_key": {
               "bsonType": "string",
               "pattern": "^in:.+$",
-              "description": "in:<mailbox>:<uidvalidity>:<uid> for an email, in:whatsapp:<message id> for WhatsApp"
+              "description": "in:<mailbox>:<uidvalidity>:<uid> for an email (in:<mailbox>/spam:... from the Spam folder), in:whatsapp:<message id> for WhatsApp"
+            },
+            "folder": {
+              "enum": [
+                "spam",
+                null
+              ],
+              "description": "Email only: 'spam' when it was read from the mailbox's Spam folder. Only answers to our own emails are kept from there; for the rest, only that they were seen."
             },
             "channel": {
               "enum": [
@@ -2710,17 +2717,19 @@
           }
         },
         {
-          "name": "mailbox_newest",
+          "name": "folder_newest",
           "key": {
             "mailbox": 1,
+            "folder": 1,
             "created_at": -1,
             "uid": -1
           }
         },
         {
-          "name": "mailbox_uid",
+          "name": "folder_uid",
           "key": {
             "mailbox": 1,
+            "folder": 1,
             "uidvalidity": 1,
             "uid": -1
           }

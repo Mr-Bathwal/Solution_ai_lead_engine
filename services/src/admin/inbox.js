@@ -1,7 +1,7 @@
 import { ObjectId } from 'mongodb';
 import { maskEmail } from './queries.js';
 import { NEXT_STEP } from '../inbound/classify.js';
-import { decideInbound } from '../inbound/process.js';
+import { IN_SPAM, decideInbound } from '../inbound/process.js';
 import { callNeedsPerson, callsWaiting } from '../voice/calls.js';
 
 /**
@@ -40,12 +40,12 @@ export async function inboxQueue(db, { limit = 100 } = {}) {
   const [waiting, recent, counts, other] = await Promise.all([
     db.collection('inbound').find({ status: 'needs_person' }).sort({ received_at: 1 }).limit(limit).toArray(),
     db.collection('inbound').find({ status: { $in: ['handled', 'done'] }, kind: { $ne: 'other' } }).sort({ updated_at: -1 }).limit(30).toArray(),
-    db.collection('inbound').aggregate([{ $group: { _id: '$status', n: { $sum: 1 } } }]).toArray(),
-    db.collection('inbound').find({ kind: 'other' }).sort({ received_at: -1 }).limit(20).toArray(),
+    db.collection('inbound').aggregate([{ $match: { $nor: [{ folder: IN_SPAM, status: 'ignored' }] } }, { $group: { _id: '$status', n: { $sum: 1 } } }]).toArray(),
+    db.collection('inbound').find({ kind: 'other', folder: null }).sort({ received_at: -1 }).limit(20).toArray(),
   ]);
   const n = await names(db, [...waiting, ...recent].map((m) => m.matched?.company_id));
   const row = (m) => ({
-    id: String(m._id), received_at: m.received_at, mailbox: m.mailbox, channel: m.channel ?? 'email', kind: m.kind, label: m.label, status: m.status,
+    id: String(m._id), received_at: m.received_at, mailbox: m.mailbox, channel: m.channel ?? 'email', kind: m.kind, label: m.label, status: m.status, in_spam: m.folder === IN_SPAM,
     confidence: m.classification?.confidence ?? null, by: m.classification?.by ?? null, subject: m.subject,
     company_id: m.matched?.company_id ?? null, company_name: n.get(m.matched?.company_id) ?? null, message_id: m.matched?.message_id ? String(m.matched.message_id) : null,
     next_step: m.kind === 'reply' ? nextStep(m) : m.kind === 'auto_reply' ? 'An automatic reply that says the address may be wrong: check it.' : null,
@@ -71,7 +71,7 @@ export async function inboxDetail(db, id, { user, clock = () => new Date() } = {
       target: { type: 'inbound', id: String(m._id) }, fields: ['reply_text', 'sender_address'], detail: null });
   }
   return {
-    id: String(m._id), received_at: m.received_at, mailbox: m.mailbox, channel: m.channel ?? 'email', kind: m.kind, label: m.label, status: m.status, subject: m.subject,
+    id: String(m._id), received_at: m.received_at, mailbox: m.mailbox, channel: m.channel ?? 'email', kind: m.kind, label: m.label, status: m.status, subject: m.subject, in_spam: m.folder === IN_SPAM,
     classification: m.classification, actions: m.actions ?? [], handled: m.handled, dsn: m.dsn ?? null,
     company_id: m.matched?.company_id ?? null, company_name: n.get(m.matched?.company_id) ?? null, matched_how: m.matched?.how ?? null,
     message_id: m.matched?.message_id ? String(m.matched.message_id) : null,

@@ -51,8 +51,8 @@ real emails is **18 January 2027** (day 22 of the warm-up, 25 emails per mailbox
   7. Set `email.warmup_start` in `config/caps.json` to the first real day, and the dates in
      `ops/warmup_plan.csv` to match. Send by hand, to people who will answer, and fill the `sent` column
      each day. Commit it: each ship copies `ops/` and `config/` over the server's.
-- **Done when:** `preflight --live` shows PASS for both mailboxes' SMTP and IMAP and for MX, SPF, DKIM and
-  DMARC, and the warm-up log has its 21 days.
+- **Done when:** `preflight --live` shows PASS for both mailboxes' SMTP, IMAP and Spam folder and for MX,
+  SPF, DKIM and DMARC, and the warm-up log has its 21 days.
 
 ### 2. Download November's MCA incorporation file, and load it
 - **Who:** Gourav. **Time:** 15 minutes. **Cost:** free.

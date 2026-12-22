@@ -7,7 +7,7 @@ import { SmtpError, sendSmtp } from './smtp.js';
  *
  *   outbox (the default): written as an .eml file to OUTBOX_DIR and sent to no one. Used until the
  *     outreach domain, the mailboxes and their warm-up are ready, and in every test.
- *   smtp: the mailbox's own SMTP account (Zoho Mail, design 7.6), only when OUTREACH_TRANSPORT=smtp.
+ *   smtp: the mailbox's own SMTP account (design 7.6), only when OUTREACH_TRANSPORT=smtp.
  *
  * The mailboxes themselves come from the environment, never from a file in the repository:
  *   MAILBOX_1_ADDRESS, MAILBOX_1_NAME, MAILBOX_1_TITLE, MAILBOX_1_SMTP_PASSWORD (for mailbox-1), and

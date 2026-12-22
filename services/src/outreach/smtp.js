@@ -3,7 +3,7 @@ import os from 'node:os';
 import tls from 'node:tls';
 
 /**
- * A small SMTP client (RFC 5321) for the outreach mailboxes on Zoho Mail: implicit TLS on port 465
+ * A small SMTP client (RFC 5321) for the outreach mailboxes: implicit TLS on port 465
  * or STARTTLS on 587, AUTH PLAIN or LOGIN, one message to one recipient per connection. Kept in the
  * engine instead of a mail library because the engine sends a few dozen emails a day and needs
  * exactly this, with every reply code visible: a 5xx on RCPT is a hard bounce the engine must act on

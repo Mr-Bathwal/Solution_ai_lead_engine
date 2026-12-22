@@ -15,6 +15,7 @@ import { JOB_CALL, nextCallWindow, scriptProblem, validateVoice } from '../src/v
 import { receiveEvents, signBody } from '../src/attribution/events.js';
 import { costs, difference, lift, wilson } from '../src/attribution/results.js';
 import { emfLine, runMonitor } from '../src/monitor/alerts.js';
+import { SPAM } from '../src/inbound/imap.js';
 import { buildSummary, sendSummary } from '../src/monitor/summary.js';
 import { handleMcp } from '../src/mcp/server.js';
 import { processInbound } from '../src/inbound/process.js';
@@ -1278,15 +1279,26 @@ describe('launch tools', () => {
     const loadedAt = new Date('2026-11-03T05:00:00Z');
     await db.collection('ingest_runs').insertOne({ _id: 'mca_monthly-2026-10', source: 'mca_monthly', status: 'ok', started_at: loadedAt, finished_at: loadedAt,
       params: { file: '2026-10.xlsx', via: 'inbox', sha256: 'b'.repeat(64) }, stats: {}, notes: ['period 2026-10'] });
+    const mailServer = (spam) => ({ connect: async () => {}, examine: async (f) => { if (f === 'Gone') throw new Error('no such folder'); return {}; }, findSpam: async () => spam, logout: async () => {} });
     const args = { cfg, spec: loadSchema(), db, deps: o, live: true, fetch: healthy, clock, dns: fakeDns, warmupLog: null,
       smtpCheck: async (x) => { signedIn.push(x.user); return { code: 235 }; },
-      imapFactory: () => ({ connect: async () => {}, examine: async () => ({}), logout: async () => {} }) };
+      imapFactory: () => mailServer('[Gmail]/Spam') };
     const results = await preflight(args);
     const report = formatPreflight(results);
     assert.deepEqual(results.filter((r) => r.status === 'fail'), [], report);
     assert.match(report, /READY to send/);
     assert.deepEqual(signedIn.sort(), ['gourav@outreach.example.in', 'sujas@outreach.example.in'], 'both mailboxes sign in; nothing is sent');
     assert.ok(results.some((r) => r.name === 'SPF outreach.example.in' && r.status === 'pass'));
+    // a founder's reply can land in Spam: that folder must be readable too
+    const spamLine = async (setting, found = '[Gmail]/Spam') => {
+      const c = { ...cfg, outreach: { ...cfg.outreach, inbound: { ...cfg.outreach.inbound, spam_folder: setting } } };
+      const x = (await preflight({ ...args, cfg: c, imapFactory: () => mailServer(found) })).find((r) => r.name === 'mailbox-1 Spam folder');
+      return `${x.status}: ${x.detail}`;
+    };
+    assert.match(await spamLine('auto'), /^pass: "\[Gmail\]\/Spam" is read too/);
+    assert.match(await spamLine('auto', null), /^warn: the server shows none/);
+    assert.match(await spamLine('Gone'), /^warn: cannot be read: no such folder/);
+    assert.match(await spamLine('off'), /^warn: not read/);
     // Zoho's own rules exclude the email these mailboxes are for: said before anyone warms them
     const provider = (rs) => rs.find((r) => r.name === 'mail provider');
     assert.equal(provider(results).status, 'warn');
@@ -1377,11 +1389,11 @@ describe('launch tools', () => {
     const { runSmoke } = await import('../src/ops/smoke.js');
     await db.collection('leads').deleteMany({});                 // a staging database holds only the test company
     const env = { MAILBOX_1_SMTP_PASSWORD: 'p1', MAILBOX_2_SMTP_PASSWORD: 'p2' };
-    const boxes = { 'gourav@outreach.example.in': [], 'sujas@outreach.example.in': [] };
+    const boxes = Object.fromEntries(['gourav@outreach.example.in', 'sujas@outreach.example.in'].map((a) => [a, { INBOX: [], [SPAM]: [] }]));
     let uid = 1;
-    const deliver = (to, raw) => boxes[to].push({ uid: uid++, internalDate: clock(), raw: Buffer.from(raw) });
+    const deliver = (to, raw, folder = 'INBOX') => boxes[to][folder].push({ uid: uid++, internalDate: clock(), raw: Buffer.from(raw) });
     const transport = { kind: 'smtp', host: 'smtp.test', port: 465, send: async ({ raw, to }) => { deliver(to, raw); return { transport: 'smtp', response: '250 queued as T1' }; } };
-    const readNewFn = async (box, { afterUid }) => ({ uidvalidity: 1, messages: boxes[box.user].filter((m) => !afterUid || m.uid > afterUid) });
+    const readNewFn = async (box, { folder, afterUid }) => ({ uidvalidity: 1, messages: boxes[box.user][folder].filter((m) => !afterUid || m.uid > afterUid) });
     const { cfg, o: first } = setup(env, {});
     const deps0 = buildOutreach(cfg, db, { clock, log: quiet, transport, dns: ANY_MX });
     const buildDeps = (capsFile) => {
@@ -1395,11 +1407,11 @@ describe('launch tools', () => {
     at('2026-11-22T15:30:00Z');                                  // Sunday 21:00 IST: outside the real window, inside the staging one
     try {
       const r = await runSmoke(deps0, { dbName: 'le_test_staging', caps: cfg.caps, root, buildDeps, readNewFn, sleep: async () => {}, waitMs: 200, pollMs: 1, clock,
-        sendReply: async ({ to, raw }) => deliver(to, raw), fetch: (url, init) => fetch(String(url).replace('https://pages.example.in', base), init) });
+        sendReply: async ({ to, raw }) => deliver(to, raw, SPAM), fetch: (url, init) => fetch(String(url).replace('https://pages.example.in', base), init) });
       assert.equal(r.ok, true, JSON.stringify(r.steps.filter((s) => s.status === 'fail')));
       assert.deepEqual(r.steps.map((s) => s.name), ['settings', 'seed', 'draft', 'approve and gate', 'send', 'delivered', 'reply', 'reply read and classified', 'pages and one-click unsubscribe']);
-      assert.match(r.steps.find((s) => s.name === 'delivered').detail, /headers and links present; NOT DKIM-signed/);
-      assert.match(r.steps.find((s) => s.name === 'reply read and classified').detail, /matched by in_reply_to; labelled interested/);
+      assert.match(r.steps.find((s) => s.name === 'delivered').detail, /^arrived in the inbox; headers and links present; NOT DKIM-signed/);
+      assert.match(r.steps.find((s) => s.name === 'reply read and classified').detail, /^found in the Spam folder; matched by in_reply_to; labelled interested/);
       assert.match(r.steps.at(-1).detail, /one click suppresses the address/);
       await assert.rejects(runSmoke(deps0, { dbName: 'solutionai_leads', caps: cfg.caps, root, buildDeps }), /only runs on a staging database/);
     } finally {

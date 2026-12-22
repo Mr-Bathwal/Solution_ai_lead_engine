@@ -606,7 +606,7 @@ const confidence = (m) => (m.confidence != null ? `${Math.round(m.confidence * 1
 export function inboxPage(q, ctx) {
   const c = q.counts;
   const body = html`
-<section class="hero"><div><h1>Inbox</h1><p class="muted">Replies the engine read from the outreach mailboxes. Answer them from the mailbox itself; mark each one dealt with here. Bounces and opt-outs are handled by the engine and listed under Recent.</p></div></section>
+<section class="hero"><div><h1>Inbox</h1><p class="muted">Replies the engine read from the outreach mailboxes, their Spam folders included. Answer them from the mailbox itself; mark each one dealt with here. Bounces and opt-outs are handled by the engine and listed under Recent.</p></div></section>
 <section class="kpis">
   <div class="kpi"><span class="n">${num(c.needs_person ?? 0)}</span><span class="l">Waiting for a person</span></div>
   <div class="kpi"><span class="n">${num(c.handled ?? 0)}</span><span class="l">Dealt with by a person</span></div>
@@ -615,7 +615,7 @@ export function inboxPage(q, ctx) {
 </section>
 <section class="card"><h2 id="waiting">Waiting for a person</h2>
 ${q.waiting.length ? html`<div class="scroll" role="region" aria-labelledby="waiting" tabindex="0"><table><thead><tr><th scope="col">Company</th><th scope="col">Reply</th><th scope="col">Label</th><th scope="col">Received</th></tr></thead><tbody>
-${q.waiting.map((m) => html`<tr><td><a class="co" href="/admin/inbox/${m.id}">${m.company_name ?? 'Unknown sender'}</a>${m.company_id ? html`<div class="muted small">${m.company_id}</div>` : ''}</td><td>${m.channel === 'whatsapp' ? 'WhatsApp message' : m.subject || '(no subject)'}<div class="muted small">${m.next_step ?? ''}</div></td><td>${labelBadge(m)}<div class="muted small">${confidence(m)}</div></td><td class="date">${dayTime(m.received_at)}</td></tr>`)}
+${q.waiting.map((m) => html`<tr><td><a class="co" href="/admin/inbox/${m.id}">${m.company_name ?? 'Unknown sender'}</a>${m.company_id ? html`<div class="muted small">${m.company_id}</div>` : ''}</td><td>${m.channel === 'whatsapp' ? 'WhatsApp message' : m.subject || '(no subject)'}<div class="muted small">${m.in_spam ? 'Found in the Spam folder. ' : ''}${m.next_step ?? ''}</div></td><td>${labelBadge(m)}<div class="muted small">${confidence(m)}</div></td><td class="date">${dayTime(m.received_at)}</td></tr>`)}
 </tbody></table></div>` : html`<p class="muted empty">Nothing waiting. The mailboxes are read every ten minutes.</p>`}
 </section>
 <section class="card"><h2 id="recent">Recent</h2>
@@ -645,6 +645,7 @@ export function inboxItemPage(m, ctx) {
   </div>
   <div class="card"><h2>What the engine did</h2>
     ${m.next_step ? html`<p class="banner ${m.status === 'needs_person' ? 'warn' : 'ok'}">${m.next_step}</p>` : ''}
+    ${m.in_spam ? html`<p class="banner warn">The mail server had put this in the Spam folder of ${m.mailbox}. Check that the sender is who they say before you open a link or an attachment; then mark it "Not spam" there and answer it.</p>` : ''}
     <ul class="plain">${m.actions.map((a) => html`<li>${a}</li>`)}</ul>
     ${m.classification ? html`<p class="muted small">Label ${LABEL_TEXT[m.classification.label] ?? m.classification.label}, ${Math.round((m.classification.confidence ?? 0) * 100)}% sure, by ${BY_TEXT[m.classification.by] ?? m.classification.by}${m.classification.model ? ` (${m.classification.model})` : ''}${m.classification.reasons?.length ? `: ${m.classification.reasons.join('; ')}` : ''}.</p>` : ''}
     ${m.message_id ? html`<p class="small"><a href="/admin/approvals/${m.message_id}">The email it answers</a> <span class="muted">(matched by ${String(m.matched_how ?? '').replace(/_/g, ' ')})</span></p>` : ''}

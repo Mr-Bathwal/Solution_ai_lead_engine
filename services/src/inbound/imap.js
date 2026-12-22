@@ -2,10 +2,10 @@ import net from 'node:net';
 import tls from 'node:tls';
 
 /**
- * A small, read-only IMAP client (RFC 3501) for the outreach mailboxes on Zoho Mail: implicit TLS on
- * port 993, LOGIN, EXAMINE, UID SEARCH and UID FETCH of BODY.PEEK[]. EXAMINE opens the folder
+ * A small, read-only IMAP client (RFC 3501) for the outreach mailboxes: implicit TLS on port 993,
+ * LOGIN, LIST, EXAMINE, UID SEARCH and UID FETCH of BODY.PEEK[]. EXAMINE opens the folder
  * read-only and BODY.PEEK leaves the \Seen flag alone, so reading never changes the mailbox: the
- * person who answers replies still sees every new email as unread in Zoho.
+ * person who answers replies still sees every new email as unread.
  *
  * Kept in the engine, like the SMTP client, because it needs exactly this much: a few dozen emails a
  * day, fetched by UID after the last one read. Each fetch is cut at `maxBytes`, which is plenty for
@@ -115,6 +115,19 @@ class ResponseReader {
   }
 }
 
+/** Given as `folder` to readNew: the mailbox's Spam folder, whatever the provider calls it. */
+export const SPAM = '\\Junk';
+const SPAM_NAMES = ['spam', 'junk', 'junk e-mail', 'junk email', 'junk mail', 'bulk mail'];
+
+/** One LIST answer as { flags, delimiter, name }, with the name as the server spells it; null for anything else. */
+export function parseList({ line, literals = [] }) {
+  const m = /^\* LIST \(([^)]*)\) (?:"((?:[^"\\]|\\.)*)"|NIL) (.+)$/i.exec(line);
+  if (!m) return null;
+  const unescape = (s) => s.replace(/\\(.)/g, '$1');
+  const name = /^\{\d+\}$/.test(m[3]) ? literals.at(-1)?.toString('latin1') : /^".*"$/.test(m[3]) ? unescape(m[3].slice(1, -1)) : m[3];
+  return name ? { flags: m[1].toLowerCase().split(/\s+/).filter(Boolean), delimiter: m[2] === undefined ? null : unescape(m[2]), name } : null;
+}
+
 export class ImapClient {
   /** `opts`: { host, port = 993, user, pass, timeoutMs = 30000, insecurePlain = false }. */
   constructor(opts) {
@@ -165,6 +178,17 @@ export class ImapClient {
     const all = r.untagged.map((u) => u.line).join('\n');
     const num = (rx) => { const m = rx.exec(all); return m ? Number(m[1]) : null; };
     return { uidvalidity: num(/\[UIDVALIDITY (\d+)\]/i) ?? 0, uidnext: num(/\[UIDNEXT (\d+)\]/i), exists: num(/^\* (\d+) EXISTS/im) ?? 0 };
+  }
+
+  /**
+   * The Spam folder's name, or null when the server shows none. The \Junk mark (RFC 6154) decides, so a
+   * folder named in another language is found too; a server without marks is matched on the usual names.
+   */
+  async findSpam() {
+    const r = await this.command('LIST "" "*"', 'list');
+    const folders = r.untagged.map(parseList).filter((f) => f && !f.flags.includes('\\noselect') && !f.flags.includes('\\nonexistent'));
+    const last = (f) => (f.delimiter ? f.name.split(f.delimiter).at(-1) : f.name).toLowerCase();
+    return (folders.find((f) => f.flags.includes('\\junk')) ?? SPAM_NAMES.map((n) => folders.find((f) => last(f) === n)).find(Boolean))?.name ?? null;
   }
 
   /** UIDs of messages with UID >= `fromUid`, or received on or after `since` (a Date). */
@@ -218,17 +242,20 @@ const MAX_RECONNECTS = 3;
  * The emails after `afterUid` (or, the first time or after a UIDVALIDITY change, since `since`), at
  * most `limit`, oldest first, plus `retryUids` (stored but never finished) fetched again first. Returns
  * { uidvalidity, messages, more, refused: [{ uid, error }] the server would not give, gone: retry
- * UIDs no longer in the folder, stopped: why the read ended early, or null }.
+ * UIDs no longer in the folder, stopped: why the read ended early, or null }. With `folder` SPAM it
+ * finds the Spam folder first, and returns { missing: true } when the server shows none.
  *
  * One message never holds up the mailbox: when the server refuses it, hangs or drops the connection
  * over it, the read reconnects and carries on after it. Only when the server cannot be reached again
  * does it stop; what was fetched is still handed over, and that message is not blamed.
  */
-export async function readNew(opts, { folder = 'INBOX', uidvalidity = null, afterUid = null, since, limit = 200, maxBytes, retryUids = [] } = {}) {
+export async function readNew(opts, { folder: wanted = 'INBOX', uidvalidity = null, afterUid = null, since, limit = 200, maxBytes, retryUids = [] } = {}) {
   let client = new ImapClient(opts);
   let alive = true;
   await client.connect();
   try {
+    const folder = wanted === SPAM ? await client.findSpam() : wanted;
+    if (!folder) return { missing: true, uidvalidity: null, messages: [], more: false, refused: [], gone: [], stopped: null };
     const box = await client.examine(folder);
     const sameBox = uidvalidity !== null && box.uidvalidity === uidvalidity && afterUid;
     const uids = await client.searchUids(sameBox ? { fromUid: afterUid + 1 } : { since });

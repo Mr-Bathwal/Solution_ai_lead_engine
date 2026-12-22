@@ -123,6 +123,9 @@ export async function checks(db, { caps, cfg, secret, clock = () => new Date(), 
     const when = run.started_at.toISOString().slice(0, 16).replace('T', ' ');
     if (run.status === 'failed') add(`runs.failed.${source}`, 'runs', 'critical', `the last ${source} run failed (${when} UTC)`, run.status);
     else if (run.status === 'partial') add(`runs.partial.${source}`, 'runs', 'warn', `the last ${source} run was partial (${when} UTC): some steps or pages failed`, run.status);
+    for (const [id, s] of source === 'inbox' ? Object.entries(run.stats ?? {}) : []) {
+      if (s?.spam?.missing) add(`inbox.no_spam_folder.${id}`, 'queues', 'warn', `${id}: the engine cannot see the Spam folder, so a founder's reply that lands there is missed: show it to IMAP in the mailbox's settings, or name it in outreach.json (inbound.spam_folder)`, 1, 0);
+    }
     if (age(run.started_at, now) > staleHours) add(`runs.stale.${source}`, 'runs', 'warn', `no ${source} run for ${Math.floor(age(run.started_at, now))} hours: is it scheduled?`, Math.floor(age(run.started_at, now)), staleHours);
   }
 

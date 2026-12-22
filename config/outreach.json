@@ -84,6 +84,8 @@
   "inbound": {
     "_comment": "Reading the outreach mailboxes (services/src/inbound/). Read-only (IMAP EXAMINE and BODY.PEEK). On the first run a mailbox is read from start_date or first_read_days ago, whichever is later; after that, from the last message read. A reply's label acts by itself only for an opt-out or a wrong address, at auto_act_confidence or above; the AI is asked only when the rules are below ai_below. Replies and their text are kept retention_days, then removed.",
     "folder": "INBOX",
+    "spam_folder": "auto",
+    "_spam_folder": "The Spam folder is read too, and only answers to our own emails are taken from it. 'auto' finds it by the mark the mail server gives it; a name reads that folder; 'off' does not read it, and replies that land there are lost.",
     "start_date": "2026-11-18",
     "first_read_days": 30,
     "max_per_run": 200,

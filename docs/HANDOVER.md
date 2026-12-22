@@ -29,6 +29,8 @@ Everything for the server is in `ops/deploy/` (its README is the step-by-step). 
 2. **Inbox** (`/admin/inbox`): answer each reply from the mailbox, then mark it dealt with, correcting the label if it is wrong.
    - Interested founders first, then questions.
    - Glance at "Other mail" for a founder writing from another address.
+   - Nobody has to look through Spam: the engine reads it, and a reply from there says "Found in the Spam folder". Check the sender, press "Not spam" in the mailbox, then answer.
+   - Do not set up filters that move, archive or delete incoming mail in these mailboxes, and leave a new email in the inbox until it shows on this page: the engine reads the inbox and Spam, no other folder.
 3. **Calls** (`/admin/calls`): make the calls listed, or follow up the ones that asked for a person. Mark each one dealt with, with a note.
 4. **The summary email** (08:00): any critical alert is handled the same day (playbooks below).
 
@@ -99,6 +101,7 @@ To make the engine's own secrets (everything above that is not an outside accoun
 |---|---|---|
 | A mailbox is **paused for bounces** | more than 2% hard bounces in 30 days | Nothing is sent from it until the rate falls. Look at the bounced addresses on the Inbox's Recent list: usually stale registered emails. Do not raise the limit. |
 | A mailbox is **paused for complaints** | more than 0.1% | Stop and read the complaint. Check the last emails' wording with the approver; the pause lifts only as the 30-day window moves on. |
+| **The engine cannot see the Spam folder** | the mailbox hides it from IMAP | A reply that lands there is missed until it is fixed. Gmail: Settings, Labels, Spam, "Show in IMAP". Elsewhere, put the folder's name in `inbound.spam_folder` (`config/outreach.json`). `preflight --live` then shows PASS for it. |
 | **A WhatsApp template is paused** or its quality is red | Meta paused it | Its reminders stop by themselves. Read Meta's reason in WhatsApp Manager, fix the template, resubmit, `--sync`. |
 | **Jobs failed for good** | a job used up its attempts (about 14 hours) | `node src/cli.js jobs` lists them with the reason. Repair the cause, then `node src/cli.js jobs:retry <id or type>`. Approved emails need nothing: the morning plan queues them again. |
 | **Jobs overdue** | the worker is not running | `systemctl status leadengine-worker`, then the log. Jobs resume where they stopped; nothing is sent twice. |

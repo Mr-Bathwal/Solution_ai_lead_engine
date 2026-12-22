@@ -41,6 +41,8 @@ export function configProblems({ caps, outreach, llm, monitor, deadlineRules }) 
   need(o.shortlist_carry_months === undefined || (Number.isInteger(o.shortlist_carry_months) && o.shortlist_carry_months >= 0 && o.shortlist_carry_months <= 12), 'outreach.json', 'shortlist_carry_months must be a whole number from 0 to 12');
   need(['all', 'sample'].includes(o.approval?.mode), 'outreach.json', 'approval.mode must be "all" or "sample"');
   need(isPct(o.approval?.sample_pct), 'outreach.json', 'approval.sample_pct must be a percentage');
+  const spam = o.inbound?.spam_folder;
+  need(spam === undefined || (typeof spam === 'string' && spam.trim() !== ''), 'outreach.json', 'inbound.spam_folder must be "auto", "off" or the name of a folder');
   const codes = new Set();
   for (const c of Array.isArray(o.campaigns) ? o.campaigns : []) {
     const at = `campaign ${c?.code ?? '(no code)'}`;

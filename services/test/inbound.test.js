@@ -11,8 +11,11 @@ import { JOB_DRAFT, JOB_SEND, planOutreach } from '../src/outreach/sequence.js';
 import { decideApproval } from '../src/admin/approvals.js';
 import { newText, parseMessage, decodeWords } from '../src/inbound/parse.js';
 import { classifyByRules, classifyReply } from '../src/inbound/classify.js';
-import { ImapClient, readNew, parseInternalDate } from '../src/inbound/imap.js';
+import { ImapClient, SPAM, readNew, parseInternalDate } from '../src/inbound/imap.js';
 import { decideInbound, knownNames, processInbound, readMailboxes } from '../src/inbound/process.js';
+import { inboxDetail, inboxQueue } from '../src/admin/inbox.js';
+import { inboxItemPage, inboxPage } from '../src/admin/views.js';
+import { runMonitor } from '../src/monitor/alerts.js';
 import { evalReplies } from '../src/eval/replies.js';
 import { evalQc } from '../src/eval/qc.js';
 const ANY_MX = { resolveMx: async () => [{ exchange: 'mx.test', priority: 10 }] };   // the fixtures' domains are invented: every one "receives mail"
@@ -90,6 +93,56 @@ const dsn = ({ recipient = 'info@vezras.in', status = '5.1.1', action = 'failed'
   `Status: ${status}`, `Diagnostic-Code: smtp; 550 ${status} User unknown`, '',
   '--BOUND', 'Content-Type: text/rfc822-headers', '', 'From: Gourav B <gourav@outreach.example.in>', `To: ${recipient}`, 'Subject: x', `Message-ID: ${original}`, '',
   '--BOUND--', ''].join('\r\n');
+
+/**
+ * A fake IMAP server holding `messages` ({ uid, raw }) in its inbox; records every command it gets.
+ * `spam`: the same for a Spam folder ({ name, uidvalidity, messages }). `list`: its answer to LIST.
+ */
+async function fakeImap(messages, { uidvalidity = 7, spam = null, list = null } = {}) {
+  const folders = { INBOX: { uidvalidity, messages }, ...(spam ? { [spam.name]: spam } : {}) };
+  const listed = list ?? ['* LIST (\\HasNoChildren) "/" "INBOX"', ...(spam ? [`* LIST (\\HasNoChildren \\Junk) "/" "${spam.name}"`] : [])];
+  const commands = [];
+  const srv = net.createServer((sock) => {
+    sock.on('error', () => {});
+    sock.write('* OK IMAP4rev1 ready\r\n');
+    let buf = '';
+    let box = folders.INBOX;
+    sock.on('data', (d) => {
+      buf += d.toString('latin1');
+      let i;
+      while ((i = buf.indexOf('\r\n')) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        const [tag, ...rest] = line.split(' ');
+        const cmd = rest.join(' ');
+        commands.push(cmd);
+        if (/^LOGIN /.test(cmd)) sock.write(cmd.includes('"wrong"') ? `${tag} NO [AUTHENTICATIONFAILED] Invalid credentials\r\n` : `${tag} OK LOGIN completed\r\n`);
+        else if (/^LIST /.test(cmd)) sock.write(`${listed.join('\r\n')}\r\n${tag} OK LIST completed\r\n`);
+        else if (/^EXAMINE/.test(cmd)) {
+          box = folders[/^EXAMINE "(.*)"$/.exec(cmd)[1]];
+          sock.write(box ? `* ${box.messages.length} EXISTS\r\n* OK [UIDVALIDITY ${box.uidvalidity}] UIDs valid\r\n* OK [UIDNEXT 99] next\r\n${tag} OK [READ-ONLY] EXAMINE completed\r\n`
+            : `${tag} NO [NONEXISTENT] no such folder\r\n`);
+        }
+        else if (/^UID SEARCH/.test(cmd)) {
+          const from = Number(/UID (\d+):\*/.exec(cmd)?.[1] ?? 0);
+          const uids = box.messages.map((m) => m.uid).filter((u) => u >= from);
+          if (!uids.length && box.messages.length) uids.push(box.messages.at(-1).uid);     // what "n:*" really does
+          sock.write(`* SEARCH ${uids.join(' ')}\r\n${tag} OK SEARCH completed\r\n`);
+        } else if (/^UID FETCH/.test(cmd)) {
+          const uid = Number(/^UID FETCH (\d+)/.exec(cmd)[1]);
+          const m = box.messages.find((x) => x.uid === uid);
+          const raw = Buffer.from(m.raw, 'utf8');
+          sock.write(Buffer.concat([Buffer.from(`* 1 FETCH (UID ${uid} INTERNALDATE "20-Nov-2026 12:00:00 +0530" RFC822.SIZE ${raw.length} BODY[]<0> {${raw.length}}\r\n`, 'latin1'), raw,
+            Buffer.from(`)\r\n${tag} OK FETCH completed\r\n`, 'latin1')]));
+        } else if (/^LOGOUT/.test(cmd)) {
+          sock.end(`* BYE\r\n${tag} OK LOGOUT completed\r\n`);
+        } else sock.write(`${tag} BAD unknown\r\n`);
+      }
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  return { srv, port: srv.address().port, commands };
+}
 
 before(async () => { mongo = await startMongo(); });
 after(async () => { await client?.close(); await mongo.stop(); try { rmSync(outbox, { recursive: true, force: true }); } catch { /* temp */ } });
@@ -217,45 +270,6 @@ describe('reading an email', () => {
 });
 
 describe('the IMAP client', () => {
-  /** A fake IMAP server holding `messages` ({ uid, raw }); records every command it gets. */
-  async function fakeImap(messages, { uidvalidity = 7 } = {}) {
-    const commands = [];
-    const srv = net.createServer((sock) => {
-      sock.on('error', () => {});
-      sock.write('* OK IMAP4rev1 ready\r\n');
-      let buf = '';
-      sock.on('data', (d) => {
-        buf += d.toString('latin1');
-        let i;
-        while ((i = buf.indexOf('\r\n')) >= 0) {
-          const line = buf.slice(0, i);
-          buf = buf.slice(i + 2);
-          const [tag, ...rest] = line.split(' ');
-          const cmd = rest.join(' ');
-          commands.push(cmd);
-          if (/^LOGIN /.test(cmd)) sock.write(cmd.includes('"wrong"') ? `${tag} NO [AUTHENTICATIONFAILED] Invalid credentials\r\n` : `${tag} OK LOGIN completed\r\n`);
-          else if (/^EXAMINE/.test(cmd)) sock.write(`* ${messages.length} EXISTS\r\n* OK [UIDVALIDITY ${uidvalidity}] UIDs valid\r\n* OK [UIDNEXT 99] next\r\n${tag} OK [READ-ONLY] EXAMINE completed\r\n`);
-          else if (/^UID SEARCH/.test(cmd)) {
-            const from = Number(/UID (\d+):\*/.exec(cmd)?.[1] ?? 0);
-            const uids = messages.map((m) => m.uid).filter((u) => u >= from);
-            if (!uids.length && messages.length) uids.push(messages.at(-1).uid);     // what "n:*" really does
-            sock.write(`* SEARCH ${uids.join(' ')}\r\n${tag} OK SEARCH completed\r\n`);
-          } else if (/^UID FETCH/.test(cmd)) {
-            const uid = Number(/^UID FETCH (\d+)/.exec(cmd)[1]);
-            const m = messages.find((x) => x.uid === uid);
-            const raw = Buffer.from(m.raw, 'utf8');
-            sock.write(Buffer.concat([Buffer.from(`* 1 FETCH (UID ${uid} INTERNALDATE "20-Nov-2026 12:00:00 +0530" RFC822.SIZE ${raw.length} BODY[]<0> {${raw.length}}\r\n`, 'latin1'), raw,
-              Buffer.from(`)\r\n${tag} OK FETCH completed\r\n`, 'latin1')]));
-          } else if (/^LOGOUT/.test(cmd)) {
-            sock.end(`* BYE\r\n${tag} OK LOGOUT completed\r\n`);
-          } else sock.write(`${tag} BAD unknown\r\n`);
-        }
-      });
-    });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-    return { srv, port: srv.address().port, commands };
-  }
-
   test('reads new messages read-only, by UID, literals and Hindi intact', async () => {
     const hindi = mail({ body: 'धन्यवाद, अभी नहीं।' });
     const { srv, port, commands } = await fakeImap([{ uid: 10, raw: mail() }, { uid: 11, raw: hindi }]);
@@ -277,6 +291,30 @@ describe('the IMAP client', () => {
     }
     assert.equal(parseInternalDate('02-Nov-2026 10:15:00 +0530').toISOString(), '2026-11-02T04:45:00.000Z');
     await assert.rejects(new ImapClient({ host: '' }).connect(), /no IMAP host/);
+  });
+
+  test('finds the Spam folder by its mark, whatever its name, and by the usual names on a server without marks', async () => {
+    const cases = [
+      ['Gmail', ['* LIST (\\HasChildren \\Noselect) "/" "[Gmail]"', '* LIST (\\HasNoChildren \\Junk) "/" "[Gmail]/Spam"'], '[Gmail]/Spam'],
+      ['Gmail in Hindi', ['* LIST (\\HasNoChildren \\Junk) "/" "[Gmail]/&CTgJTQkqCUgJLg-"'], '[Gmail]/&CTgJTQkqCUgJLg-'],
+      ['the mark wins over a name', ['* LIST () "/" Spam', '* LIST (\\Junk) "/" "Held back"'], 'Held back'],
+      ['no marks, folders under INBOX', ['* LIST () "." INBOX.Drafts', '* LIST () "." INBOX.Junk'], 'INBOX.Junk'],
+      ['no marks, no hierarchy', ['* LIST () NIL "Junk E-mail"'], 'Junk E-mail'],
+      ['a name sent as a literal', ['* LIST () "/" {4}\r\nSpam'], 'Spam'],
+      ['quotes and backslashes in a name', ['* LIST (\\Junk) "\\\\" "Mail\\\\my \\"junk\\""'], 'Mail\\my "junk"'],
+      ['a mark on a folder that cannot be opened', ['* LIST (\\Junk \\NonExistent) "/" "Old"', '* LIST () "/" "Spam reports"'], null],
+    ];
+    for (const [name, list, want] of cases) {
+      const { srv, port } = await fakeImap([], { list: ['* LIST (\\HasNoChildren) "/" "INBOX"', ...list] });
+      const c = new ImapClient({ host: '127.0.0.1', port, user: 'u', pass: 'p', insecurePlain: true, timeoutMs: 3000 });
+      try {
+        await c.connect();
+        assert.equal(await c.findSpam(), want, name);
+        await c.logout();
+      } finally {
+        srv.close();
+      }
+    }
   });
 });
 
@@ -422,6 +460,7 @@ describe('what the engine does with each email', () => {
     const sent = await sendFirst(o);
     const seen = [];
     const fake = async (box, args) => {
+      if (args.folder === SPAM) return { missing: true };
       seen.push({ id: box.id, ...args });
       return { uidvalidity: 7, messages: args.afterUid ? [] : [{ uid: 5, internalDate: clock(), raw: Buffer.from(mail({ inReplyTo: sent.send.message_id, body: 'What are your fees?' })) }] };
     };
@@ -449,6 +488,7 @@ describe('what the engine does with each email', () => {
     const put = (uid, raw) => box.messages.push({ uid, internalDate: clock(), raw: Buffer.from(raw) });
     const seen = [];
     const fake = async (_b, args) => {
+      if (args.folder === SPAM) return { missing: true };
       seen.push(args);
       const same = args.uidvalidity === box.validity;
       const fresh = box.messages.filter((m) => (same && args.afterUid ? m.uid > args.afterUid : true));
@@ -487,6 +527,117 @@ describe('what the engine does with each email', () => {
     await readMailboxes(deps, { readNewFn: fake, log: quiet });
     assert.deepEqual([seen.at(-1).uidvalidity, seen.at(-1).afterUid], [8, 113]);
     assert.ok(await db.collection('inbound').findOne({ uid: 120, uidvalidity: 8, kind: 'reply' }), 'the new email is read');
+  });
+});
+
+describe('replies in the Spam folder', () => {
+  const setImap = (o, port) => { o.imap = { 'mailbox-1': { id: 'mailbox-1', host: '127.0.0.1', port, user: 'u', pass: 'p', configured: true, insecurePlain: true, timeoutMs: 3000 } }; };
+  const inSpam = (o, raw, uid) => processInbound(o, { mailbox: 'mailbox-1', folder: 'spam', uid, uidvalidity: 3, internalDate: clock(), raw });
+  const inInbox = (o, raw, uid) => processInbound(o, { mailbox: 'mailbox-1', uid, uidvalidity: 7, internalDate: clock(), raw });
+
+  test('a founder\'s reply there is read and waits for a person; other spam leaves nothing behind; each folder keeps its own place', async () => {
+    const { o } = setup();
+    const sent = await sendFirst(o);
+    const inbox = [{ uid: 5, raw: mail({ from: 'News <a@news.in>', subject: 'Weekly news', id: '<n1@news.in>' }) }];
+    const spam = { name: '[Gmail]/Spam', uidvalidity: 3, messages: [
+      { uid: 901, raw: mail({ from: 'Prize <win@lottery.example>', subject: 'You won a lottery', id: '<l1@lottery.example>', body: 'Send your bank details' }) },
+      { uid: 902, raw: mail({ inReplyTo: sent.send.message_id, body: 'Yes we are interested, please call me tomorrow.' }) },
+      { uid: 903, raw: dsn({ recipient: 'info@vezras.in', original: '<not-ours@evil.example>' }) },
+    ] };
+    const { srv, port, commands } = await fakeImap(inbox, { spam });
+    setImap(o, port);
+    try {
+      const r = (await readMailboxes(o, { log: quiet }))['mailbox-1'];
+      assert.deepEqual([r.read, r.other, r.reply], [1, 1, 0]);
+      assert.deepEqual([r.spam.read, r.spam.reply, r.spam.needs_person, r.spam.other, r.spam.bounce], [3, 1, 1, 2, 0]);
+      const doc = await db.collection('inbound').findOne({ uid: 902 });
+      assert.deepEqual([doc.idem_key, doc.folder, doc.label, doc.status, doc.matched.how], ['in:mailbox-1/spam:3:902', 'spam', 'interested', 'needs_person', 'in_reply_to']);
+      assert.equal((await db.collection('leads').findOne({ company_id: CID })).stage, 'engaged');
+      assert.equal(await o.suppression.isSuppressed({ email: 'info@vezras.in' }), false, 'a forged delivery report suppresses nobody');
+      const seen = await db.collection('inbound').findOne({ uid: 901 });
+      assert.doesNotMatch(JSON.stringify(seen), /lottery|bank/, 'nothing of an unrelated email is kept');
+      assert.ok(seen.expires_at < new Date(clock().getTime() + 61 * 86_400_000));
+
+      // the inbox's next email has a lower UID than those in Spam: it is still read, and nothing is read twice
+      inbox.push({ uid: 6, raw: mail({ from: 'News <a@news.in>', subject: 'More news', id: '<n2@news.in>' }) });
+      const r2 = (await readMailboxes(o, { log: quiet }))['mailbox-1'];
+      assert.deepEqual([r2.read, r2.spam.read], [1, 0]);
+      assert.ok(commands.includes('UID SEARCH UID 6:*') && commands.includes('UID SEARCH UID 904:*'));
+      assert.equal(commands.filter((c) => c.startsWith('UID FETCH')).length, 5);
+      assert.ok(commands.every((c) => /^(LOGIN|LIST|EXAMINE|UID SEARCH|UID FETCH|LOGOUT)\b/.test(c)), 'read-only in both folders');
+    } finally {
+      srv.close();
+    }
+    const q = await inboxQueue(db);
+    assert.deepEqual([q.waiting.length, q.waiting[0].in_spam, q.other.map((m) => m.subject).sort(), q.counts.ignored], [1, true, ['More news', 'Weekly news'], 2], 'unrelated spam is not listed or counted');
+    assert.match(String(inboxPage(q, { user: REVIEWER })), /Found in the Spam folder\./);
+    assert.match(String(inboxItemPage(await inboxDetail(db, q.waiting[0].id, { user: REVIEWER, clock }), { user: REVIEWER })), /had put this in the Spam folder of mailbox-1/);
+  });
+
+  test('an opt-out there is honoured, and an email moved between the folders is acted on once, whichever was read first', async () => {
+    const { o } = setup();
+    const sent = await sendFirst(o);
+    const stop = mail({ inReplyTo: sent.send.message_id, id: '<stop@vezras.in>', body: 'Please unsubscribe me.' });
+    assert.deepEqual([(await inSpam(o, stop, 11)).label, await o.suppression.isSuppressed({ email: 'info@vezras.in' })], ['unsubscribe', true]);
+    assert.deepEqual((await inInbox(o, stop, 61)).actions, ['same email as in:mailbox-1/spam:3:11'], 'a person pressed "Not spam"');
+    const ask = mail({ inReplyTo: sent.send.message_id, id: '<ask@vezras.in>', body: 'What are your fees?' });
+    assert.equal((await inInbox(o, ask, 62)).status, 'needs_person');
+    assert.deepEqual((await inSpam(o, ask, 12)).actions, ['same email as in:mailbox-1:7:62']);
+    assert.equal(await db.collection('activities').countDocuments({ type: 'replied' }), 1);
+    // answers that do not name our email: from the address we wrote to, or a bare opt-out from another
+    assert.deepEqual([(await inSpam(o, mail({ id: '<new@vezras.in>', subject: 'GST', body: 'Can you help with GST?' }), 13)).kind], ['reply']);
+    assert.equal((await inSpam(o, mail({ from: 'x@other.example', id: '<u@other.example>', subject: 'unsubscribe', body: '' }), 14)).status, 'needs_person');
+    assert.equal(await o.suppression.isSuppressed({ email: 'x@other.example' }), true);
+  });
+
+  test('one left half-way in Spam and then moved by a person is finished from the inbox, with nothing left to check', async () => {
+    const { o } = setup({ MAILBOX_1_IMAP_PASSWORD: 'imap-1' });
+    const sent = await sendFirst(o);
+    let blips = 1;
+    const deps = { ...o, suppression: { add: async (...a) => { if (blips > 0) { blips -= 1; throw new Error('db blip'); } return o.suppression.add(...a); } } };
+    const raw = Buffer.from(mail({ inReplyTo: sent.send.message_id, id: '<half@vezras.in>', body: 'Please unsubscribe me.' }));
+    let moved = false;
+    const fake = async (_b, args) => {
+      const spam = args.folder === SPAM;
+      const here = spam !== moved && !args.afterUid ? [{ uid: spam ? 9 : 70, internalDate: clock(), raw }] : [];
+      return { uidvalidity: spam ? 3 : 7, messages: here, gone: spam && moved ? args.retryUids : [] };
+    };
+    assert.equal((await readMailboxes(deps, { readNewFn: fake, log: quiet }))['mailbox-1'].spam.failed, 1);
+    moved = true;
+    await readMailboxes(deps, { readNewFn: fake, log: quiet });
+    assert.equal(await o.suppression.isSuppressed({ email: 'info@vezras.in' }), true);
+    const [first, second] = await db.collection('inbound').find({ header_message_id: '<half@vezras.in>' }).sort({ uid: 1 }).toArray();
+    assert.deepEqual([first.status, first.actions, second.status], ['ignored', ['same email as in:mailbox-1:7:70'], 'done']);
+  });
+
+  test('trouble with the Spam folder never holds up the inbox, and is reported; the setting names or skips it', async () => {
+    const { cfg, o } = setup({ MAILBOX_1_IMAP_PASSWORD: 'imap-1' });
+    const sent = await sendFirst(o);
+    const asked = [];
+    let spam = async () => { throw new Error('the server is busy'); };
+    const fake = async (_b, args) => {
+      asked.push(args.folder);
+      if (args.folder !== 'INBOX') return spam();
+      return { uidvalidity: 7, messages: args.afterUid ? [] : [{ uid: 5, internalDate: clock(), raw: Buffer.from(mail({ inReplyTo: sent.send.message_id, body: 'What are your fees?' })) }] };
+    };
+    const read = async (inbound = {}) => (await readMailboxes({ ...o, cfg: { ...o.cfg, inbound: { ...o.cfg.inbound, ...inbound } } }, { readNewFn: fake, log: quiet }))['mailbox-1'];
+    const alerts = async () => (await runMonitor(db, { caps: cfg.caps, cfg: cfg.monitor, secret: TEST_SECRET, clock })).open.map((a) => a._id).filter((id) => /inbox/.test(id)).sort();
+    const r = await read();
+    assert.deepEqual([r.reply, r.error, r.spam.error], [1, undefined, 'the server is busy']);
+    const run = await db.collection('ingest_runs').findOne({ source: 'inbox' });
+    assert.deepEqual([run.status, run.notes], ['partial', ['mailbox-1, Spam folder: the server is busy']]);
+    assert.deepEqual(await alerts(), ['runs.partial.inbox']);
+
+    spam = async () => ({ missing: true });
+    assert.deepEqual((await read()).spam, { missing: true });
+    assert.deepEqual(await alerts(), ['inbox.no_spam_folder.mailbox-1'], 'a mailbox that hides its Spam folder is said, not passed over');
+
+    spam = async () => ({ uidvalidity: 3, messages: [] });
+    await read({ spam_folder: 'Quarantine' });
+    assert.deepEqual([asked.at(-1), await alerts()], ['Quarantine', []]);
+    asked.length = 0;
+    assert.equal((await read({ spam_folder: 'off' })).spam, undefined);
+    assert.deepEqual(asked, ['INBOX']);
   });
 });
 
