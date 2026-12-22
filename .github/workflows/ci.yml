@@ -1,4 +1,4 @@
-# Runs on every push and pull request: lint (ruff, ESLint, shell syntax), a dependency audit, and both
+# Runs on every push and pull request: lint (ruff, ESLint, ShellCheck, the API description), a dependency audit, and both
 # test suites. The tests start their own throwaway mongod (a single-node replica set, and a second one
 # with access control for the role checks), so the jobs only need the mongod binary on PATH; no real
 # network calls are made by any test. A failing run lists the failing tests in the run's summary and
@@ -23,6 +23,8 @@ env:
   MONGODB_VERSION: "8.0.4"
   RUFF_VERSION: "0.17.8"
   PIP_AUDIT_VERSION: "2.10.1"
+  SHELLCHECK_PY_VERSION: "0.12.0.1"
+  REDOCLY_VERSION: "2.98.0"
 
 jobs:
   lint:
@@ -43,8 +45,10 @@ jobs:
       - name: ESLint (services)
         working-directory: services
         run: npm run lint            # the version is pinned in package.json
-      - name: shell scripts parse
-        run: for f in ops/deploy/*.sh .github/workflows/*.sh; do bash -n "$f" || exit 1; done
+      - name: ShellCheck (deployment and CI scripts)
+        run: pipx run --spec "shellcheck-py==${SHELLCHECK_PY_VERSION}" shellcheck -x ops/deploy/*.sh .github/workflows/*.sh
+      - name: OpenAPI (the platform contract)
+        run: npx --yes "@redocly/cli@${REDOCLY_VERSION}" lint --format=stylish docs/platform-openapi.yaml
 
   audit:
     name: dependency audit

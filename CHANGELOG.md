@@ -1,0 +1,44 @@
+# Changelog
+
+What changed for the people who use or run the engine. The commits have the detail.
+
+## 22 December 2026
+
+A review of the whole codebase, start to end. The most important corrections:
+
+**Reaching people**
+- An email is neither lost nor sent twice when the worker stops half-way.
+- More ways of saying "stop" are understood, in replies and on calls, and none is lost to a database error.
+- Names the quality check wrongly refused are accepted; those companies could never have been emailed.
+- A reminder needs only the confirmed dates. Schemes are shown only when they are confirmed too.
+
+**The facts**
+- Producer companies and LLPs get the deadlines the law sets for them, and producer companies are not offered
+  schemes they cannot use.
+- A lead's stage is never moved back by the nightly run.
+- An address read from a website that proves to be another company's is removed.
+- Startups that left a portal are retired, carefully, and names written in Devanagari reach a reviewer.
+
+**Safety and privacy**
+- The Admin pages' forms work in real browsers. They had been refused there, which the tests did not show.
+- The crawler cannot be led to an internal address by a disguised link, and never waits without end.
+- `privacy erase-name` also covers directors in bought data, and says so when the login may not erase.
+
+**Running it**
+- `setup.sh` checks the database before it replaces any code. `ship.sh` sends the last commit, nothing else.
+- `/readyz` answers 503 while the database cannot be reached; `/healthz` says only that the process runs.
+- A night on which a vendor refuses our key is "partial", and shows as an alert.
+- `secrets:new` makes the engine's own production secrets.
+
+**After updating:** run `migrate` with the admin connection string (`setup.sh` asks for it).
+
+## 19 November 2026
+
+- The evals: an outside auditor's scorecard of the whole engine (`evals/`).
+- Funding news about companies in Uttar Pradesh, confirmed by a person before it is used.
+- Sign-in from the platform signs the request's body. A demonstration with fictional companies.
+
+## October to November 2026
+
+The first version, in four phases: the data side, the knowledge base and need engine, outreach and the
+company page, and voice, attribution and launch. Each has a report in `docs/`.

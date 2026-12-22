@@ -1,6 +1,6 @@
 # Lead engine evals: report
 
-Run 2026-12-22T07:08:18.716Z (IST 2026-12-22 12:38), 16.8 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
+Run 2026-12-22T07:16:44.782Z (IST 2026-12-22 12:46), 16.4 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
 
 ## Scorecard
 
@@ -161,7 +161,7 @@ Canary personal data (fixtures/canaries.json) planted in the company record, the
 
 | Run | Links | Wrong links | Precision | Recall | Same pairs linked or sent to review | Seconds |
 |---|---|---|---|---|---|---|
-| exact_and_splink | 16 | 0 | 100.0% | 47.1% | 34/34 | 1.2 |
+| exact_and_splink | 16 | 0 | 100.0% | 47.1% | 34/34 | 1.8 |
 | exact_only | 16 | 0 | 100.0% | 47.1% | 24/34 | 0 |
 
 **Every miss (exact_and_splink):**

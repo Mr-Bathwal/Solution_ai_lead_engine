@@ -2,7 +2,9 @@
 
 This engine finds every new company in Uttar Pradesh as it is registered. It works out what each one needs and when, and reaches out with something useful: a company's own deadlines and the schemes it may qualify for, with consent and the law built in from the first line of code.
 
-- **Design:** `design/SolutionAI_Lead_Engine_Architecture_v1.1.pdf`
+- **How it fits together:** `docs/ARCHITECTURE.md`, one page. **Working on it:** `CONTRIBUTING.md`. **What changed:** `CHANGELOG.md`.
+- **What is left before the first real email:** `docs/LAUNCH_ORDER.md`.
+- **Design:** `design/SolutionAI_Lead_Engine_Architecture_v1.1.pdf` (internal, not in this repository)
 - **Build:** one month, 26 October – 25 November 2026, in four weekly phases.
 
 | Phase | Dates | Status |

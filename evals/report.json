@@ -1,8 +1,8 @@
 {
  "meta": {
-  "at": "2026-12-22T07:08:18.716Z",
-  "ist": "2026-12-22 12:38",
-  "seconds": 16.8,
+  "at": "2026-12-22T07:16:44.782Z",
+  "ist": "2026-12-22 12:46",
+  "seconds": 16.4,
   "harnessErrors": [],
   "blocked": []
  },
@@ -1003,7 +1003,7 @@
      ]
     }
    ],
-   "seconds": 0.2
+   "seconds": 0.1
   },
   "qc": {
    "builtIn": {
@@ -1330,11 +1330,11 @@
     },
     "missed": {}
    },
-   "seconds": 2.6
+   "seconds": 2.5
   },
   "database": {
    "ok": true,
-   "seconds": 3
+   "seconds": 2.9
   },
   "gate": {
    "cases": 39,
@@ -1906,7 +1906,7 @@
     }
    ],
    "disagreements": [],
-   "seconds": 5.4
+   "seconds": 4.1
   },
   "privacy": {
    "paths": [
@@ -2041,7 +2041,7 @@
    "cfg_used": {
     "llm": true
    },
-   "seconds": 0.6
+   "seconds": 0.5
   },
   "docs": {
    "items": 253,
@@ -2086,7 +2086,7 @@
     "quoted": [],
     "mismatches": []
    },
-   "seconds": 2.3
+   "seconds": 2.7
   },
   "matching": {
    "matching": {
@@ -2257,7 +2257,7 @@
         "name_agreement": "same"
        }
       ],
-      "seconds": 1.2,
+      "seconds": 1.8,
       "pairs_scored": 20
      },
      "exact_only": {
@@ -3081,7 +3081,7 @@
     ],
     "leaked": []
    },
-   "seconds": 2.1,
+   "seconds": 2.8,
    "network_blocked": []
   }
  }

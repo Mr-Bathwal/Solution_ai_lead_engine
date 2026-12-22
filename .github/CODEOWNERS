@@ -1,0 +1,3 @@
+# Who is asked to review a pull request. The rules, the gate and the consent code decide what reaches a
+# founder: a change there needs a second reader even when it is small.
+* @Mr-Bathwal
