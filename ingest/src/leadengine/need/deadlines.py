@@ -5,17 +5,23 @@ penalty and a source. This module only does the date arithmetic. It never says a
 we cannot see what a company has filed, so a past date is shown as "was due by", for the founder to
 check.
 
-Three refinements on top of the plain arithmetic, all driven by the rules file:
+Four refinements on top of the plain arithmetic, all driven by the rules file:
   - a rule with a condition (DPT-3, or INC-20A for a Section 8 company without a share capital) keeps
     its date but has the status "conditional": it is never counted as a firm deadline and never
     becomes the next deadline a reminder is about;
   - by_tax_year swaps the law, penalty and source for a first tax year that the Income-tax Act 1961
     still governs (one ending on or before 31 March 2026);
   - overrides apply an extension announced by the CBDT or the MCA to the years it covers, with its
-    source, so a calendar is not left showing the statutory date after it has been extended.
+    source, so a calendar is not left showing the statutory date after it has been extended;
+  - conditional_if_registered_in lists the months of registration for which a date is not settled (an
+    LLP registered from October to March may end its first year a year later): conditional for those.
+
+A producer company carries a private company's CIN but follows Part XXIA of the Act, so the rules know
+it by its name, as the type "PRODUCER" (see rule_type).
 """
 import calendar
 import json
+import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -24,6 +30,13 @@ from ..config import ROOT
 
 RULES_PATH = ROOT / "config" / "rules" / "deadlines.json"
 FIRM = ("due_soon", "upcoming", "was_due")      # statuses of deadlines that apply for certain
+_PRODUCER = re.compile(r"\bproducers?\s+(company|co)\b", re.IGNORECASE)
+
+
+def rule_type(type_code: str | None, name: str | None) -> str | None:
+    """The company type the rules go by: the CIN's, except for a producer company. The Act makes it end
+    its name in "Producer Company Limited" and the registry gives it a private company's type code."""
+    return "PRODUCER" if type_code == "PTC" and _PRODUCER.search(name or "") else type_code
 
 
 def load_rules(path: Path = RULES_PATH) -> dict:
@@ -98,6 +111,7 @@ def calendar_for(kind: str, type_code: str | None, incorporated: date, as_of: da
         if not applies(r, kind, type_code):
             continue
         condition = r.get("condition") or (r.get("conditional_for") or {}).get(type_code)
+        unsettled = kind == "llp" and incorporated.month in r.get("conditional_if_registered_in", [])
         notes = [condition, r.get("advisory"), r.get("note"), (r.get("notes_by_type") or {}).get(type_code)]
         if kind == "llp" and incorporated.month in (10, 11, 12):
             notes.append(r.get("notes_if_late_registration"))
@@ -125,7 +139,7 @@ def calendar_for(kind: str, type_code: str | None, incorporated: date, as_of: da
             status, days_left = ("advisory" if r.get("advisory") else "conditional"), None
         else:
             days_left = (due - as_of).days
-            status = ("conditional" if condition else
+            status = ("conditional" if condition or unsettled else
                       "was_due" if days_left < 0 else "due_soon" if days_left <= soon_days else "upcoming")
         note = " ".join(n for n in notes if n) or None
         out.append(Deadline(r["id"], r["title"], form, due, status, days_left, law, penalty, r.get("service", ""),

@@ -34,6 +34,9 @@ describe('normalisation', () => {
     assert.equal(normalizeDomain('ACME.co.in.'), 'acme.co.in');
     assert.equal(normalizeDomain('hello@acme.in'), 'acme.in');
     assert.equal(normalizeDomain('localhost'), null);
+    assert.equal(normalizeDomain('https://medium.com/@acme.in'), 'medium.com', 'a handle in the path is not the host');
+    assert.equal(normalizeDomain('https://user:secret@acme.in/x'), 'acme.in');
+    assert.equal(normalizeDomain('http://127.0.0.1:8790\\@acme.in/x'), null, 'what opens this connects to 127.0.0.1');
   });
   test('email in the forms it arrives in: mail headers, scraped pages, IDNs', () => {
     for (const s of ['"Founder" <Founder@Acme.in>', 'Founder <founder@acme.in>', 'founder@acme.in.', 'FOUNDER@ACME.IN;', 'founder@acme.in​', '<founder@acme.in>']) {

@@ -86,7 +86,8 @@ def load_inbox(db, *, sink, rawstore, inbox: Path, log=print, now=None) -> dict:
         digest = sha256_file(path)
         before = db.ingest_runs.find_one({"source": SOURCE, "status": {"$in": ["ok", "partial"]}, "params.sha256": digest},
                                          sort=[("started_at", -1)])
-        if before:
+        # a file whose dates could not all be read is loaded again when it is uploaded again: that is how it is repaired
+        if before and not (before.get("stats") or {}).get("dates_unread"):
             moved = _move(path, inbox / "loaded" / "duplicates")
             log(f"mca inbox: {path.name} was already loaded by {before['_id']}; moved to {moved.relative_to(inbox)}")
             out["duplicates"].append({"file": path.name, "sha256": digest, "run": before["_id"]})

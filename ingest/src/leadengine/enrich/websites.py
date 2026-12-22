@@ -29,12 +29,15 @@ from urllib.parse import urljoin, urlsplit
 import requests
 from bs4 import BeautifulSoup
 
+from ..net.fetcher import BudgetExhausted, Disallowed, Unreachable
+from ..net.urls import canonical_url
 from ..privacy import EMAIL_RX, is_role_address
 from ..web import company_domain, shared_host
 from . import cache
 from .caps import Meter
 
 PROVIDER = "web"
+MAX_SEARCH_FAILURES = 5      # in a row: the provider is down, and each try would cost a unit of the cap
 RETRY_DAYS = (7, 30, 90)
 CONTACT_DAYS = 30
 LIVE_MONTHS = 4          # the last retry (day 90) falls at most three calendar months after the shortlist
@@ -163,9 +166,12 @@ def contacts_in(html: str, page_url: str, domain: str) -> dict:
     form = any(f.find("textarea") or f.find("input", attrs={"type": "email"}) for f in soup.find_all("form"))
     links = []
     for a in soup.find_all("a", href=True):
-        u = urljoin(page_url, a["href"].strip())
+        try:
+            u = canonical_url(urljoin(page_url, a["href"].strip()))       # the host the fetcher would connect to
+        except ValueError:
+            continue
         p = urlsplit(u)
-        if p.scheme in ("http", "https") and company_domain(u) == domain and any(w in (p.path + " " + a.get_text(" ")).lower() for w in CONTACT_WORDS):
+        if p.scheme in ("http", "https") and company_domain(p.hostname) == domain and any(w in (p.path + " " + a.get_text(" ")).lower() for w in CONTACT_WORDS):
             links.append(u.split("#")[0])
     return {"emails": own, "form": form, "links": list(dict.fromkeys(links))[:3]}
 
@@ -184,6 +190,8 @@ class Websites:
         self.db, self.raw, self.fetcher, self.search, self.log, self.clock = db, rawstore, fetcher, search, log, clock
         self.meter = Meter(db, "web.search", int(caps.get("monthly", {}).get("web_searches", 1000)), "monthly", clock=clock)
         self.stats = Counter()
+        self.failures = 0           # searches that failed in a row
+        self.passing = False        # see _fetch
 
     def _shortlisted(self, month: str) -> list[str]:
         """Companies shortlisted this month or in the last LIVE_MONTHS, still eligible and not in the
@@ -240,10 +248,16 @@ class Websites:
                 if not self.meter.take():
                     self.stats["search_stopped_cap"] += 1
                     break
-                self._search_one(c)
+                if not self._search_one(c):
+                    break
         self._drop_shared_addresses()
         for c in self.contact_targets(month)[:limit]:
-            self._contacts_one(c)
+            try:
+                self._contacts_one(c)
+            except BudgetExhausted as exc:       # the rest are read tomorrow
+                self.stats["contacts_stopped_budget"] += 1
+                self.log(f"websites: reading sites stopped: {exc}")
+                break
         return dict(self.stats)
 
     def _drop_shared_addresses(self):
@@ -263,19 +277,29 @@ class Websites:
             self.stats["shared_addresses_dropped"] += 1
 
     def _fetch(self, url: str):
+        """The page, or None. `self.passing` says whether a None may be different tomorrow (no network, a
+        server error) or is the site's answer (robots.txt says no, there is no such page)."""
+        self.passing = False
         try:
             r = self.fetcher.get(url)
-        except Exception as exc:                 # robots says no, budget, network: no guess is made
+        except BudgetExhausted:
+            raise
+        except Exception as exc:                 # robots says no, or the network failed: no guess is made
             self.stats["pages_not_fetched"] += 1
+            self.passing = isinstance(exc, Unreachable) or not isinstance(exc, Disallowed)
             self.log(f"websites: {url}: {type(exc).__name__}")
             return None
         if not r.ok:
             self.stats["pages_not_ok"] += 1
+            self.passing = r.status == 429 or r.status >= 500
             return None
         self.stats["pages_fetched"] += 1
         return r
 
-    def _search_one(self, c: dict):
+    def _search_one(self, c: dict) -> bool:
+        """Searches for one company's site. False means stop searching for tonight: the provider refused the
+        key, its quota is used up, or it has failed several times in a row. Every search costs a unit of the
+        month's cap, so going on would spend the month on refusals."""
         now = self.clock()
         name = c["name"]
         district = ((c.get("attrs") or {}).get("registered_district") or (c.get("attrs") or {}).get("district") or {}).get("value") or ""
@@ -284,15 +308,31 @@ class Websites:
         try:
             results = self.search.search(q)
         except Exception as exc:
+            # never the exception's text: Google's key travels in the URL, and the text quotes the URL
+            status = getattr(getattr(exc, "response", None), "status_code", None)
             self.stats["search_failed"] += 1
-            self.log(f"websites: search failed: {type(exc).__name__}: {exc}")
-            return
+            self.failures += 1
+            self.log(f"websites: search failed: {type(exc).__name__}{f' ({status})' if status else ''}")
+            if status in (401, 403):
+                self.stats["search_refused"] += 1
+            elif status == 429:
+                self.stats["search_stopped_quota"] += 1
+            elif self.failures >= MAX_SEARCH_FAILURES:
+                self.stats["search_unavailable"] += 1
+            else:
+                return True
+            return False
+        self.failures = 0
         self.stats["searched"] += 1
         for rank, res in enumerate(results, 1):
             domain = company_domain(res.get("url"))
             if not domain or excluded(domain) or not domain_fits(domain, name):
                 continue
-            page = self._fetch(f"https://{domain}/")
+            try:
+                page = self._fetch(f"https://{domain}/")
+            except BudgetExhausted:              # the search is not recorded, so it is made again tomorrow
+                self.stats["search_stopped_budget"] += 1
+                return False
             if page is None or not page_names_company(page.text, name, c["_id"]):
                 continue
             ref = self.raw.put(page.content, source="company_website", url=f"https://{domain}/", content_type="text/html").key if self.raw else None
@@ -303,10 +343,11 @@ class Websites:
                 "ids.domain": domain, "updated_at": now}})
             cache.put(self.db, PROVIDER, "website", c["_id"], status="found", result={"attempts": attempts, "domain": domain}, kind="company", now=now)
             self.stats["websites_found"] += 1
-            return
+            return True
         # kept past the last retry (day 90), so the schedule is never restarted by an expired record
         cache.put(self.db, PROVIDER, "website", c["_id"], status="not_found", result={"attempts": attempts}, kind="company", now=now, ttl_days=120)
         self.stats["websites_not_found"] += 1
+        return True
 
     def _contacts_one(self, c: dict):
         now = self.clock()
@@ -318,6 +359,12 @@ class Websites:
                 continue
             seen.add(url)
             r = self._fetch(url)
+            if r is None and len(seen) == 1 and self.passing:
+                # the home page could not be read tonight: nothing is known about the site, so it is asked again
+                # tomorrow (a little under a day: the next nightly may start a few minutes earlier)
+                cache.put(self.db, PROVIDER, "contacts", c["_id"], status="error", result=None, kind="contact", now=now, ttl_days=0.8)
+                self.stats["sites_not_reached"] += 1
+                return
             if r is None:
                 continue
             found = contacts_in(r.text, url, domain)

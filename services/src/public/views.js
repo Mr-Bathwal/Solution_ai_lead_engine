@@ -52,11 +52,11 @@ ${view.deadlines.length ? html`<ul class="dates">${view.deadlines.map((d) => htm
 <p class="small muted">${t.dates_note}</p>`
     : html`<p class="muted">${t.no_dates}</p>`}
 </section>
-<section class="card" aria-labelledby="schemes"><h2 id="schemes">${t.schemes_title(c.name)}</h2>
+${view.schemes_confirmed === false ? '' : html`<section class="card" aria-labelledby="schemes"><h2 id="schemes">${t.schemes_title(c.name)}</h2>
 ${view.schemes.length ? view.schemes.map((s) => html`<div class="scheme"><p><strong>${s.name}</strong> <span class="tag ${VERDICT_CLASS[s.verdict] ?? ''}">${t.verdict[s.verdict] ?? s.verdict}</span></p>
 ${s.benefit ? html`<p class="small">${s.benefit}</p>` : ''}${s.missing?.length ? html`<p class="small muted">${t.to_check(s.missing.join(', '))}</p>` : ''}<p class="small">${link(s.source_url, t.source)}</p></div>`)
     : html`<p class="muted">${t.no_schemes}</p>`}
-</section>`
+</section>`}`
     : html`<section class="card"><p class="notice">${t.being_checked(c.name)}</p></section>`}
 <section class="card"><h2>${t.yours}</h2>
 <p>${t.claim_pitch(org.name, c.name)}</p>

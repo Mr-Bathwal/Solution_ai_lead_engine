@@ -1,9 +1,9 @@
 # Launch order: one item at a time (22 December 2026)
 
-The code for this phase is finished and tested: 650 tests pass (297 Node, 353 Python), the evals find
-nothing above Low, and `npm audit` reports no known vulnerabilities. What stands between the engine
-and its first real email is outside the code: seven preflight checks fail, and each one names a
-person, a key or a document.
+The code for this phase is finished and tested: both test suites pass, the evals find nothing above
+Low, and the dependency audits report no known vulnerabilities. What stands between the engine and
+its first real email is outside the code: each preflight check that still fails names a person, a key
+or a document.
 
 Take the items in order. Each says who does it, why it is where it is, how to do it, and the command
 or preflight line that shows it is done. Run `node src/cli.js preflight` (in `services/`) after each
@@ -85,10 +85,9 @@ If the mailboxes start warming on 23 December, the earliest day for real emails 
 ### 7. Server access, and ship the engine
 - **Who:** Gourav, with server access from Murari's team. **Time:** 2 hours. **Cost:** the
   existing server.
-- **How:** `ops/deploy/README.md`, then `ops/deploy/ship.sh`. While there, install shellcheck
-  (`apt install shellcheck`) and run it on `ops/deploy/*.sh`. It was not available on the laptop;
-  there, the scripts pass `bash -n` and were read through by hand (quoting, `set -euo pipefail`,
-  what is copied and what is kept), with nothing found.
+- **How:** follow `ops/deploy/README.md`, which uses `ops/deploy/ship.sh`. Have the database's admin
+  connection string at hand: the set-up asks for it once, to create the collections. The scripts pass
+  ShellCheck, but no real server has run them yet, so allow time for a surprise.
 - **Done when:** `node src/cli.js preflight --live` on the server lists only outside items.
 
 ### 8. Production secrets, once

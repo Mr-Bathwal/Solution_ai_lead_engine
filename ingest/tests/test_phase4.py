@@ -87,8 +87,8 @@ def test_retention_deletes_old_bought_data_only_for_companies_never_contacted(db
     key = _keep_raw(raw, found, "search", "company 2|pvt")
     cache.put(db, "infyner", "search", "company 2|pvt", status="found", result={"fields": {}, "items": found.items, "error": None},
               raw_ref={"key": key}, now=now)
-    assert erase_vendor_raw(raw, "U62099UP2026PTC300002", db) == 2, "erase-raw after an erasure request: the profile and the search"
-    assert list(raw.keys_under("vendor_infyner/")) == []
+    assert erase_vendor_raw(raw, ["U62099UP2026PTC300002"], db) == 2, "erase-raw after an erasure request: the profile and the search"
+    assert list(raw.keys_under("vendor_infyner/")) == list(raw.keys_under("vendor_infyner_search/")) == []
     assert db.enrichment_cache.find_one({"op": "search"})["raw_ref"] is None
 
 

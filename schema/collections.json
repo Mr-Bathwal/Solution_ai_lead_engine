@@ -650,9 +650,17 @@
                 "rules_version": {
                   "bsonType": "string"
                 },
+                "deadlines_confirmed": {
+                  "bsonType": "bool",
+                  "description": "A CA has signed off the deadline rules."
+                },
+                "schemes_confirmed": {
+                  "bsonType": "bool",
+                  "description": "The platform's rules engine gave the verdicts, or a CA has signed off the scheme rules."
+                },
                 "rules_confirmed": {
                   "bsonType": "bool",
-                  "description": "False until a CA has signed off the rules; unconfirmed needs are never used in a message."
+                  "description": "Both of the above: false until a CA has signed off the rules. Unconfirmed needs are never used in a message."
                 },
                 "computed_at": {
                   "bsonType": "date"

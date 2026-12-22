@@ -9,6 +9,7 @@ set -euo pipefail
 PREFIX="${1:-/leadengine/prod}"
 REGION="${2:-ap-south-1}"
 OUT=/opt/ai-lead-engine/.env
+command -v aws >/dev/null || { echo "the AWS CLI is not installed: run ops/deploy/setup.sh --no-start first, it installs it"; exit 2; }
 TMP="$(mktemp)"
 trap 'rm -f "$TMP"' EXIT
 

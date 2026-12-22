@@ -1,5 +1,5 @@
 import readline from 'node:readline';
-import { displayName, istDate } from '../outreach/evidence.js';
+import { datesConfirmed, displayName, istDate } from '../outreach/evidence.js';
 import { escapeRegex } from '../admin/queries.js';
 
 /**
@@ -129,8 +129,8 @@ async function deadlineCalendar(db, args) {
     .map((d) => ({ title: d.title, form: d.form ?? null, due: d.due ?? null, status: d.status, law: d.law ?? null, source_url: d.source_url ?? null, note: d.note ?? null }));
   return {
     company_id: company._id, name: displayName(company), incorporated: a(company, 'incorporation_date'), rules_version: needs.rules_version ?? null,
-    rules_confirmed: needs.rules_confirmed === true,
-    caveat: needs.rules_confirmed === true ? 'Dates come from the incorporation date and the law; the engine cannot see what has already been filed.'
+    rules_confirmed: datesConfirmed(needs),
+    caveat: datesConfirmed(needs) ? 'Dates come from the incorporation date and the law; the engine cannot see what has already been filed.'
       : 'Not yet confirmed by a chartered accountant: do not tell a founder these dates as fact.',
     deadlines,
   };

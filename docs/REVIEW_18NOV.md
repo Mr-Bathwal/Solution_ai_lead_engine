@@ -176,7 +176,9 @@ its message says it protects.
 
 - **Auth and roles:** the order of checks in `identify`; service-token role caps; constant-time
   comparisons; the clock-skew check after the signature; CSRF on browser forms (session and platform);
-  `sameOrigin` with `Origin: null`; logout for platform users.
+  logout for platform users. (Corrected 22 December: this list also named `sameOrigin` with
+  `Origin: null`. It was not sound. Browsers send exactly that with the Admin pages' own forms, because
+  of their `no-referrer` policy, so sign-in was refused in a real browser. Fixed in `services/src/admin`.)
 - **MCA upload:** multipart parsing; file names (basename plus `safeName`, so no path traversal); the
   atomic `.part` → rename; the duplicate check. The Python inbox never overwrites and files failures
   with a reason. Nightly step status and the `data.mca_failed` alert are recorded.

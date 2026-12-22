@@ -120,7 +120,8 @@ def assess(c: dict, as_of: date, cfg: dict, deadline_rules: dict, scheme_rules: 
                            sector_label=_attr(c, "portal_sector", "") or "", industry=_attr(c, "portal_industry", "") or "",
                            website=_attr(c, "website", "") or "", incorporated_year=inc.year if inc else None,
                            section8=tc == "NPL")
-    cal = deadlines.calendar_for(c.get("kind", "company"), None if tc == "LLP" else tc, inc, as_of, deadline_rules) if inc else []
+    cal = deadlines.calendar_for(c.get("kind", "company"), None if tc == "LLP" else deadlines.rule_type(tc, c["name"]),
+                                 inc, as_of, deadline_rules) if inc else []
     near, passed = deadlines.timing(cal, cfg["deadline_window_days"], cfg.get("passed_deadline_window_days", 0))
     facts = schemes.Facts(kind=c.get("kind", "company"), type_code=tc, incorporated=inc, as_of=as_of,
                           # the portal's district, else the registered office's (from the MCA data vendor)
@@ -133,8 +134,9 @@ def assess(c: dict, as_of: date, cfg: dict, deadline_rules: dict, scheme_rules: 
         near_deadlines=near, startup_portal=bool(_attr(c, "startinup_listed") or _attr(c, "upsm_listed")),
         incubated=bool(facts.incubated), has_domain=bool((c.get("ids") or {}).get("domain")),
         passed_deadlines=passed), cfg)
-    confirmed = bool(deadline_rules.get("confirmed_by")) and (
-        verdict_source == "platform_rules_engine" or bool(scheme_rules.get("confirmed_by")))
+    # kept apart: a night on which the platform cannot give its verdicts must not withdraw the dates a CA confirmed
+    dates_ok = bool(deadline_rules.get("confirmed_by"))
+    schemes_ok = verdict_source == "platform_rules_engine" or bool(scheme_rules.get("confirmed_by"))
     nxt = deadlines.next_deadline(cal)
     return {
         "inc": inc, "reasons": eligibility(c, inc, as_of, cfg),
@@ -144,7 +146,8 @@ def assess(c: dict, as_of: date, cfg: dict, deadline_rules: dict, scheme_rules: 
         "needs": {"deadlines": [d.to_doc() for d in cal], "schemes": verdicts,
                   "next_deadline": nxt.to_doc() if nxt else None,
                   "rules_version": f"{deadline_rules['version']}+{verdicts[0]['rules_version'] if verdicts else ''}",
-                  "verdicts_by": verdict_source, "rules_confirmed": confirmed},
+                  "verdicts_by": verdict_source, "deadlines_confirmed": dates_ok, "schemes_confirmed": schemes_ok,
+                  "rules_confirmed": dates_ok and schemes_ok},
     }
 
 
@@ -198,7 +201,11 @@ def run(db, *, month: str, cohorts: list[str] | None = None, as_of: date | None 
             stats["rules_engine_fallback"] += 1
 
     # ---- the month's shortlist ---------------------------------------------------------------
-    pool = [cid for cid, p in plans.items() if not p["a"]["reasons"] and p["cohort"] in cohorts]
+    # A company already on an earlier month's list, or past it, is left out: listing it again would take a
+    # new company's place and move its results to another month.
+    pool = [cid for cid, p in plans.items() if not p["a"]["reasons"] and p["cohort"] in cohorts
+            and (p["prev"].get("shortlist") or {}).get("month") in (None, month)
+            and STAGES.index(p["prev"].get("stage", "discovered")) <= STAGES.index("shortlisted")]
     pool.sort(key=lambda cid: (-plans[cid]["a"]["score"]["fit"], tiebreak_u(cid, salt), cid))
     kept = {cid for cid, p in plans.items() if (p["prev"].get("shortlist") or {}).get("month") == month}
     taken = sum(1 for cid in kept if not plans[cid]["holdout"])
@@ -228,14 +235,16 @@ def run(db, *, month: str, cohorts: list[str] | None = None, as_of: date | None 
     stats["pool"] = len(pool)
 
     # ---- write ---------------------------------------------------------------------------------
-    ops = []
+    # The stage is written only for a new lead, and moved only from "discovered" to "shortlisted": a claim,
+    # a payment or a reply recorded while this ran must never be put back to the stage read at the start.
+    ops, promote = [], []
     for cid, p in plans.items():
         a, prev = p["a"], p["prev"]
         cur = prev.get("stage", "discovered")
         want = "shortlisted" if cid in ranks and not p["holdout"] and not a["reasons"] else "discovered"
         stage = max(cur, want, key=STAGES.index)
         sets = {
-            "stage": stage, "holdout": p["holdout"], "holdout_draw": p["draw"], "eligible": not a["reasons"],
+            "holdout": p["holdout"], "holdout_draw": p["draw"], "eligible": not a["reasons"],
             "eligibility_reasons": a["reasons"], "score": {**a["score"], "computed_at": now},
             "needs": {**a["needs"], "computed_at": now}, "next_action": _next_action(p, cid in ranks, stage),
             "updated_at": now,
@@ -248,8 +257,10 @@ def run(db, *, month: str, cohorts: list[str] | None = None, as_of: date | None 
         if not p["cohort"]:
             stats["skipped_no_cohort"] += 1
             continue
-        ops.append(UpdateOne({"company_id": cid}, {"$set": sets, "$setOnInsert": {"company_id": cid, "created_at": now}},
+        ops.append(UpdateOne({"company_id": cid}, {"$set": sets, "$setOnInsert": {"company_id": cid, "stage": want, "created_at": now}},
                              upsert=True))
+        if want == "shortlisted" and prev and cur == "discovered":
+            promote.append(UpdateOne({"company_id": cid, "stage": "discovered"}, {"$set": {"stage": want}}))
     stats["leads_written"] = len(ops)
     # A lead whose company record is gone (a portal LLP whose link the knowledge base dropped) is kept,
     # with its history, but can never be shortlisted or contacted again.
@@ -259,8 +270,9 @@ def run(db, *, month: str, cohorts: list[str] | None = None, as_of: date | None 
             "eligible": False, "eligibility_reasons": [NO_COMPANY], "updated_at": now,
             "next_action": {"type": "none", "why": NO_COMPANY}}}))
     stats["company_gone"] = sum(1 for cid in existing if cid not in plans)
-    for i in range(0, len(ops), 1000):
-        db.leads.bulk_write(ops[i:i + 1000], ordered=False)
+    for batch in (ops, promote):
+        for i in range(0, len(batch), 1000):
+            db.leads.bulk_write(batch[i:i + 1000], ordered=False)
     out = dict(stats) | {"month": month, "cohorts": cohorts, "as_of": as_of.isoformat(), "holdout_salt_id": salt_id}
     if waiting:
         out["cohorts_waiting_for_mca_file"] = waiting

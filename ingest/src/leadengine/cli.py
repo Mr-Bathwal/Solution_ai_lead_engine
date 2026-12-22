@@ -225,7 +225,11 @@ def main(argv=None):
             if not secret:
                 print("CONTACT_KEY_SECRET is not set: the erased name is kept only as a keyed hash, which needs it", file=sys.stderr)
                 return 2
-            _json(erase_name(db, open_rawstore(st.raw_store), a.name, secret=secret, apply=a.apply, actor=_operator()))
+            try:
+                _json(erase_name(db, open_rawstore(st.raw_store), a.name, secret=secret, apply=a.apply, actor=_operator()))
+            except PermissionError as exc:
+                print(exc, file=sys.stderr)
+                return 1
             return 0
         if a.cmd == "privacy" and a.action in ("retention", "erase-raw"):
             from .retention import erase_vendor_raw, run_retention
@@ -236,7 +240,7 @@ def main(argv=None):
                     return 2
                 print(json.dumps(run_retention(db, raw, months=a.months, apply=a.apply)))
                 return 0
-            out = {cin.upper(): erase_vendor_raw(raw, cin.upper(), db) for cin in a.cins}
+            out = {cin.upper(): erase_vendor_raw(raw, [cin.upper()], db) for cin in a.cins}
             db.audit_log.insert_one({"at": datetime.now(timezone.utc), "actor": _operator(), "role": "admin", "action": "erasure",
                                      "target": {"type": "company", "id": None}, "fields": ["raw_store.vendor"],
                                      "detail": {"companies": len(out), "raw_removed": sum(out.values())}})
@@ -516,10 +520,18 @@ def nightly(db, st, *, month: str, enrich: bool = True) -> int:
         step("kb", lambda: build(db, raw, log=print))
         if enrich:
             step("enrich", lambda: Waterfall(db, raw, st.caps, client=client_from_env(st.env)).run(month))
+            if (out.get("enrich") or {}).get("stopped_vendor_unavailable"):       # it stopped by itself, but a person must know why
+                steps["enrich"] = "failed"
+                notes.append(f"enrich: the data vendor refused us or is down; stopped at the {out['enrich'].get('stopped_at_step')} step")
             if (out.get("enrich") or {}).get("resolve_companies_created"):
                 step("kb_again", lambda: build(db, raw, log=print)["match"])
             step("websites", lambda: Websites(db, raw, st.caps, fetcher=make_fetcher(st, "websites"),
                                               search=search_client_from_env(st.env), log=print).run(month))
+            web = out.get("websites") or {}
+            if web.get("search_refused") or web.get("search_unavailable"):
+                steps["websites"] = "failed"
+                notes.append("websites: the search provider " + ("refused the key (WEB_SEARCH_KEY)" if web.get("search_refused") else "did not answer")
+                             + "; searching stopped for tonight")
         step("need", lambda: leads.run(db, month=month, shortlist_size=st.caps["shortlist_per_month"],
                                        holdout_pct=st.caps["holdout_pct"], client=PlatformRulesClient.from_env(st.env),
                                        env=st.env, require_mca_file=True))
@@ -537,8 +549,8 @@ def nightly(db, st, *, month: str, enrich: bool = True) -> int:
     if "warning" in (out.get("need") or {}):
         notes.append(out["need"]["warning"])
     db.ingest_runs.update_one({"_id": run_id}, {"$set": {
-        "status": status, "stats": {"steps": steps, **{f"enrich_{k}": v for k, v in (out.get("enrich") or {}).items()
-                                                       if isinstance(v, (int, float, bool, str))}},
+        "status": status, "stats": {"steps": steps, **{f"{name}_{k}": v for name in ("enrich", "websites")
+                                                       for k, v in (out.get(name) or {}).items() if isinstance(v, (int, float, bool, str))}},
         "notes": notes, "finished_at": datetime.now(timezone.utc)}})
     kb = out.get("kb") or {}
     _json({k: v for k, v in out.items() if k != "kb"} | {"kb": kb.get("match") if isinstance(kb, dict) else None,

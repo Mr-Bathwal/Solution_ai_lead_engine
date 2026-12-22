@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 
 from pymongo import UpdateOne
 
+from ..enrich import cache
 from ..web import company_domain
 from .entities import Startup
 
@@ -78,9 +79,10 @@ def apply_links(db, startups: dict[str, Startup], *, log=print) -> dict:
                                                           {"natural_key": 1})} - set(startups)
     shared = shared_portal_domains(startups, links)
     now = datetime.now(timezone.utc)
-    ops, stats = [], defaultdict(int)
+    ops, reread, stats = [], [], defaultdict(int)
     stats["shared_domains_refused"] = len(shared)
-    projection = {"sources": 1, "ids": 1, **{f"attrs.{a}.source": 1 for a in PORTAL_ATTRS}}
+    projection = {"sources": 1, "ids": 1, "attrs.website_email.ref.domain": 1, "attrs.website_email.erased_at": 1,
+                  "attrs.contact_form.value": 1, **{f"attrs.{a}.source": 1 for a in PORTAL_ATTRS}}
     for c in db.companies.find({"_id": {"$in": list(touched)}}, projection):
         keys = sorted(links.get(c["_id"], []))
         desired = {}
@@ -108,7 +110,18 @@ def apply_links(db, startups: dict[str, Startup], *, log=print) -> dict:
                 unset[f"attrs.{attr}"] = ""
         domain_owner = (current.get("domain") or {}).get("source")
         if domain_owner is None or domain_owner in PORTAL_SOURCES:
-            sets["ids.domain"] = desired["domain"][0] if "domain" in desired else None
+            domain = sets["ids.domain"] = desired["domain"][0] if "domain" in desired else None
+            # an address or a form read from a site that is no longer this company's belongs to someone else
+            mail = current.get("website_email") or {}
+            stale = []
+            if (mail.get("ref") or {}).get("domain") not in (None, domain) and not mail.get("erased_at"):
+                stale.append("website_email")
+            if "contact_form" in current and company_domain((current["contact_form"] or {}).get("value")) != domain:
+                stale.append("contact_form")
+            if stale:
+                unset |= {f"attrs.{k}": "" for k in stale}
+                reread.append(cache._id("web", "contacts", c["_id"]))
+                stats["site_contacts_dropped"] += 1
         portal_used = sorted({v[1] for v in desired.values()})
         sets["sources"] = sorted({s for s in c.get("sources", []) if s not in PORTAL_SOURCES} | set(portal_used))
         update = {"$set": sets}
@@ -120,5 +133,7 @@ def apply_links(db, startups: dict[str, Startup], *, log=print) -> dict:
             stats["companies_with_several_portal_entries"] += 1
     for i in range(0, len(ops), 1000):
         db.companies.bulk_write(ops[i:i + 1000], ordered=False)
+    if reread:                               # so the right site is read once it is known
+        db.enrichment_cache.delete_many({"_id": {"$in": reread}})
     log(f"apply: portal facts on {stats['companies_with_portal_facts']} companies")
     return dict(stats)

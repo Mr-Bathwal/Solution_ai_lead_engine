@@ -142,3 +142,28 @@ def test_loading_by_hand_checks_the_file_as_the_inbox_does(db, mongo_uri, tmp_pa
     err = capsys.readouterr().err
     assert "broken.xlsx: could not be read" in err and "missing.xlsx: no such file" in err
     assert db.ingest_runs.count_documents({"params.file": good.name}) == 2, "the good file after them is still loaded"
+
+
+def test_a_file_whose_dates_could_not_be_read_is_repaired_by_uploading_it_again(db, raw, tmp_path, monkeypatch):
+    """MCA changes its date format; the parser is taught the new one; the same file, uploaded again, fills in
+    the cohorts the first load had to leave blank."""
+    from leadengine.sources import mca
+
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    data = make_report([(*ROWS[0][:3], "30|09|2026", *ROWS[0][4:]), (*ROWS[1][:3], "29|09|2026", *ROWS[1][4:])])
+    ids = [ROWS[0][0], ROWS[1][0]]
+
+    def upload():
+        (inbox / "Incorporation-Report-20261005.xlsx").write_bytes(data)
+        return load_inbox(db, sink=MongoSink(db), rawstore=raw, inbox=inbox, log=_quiet)
+
+    upload()
+    assert [db.companies.find_one({"_id": i}).get("cohort") for i in ids] == [None, None]
+    known = mca.parse_date
+    monkeypatch.setattr(mca, "parse_date", lambda v: known(v.replace("|", "-") if isinstance(v, str) else v))
+    second = upload()
+    assert len(second["loaded"]) == 1 and not second["duplicates"]
+    assert [db.companies.find_one({"_id": i})["cohort"] for i in ids] == ["2026-09", "2026-09"]
+    third = upload()
+    assert len(third["duplicates"]) == 1 and not third["loaded"], "a file that was read whole is loaded once"

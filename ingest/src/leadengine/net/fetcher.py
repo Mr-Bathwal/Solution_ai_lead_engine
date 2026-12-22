@@ -1,6 +1,7 @@
 """The only way ingestion talks to the web.
 
 Every request:
+  - is written once in the form it will be sent in (urls.canonical_url), and checked in that form;
   - goes only to http(s) URLs on public addresses: the host is resolved on every hop and refused if
     it points at a loopback, private, link-local (cloud metadata) or other non-public address, so a
     portal page cannot redirect the crawler into our own network; hosts on the never-crawl list
@@ -14,7 +15,8 @@ Every request:
     Retry-After (seconds or an HTTP date);
   - counts against a per-run request budget (robots.txt fetches included), so a bug cannot turn into
     a flood;
-  - is read up to a size limit, so one huge file cannot exhaust the machine's memory.
+  - is read up to a size limit, so one huge file cannot exhaust the machine's memory, and within an
+    overall time limit, so a server that trickles its answer cannot hold the run up.
 No logins, no cookies carried between sites, no CAPTCHA handling.
 
 The address check resolves the name just before the request; it does not pin the connection to that
@@ -30,9 +32,9 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin, urlsplit
 
 import requests
-from requests.models import PreparedRequest
 
 from .robots import RobotsCache
+from .urls import canonical_url, within
 
 RETRY_STATUS = {429, 502, 503, 504}
 REDIRECT_STATUS = {301, 302, 303, 307, 308}
@@ -42,6 +44,11 @@ SCHEMES = {"http", "https"}
 
 class Disallowed(Exception):
     """robots.txt (or our own stricter reading of it), the never-crawl list or the address check says no."""
+
+
+class Unreachable(Disallowed):
+    """robots.txt could not be read just now (no answer, 429, 5xx), so the page was not asked for. Unlike a
+    plain refusal this may change by tomorrow."""
 
 
 class BudgetExhausted(Exception):
@@ -95,7 +102,7 @@ def _public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
 class PoliteFetcher:
     def __init__(self, user_agent: str, *, min_gap: float = 2.0, timeout: float = 40, retries: int = 2,
                  max_requests: int = 3000, robots_ttl: float = 24 * 3600, insecure_hosts: frozenset = frozenset(),
-                 blocked_hosts: frozenset = frozenset(), max_bytes: int = 25 * 1024 * 1024,
+                 blocked_hosts: frozenset = frozenset(), max_bytes: int = 25 * 1024 * 1024, max_seconds: float = 180,
                  session: requests.Session | None = None, allow_private: bool = False, resolver=socket.getaddrinfo,
                  clock=time.monotonic, sleep=time.sleep):
         self.user_agent = user_agent
@@ -104,6 +111,7 @@ class PoliteFetcher:
         self.retries = retries
         self.max_requests = max_requests
         self.max_bytes = max_bytes
+        self.max_seconds = max_seconds          # for one whole answer; `timeout` is for each wait
         self.insecure_hosts = frozenset(h.lower() for h in insecure_hosts)
         self.blocked_hosts = frozenset(h.lower().strip(".") for h in blocked_hosts)
         self.allow_private = allow_private      # only for tests against a local server
@@ -157,11 +165,8 @@ class PoliteFetcher:
         self._wait(netloc.lower(), self.min_gap)
 
     def _request(self, method: str, url: str, **kw) -> FetchResult:
-        params = kw.pop("params", None)
-        if params:      # put the query string into the URL, so robots.txt is checked against all of it
-            p = PreparedRequest()
-            p.prepare_url(url, params)
-            url = p.url
+        # the query string goes into the URL, so robots.txt is checked against all of it
+        url = self._canonical(url, kw.pop("params", None))
         first, t0 = url, time.monotonic()
         for _hop in range(MAX_REDIRECTS + 1):
             status, headers, content, final = self._one(method, url, **kw)
@@ -169,7 +174,7 @@ class PoliteFetcher:
             if status not in REDIRECT_STATUS or not location:
                 break
             self.stats.redirects += 1
-            url = urljoin(final, location)
+            url = self._canonical(urljoin(final, location))
             if status == 303 or (status in (301, 302) and method == "POST"):
                 method, kw = "GET", {k: v for k, v in kw.items() if k != "json"}   # what browsers do
         else:
@@ -177,6 +182,13 @@ class PoliteFetcher:
         return FetchResult(url=first, final_url=final, status=status, content=content,
                            content_type=headers.get("content-type", ""),
                            fetched_at=datetime.now(timezone.utc), elapsed_s=time.monotonic() - t0)
+
+    def _canonical(self, url: str, params: dict | None = None) -> str:
+        try:
+            return canonical_url(url, params)
+        except ValueError as exc:
+            self.stats.disallowed += 1
+            raise Disallowed(f"{url}: only http and https URLs with a host are fetched ({exc})") from exc
 
     def _one(self, method: str, url: str, **kw):
         """One URL, without following redirects: address and robots checks, pacing, retries, size limit."""
@@ -188,7 +200,7 @@ class PoliteFetcher:
         ok, why = self.robots.allowed(url)
         if not ok:
             self.stats.disallowed += 1
-            raise Disallowed(f"{url}: {why}")
+            raise (Unreachable if self.robots.entry(url).temporary else Disallowed)(f"{url}: {why}")
         host = urlsplit(url).netloc.lower()
         gap = max(self.min_gap, self.robots.crawl_delay(url) or 0)
         verify = urlsplit(url).hostname not in self.insecure_hosts
@@ -197,8 +209,7 @@ class PoliteFetcher:
             self._spend()
             self._wait(host, gap)
             try:
-                r = self.session.request(method, url, timeout=self.timeout, verify=verify,
-                                         allow_redirects=False, stream=True, **kw)
+                r, content = within(self.max_seconds, url, lambda: self._exchange(method, url, verify, kw))
             except (requests.ConnectionError, requests.Timeout):
                 self.stats.errors += 1
                 if attempt >= self.retries:
@@ -211,10 +222,17 @@ class PoliteFetcher:
             if r.status_code in RETRY_STATUS and attempt < self.retries:
                 attempt += 1
                 self.stats.retries += 1
-                r.close()
                 self.sleep(self._backoff(attempt, r.headers.get("Retry-After")))
                 continue
-            return r.status_code, r.headers, self._read(r, url), getattr(r, "url", url) or url
+            return r.status_code, r.headers, content, getattr(r, "url", url) or url
+
+    def _exchange(self, method: str, url: str, verify: bool, kw: dict):
+        """The request and its body. The body of a "try again later" answer is not read."""
+        r = self.session.request(method, url, timeout=self.timeout, verify=verify, allow_redirects=False, stream=True, **kw)
+        if r.status_code in RETRY_STATUS:
+            r.close()
+            return r, b""
+        return r, self._read(r, url)
 
     def _read(self, r, url: str) -> bytes:
         declared = r.headers.get("content-length")

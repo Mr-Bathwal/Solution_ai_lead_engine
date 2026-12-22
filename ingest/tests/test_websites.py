@@ -2,9 +2,12 @@
 confirmed by name, searched again at day 7, 30 and 90; role addresses only, never a person's."""
 from datetime import datetime, timedelta, timezone
 
+import pytest
+import requests
+
 from leadengine.enrich import cache
-from leadengine.enrich.websites import Websites, contacts_in, domain_fits, page_names_company
-from leadengine.net.fetcher import Disallowed, FetchResult
+from leadengine.enrich.websites import MAX_SEARCH_FAILURES, Websites, contacts_in, domain_fits, page_names_company
+from leadengine.net.fetcher import BudgetExhausted, Disallowed, FetchResult, Unreachable
 
 NOW = datetime(2026, 11, 16, 6, 0, tzinfo=timezone.utc)
 MONTH = "2026-11"
@@ -176,3 +179,66 @@ def test_a_found_site_is_recorded_as_the_companys_domain_too(db):
     Websites(db, None, CAPS, fetcher=fetcher, search=Search({q: [{"url": "https://gomtiagro.in/"}]}), log=lambda *_: None, clock=lambda: NOW).run(MONTH)
     c = db.companies.find_one({"_id": GOMTI})
     assert c["ids"]["domain"] == "gomtiagro.in" and c["attrs"]["domain"]["source"] == "web_discovery"
+
+
+class Refusing:
+    """A search provider that answers every search with this HTTP status, or no answer at all."""
+    provider = "google_cse"
+
+    def __init__(self, status=None):
+        self.status, self.asked = status, 0
+
+    def search(self, q):
+        self.asked += 1
+        url = "https://www.googleapis.com/customsearch/v1?key=AIzaSyFAKE-SECRET&q=x"
+        if self.status is None:
+            raise requests.ConnectionError(f"Max retries exceeded with url: {url}")
+        r = requests.Response()
+        r.status_code, r.url = self.status, url
+        r.raise_for_status()
+
+
+@pytest.mark.parametrize("status,asked,stat", [(403, 1, "search_refused"), (401, 1, "search_refused"), (429, 1, "search_stopped_quota"),
+                                               (None, MAX_SEARCH_FAILURES, "search_unavailable")])
+def test_a_provider_that_refuses_or_is_down_is_not_asked_again_that_night(db, status, asked, stat):
+    for i in range(8):
+        _company(db, f"U10799UP2026PTC30000{i}", f"GOMTI{i} FOODS PRIVATE LIMITED")
+    log, search = [], Refusing(status)
+    stats = Websites(db, None, CAPS, fetcher=Fetcher({}), search=search, log=log.append, clock=lambda: NOW).run(MONTH)
+    assert search.asked == asked and stats[stat] == 1
+    assert db.usage.find_one({"meter": "web.search"})["count"] == asked, "the month's cap is not spent on refusals"
+    assert db.enrichment_cache.count_documents({"op": "website"}) == 0, "no company is marked as searched"
+    assert "SECRET" not in " ".join(log), "the key travels in the URL, so the error's text is never logged"
+
+
+@pytest.mark.parametrize("trouble,passing", [(requests.ConnectionError("no network"), True), (Unreachable("robots.txt unreachable"), True),
+                                             (503, True), (404, False), (Disallowed("robots.txt"), False)])
+def test_a_site_that_could_not_be_reached_is_read_again_tomorrow(db, trouble, passing):
+    _company(db, GOMTI, "GOMTI AGRO FOODS PRIVATE LIMITED")
+    db.companies.update_one({"_id": GOMTI}, {"$set": {"ids.domain": "gomtiagro.in"}})
+
+    class Troubled(Fetcher):
+        def get(self, url):
+            if isinstance(trouble, int):
+                return FetchResult(url, url, trouble, b"", "text/html", NOW, 0.1)
+            raise trouble
+
+    run = lambda fetcher, days: Websites(db, None, CAPS, fetcher=fetcher, search=None, log=lambda *_: None,  # noqa: E731
+                                         clock=lambda: NOW + timedelta(days=days)).run(MONTH)
+    run(Troubled({}), 0)
+    assert cache.get(db, "web", "contacts", GOMTI, NOW)["status"] == ("error" if passing else "not_found")
+    again = run(Fetcher({"https://gomtiagro.in/": (200, HOME), "https://gomtiagro.in/contact-us": (200, CONTACT)}), 0.99)
+    assert (again.get("emails_found") == 1) is passing
+
+
+def test_a_used_up_request_budget_leaves_the_rest_for_tomorrow(db):
+    for i, cin in enumerate((GOMTI, "U10799UP2026PTC200009")):
+        _company(db, cin, f"GOMTI{i} FOODS PRIVATE LIMITED")
+        db.companies.update_one({"_id": cin}, {"$set": {"ids.domain": f"gomti{i}.in"}})
+
+    class Spent(Fetcher):
+        def get(self, url):
+            raise BudgetExhausted("request budget used up")
+
+    stats = Websites(db, None, CAPS, fetcher=Spent({}), search=None, log=lambda *_: None, clock=lambda: NOW).run(MONTH)
+    assert stats["contacts_stopped_budget"] == 1 and db.enrichment_cache.count_documents({}) == 0

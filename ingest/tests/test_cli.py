@@ -1,6 +1,8 @@
 """The nightly batch: one at a time, and one failing step never stops the need engine."""
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from leadengine import cli
 from leadengine.config import load_settings
 
@@ -63,3 +65,26 @@ def test_this_month_is_the_ist_month(monkeypatch):
 
     monkeypatch.setattr(util, "datetime", Clock)
     assert cli.this_month() == "2026-11", "05:00 IST on 1 November is still 31 October in UTC"
+
+
+@pytest.mark.parametrize("enrich,websites,failed,note", [
+    ({"stopped_vendor_unavailable": 1, "stopped_at_step": "profile"}, {}, "enrich", "stopped at the profile step"),
+    ({}, {"search_refused": 1}, "websites", "refused the key"), ({}, {"search_unavailable": 1}, "websites", "did not answer"),
+    ({}, {"search_stopped_quota": 1}, None, None)])
+def test_a_refused_key_makes_the_night_partial_so_someone_looks(db, tmp_path, monkeypatch, enrich, websites, failed, note):
+    import leadengine.enrich.waterfall as waterfall
+    import leadengine.enrich.websites as sites
+    import leadengine.kb.build as kb_build
+    import leadengine.need.leads as leads
+
+    def step(result):
+        return type("Step", (), {"__init__": lambda self, *a, **kw: None, "run": lambda self, month: result})
+
+    monkeypatch.setattr(kb_build, "build", lambda *a, **kw: {})
+    monkeypatch.setattr(waterfall, "Waterfall", step(enrich))
+    monkeypatch.setattr(sites, "Websites", step(websites))
+    monkeypatch.setattr(leads, "run", lambda db_, **kw: {})
+    assert cli.nightly(db, _settings(tmp_path), month="2026-11") == (1 if failed else 0)
+    run = db.ingest_runs.find_one({"source": "nightly"})
+    assert run["status"] == ("partial" if failed else "ok") and [k for k, v in run["stats"]["steps"].items() if v == "failed"] == ([failed] if failed else [])
+    assert note is None or note in " ".join(run["notes"])

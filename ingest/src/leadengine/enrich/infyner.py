@@ -56,6 +56,12 @@ class NotConfigured(Exception):
     """No API key: vendor steps are skipped, never faked."""
 
 
+def search_source(provider: str) -> str:
+    """The raw store folder for name searches. They are kept apart from lookups and profiles because they are
+    filed under the name searched for: finding the ones that list a company means reading them."""
+    return f"vendor_{provider}_search"
+
+
 class VendorUnavailable(Exception):
     """The vendor refused the key (401/403), kept answering 429, or gave several server errors in a row: stop the step."""
 

@@ -23,7 +23,7 @@ def get(db, provider: str, op: str, key: str, now: datetime | None = None) -> di
 
 
 def put(db, provider: str, op: str, key: str, *, status: str, result: dict | None, kind: str = "company",
-        raw_ref: dict | None = None, cost_inr: float | None = None, now: datetime | None = None, ttl_days: int | None = None) -> dict:
+        raw_ref: dict | None = None, cost_inr: float | None = None, now: datetime | None = None, ttl_days: float | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     # ttl_days: a record that must outlive the usual period (the website search's retry schedule)
     ttl = ttl_days or TTL_DAYS[status if status in ("not_found", "unparsed", "error") else kind]

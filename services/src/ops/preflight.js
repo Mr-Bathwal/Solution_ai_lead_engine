@@ -304,6 +304,9 @@ export async function preflight({ cfg, spec, db, deps, live = false, fetch = glo
     else if (now.getTime() - syncedAt > 3 * 3_600_000) add(warn('ops', 'backups off the server', `the last successful copy was ${new Date(syncedAt).toISOString().slice(0, 16)} UTC`, 'check backup.log: the hourly copy is failing'));
     else add(ok('ops', 'backups off the server', `copied to ${env.BACKUP_S3_URI} at ${new Date(syncedAt).toISOString().slice(0, 16)} UTC`));
   }
+  // the Admin pages are only ever served over HTTPS in production, where the sign-in cookie must say so
+  add(cfg.adminSecureCookies ? ok('ops', 'Admin cookie', 'sent over HTTPS only')
+    : (cfg.adminTrustProxy ? fail : warn)('ops', 'Admin cookie', 'ADMIN_SECURE_COOKIES is not set: the sign-in cookie would also travel over plain HTTP', 'ADMIN_SECURE_COOKIES=1 behind the HTTPS proxy (leave it 0 only for an SSH tunnel)'));
   add(cfg.summaryTo?.length ? ok('ops', 'daily summary', `to ${cfg.summaryTo.length} address(es)`) : warn('ops', 'daily summary', 'SUMMARY_TO not set', 'the team\'s addresses, comma-separated'));
   const critical = await db.collection('alerts').countDocuments({ status: 'open', severity: 'critical' });
   add(critical ? fail('ops', 'alerts', `${critical} critical alert(s) open`, 'see Data health') : ok('ops', 'alerts', 'no critical alert open'));

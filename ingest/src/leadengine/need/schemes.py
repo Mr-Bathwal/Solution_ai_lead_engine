@@ -159,12 +159,16 @@ class PlatformRulesClient:
         body = r.json()
         if not isinstance(body, dict) or not isinstance(body.get("verdicts"), list):   # a missing list is not "no schemes"
             raise ValueError("the rules engine's answer is not {verdicts: [...]}")
-        out = []
-        for v in body["verdicts"]:
-            if not isinstance(v, dict) or v.get("verdict") not in VERDICTS:
-                continue
-            out.append({**v, "by": "platform_rules_engine", "rules_version": body.get("rules_version")})
+        out = [{**v, "by": "platform_rules_engine", "rules_version": body.get("rules_version")}
+               for v in body["verdicts"] if _usable(v)]
+        if not out:      # every scheme gets a verdict, "not_eligible" included: none at all is a fault, not an answer
+            raise ValueError("the rules engine's answer holds no usable verdict")
         return out
+
+
+def _usable(v) -> bool:
+    return (isinstance(v, dict) and v.get("verdict") in VERDICTS
+            and all(isinstance(v.get(k), str) and v[k].strip() for k in ("scheme_id", "name")))
 
 
 def verdicts_for(f: Facts, *, client: PlatformRulesClient | None = None, rules: dict | None = None) -> tuple[list[dict], str]:

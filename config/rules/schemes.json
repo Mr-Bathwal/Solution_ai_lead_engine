@@ -1,5 +1,5 @@
 {
-  "version": "schemes-provisional-2026-10-28",
+  "version": "schemes-provisional-2026-12-22",
   "provisional": true,
   "confirmed_by": null,
   "confirmed_on": null,
@@ -72,6 +72,8 @@
       "level": "Central",
       "benefit": "Up to ₹20 lakh grant for a proof of concept and up to ₹50 lakh as debt or convertibles, through selected incubators.",
       "rules": [
+        {"if": {"type_code_in": ["PLC"]}, "verdict": "not_eligible",
+         "reason": "It needs DPIIT recognition, and a public limited company is not among the entities the 2026 framework recognises."},
         {"if": {"age_years_over": 2}, "verdict": "not_eligible",
          "reason": "Incorporated more than two years ago; the scheme takes startups incorporated not more than two years before they apply."}
       ],
@@ -94,7 +96,9 @@
       "level": "State (UP)",
       "benefit": "The gateway to every UP startup incentive, and free incubation for two years at a recognised incubator.",
       "rules": [
-        {"if": {"fact": "startinup_listed", "is": true}, "verdict": "held", "reason": "Listed on the Startup in UP portal."}
+        {"if": {"fact": "startinup_listed", "is": true}, "verdict": "held", "reason": "Listed on the Startup in UP portal."},
+        {"if": {"type_code_in": ["PLC"]}, "verdict": "not_eligible",
+         "reason": "It needs DPIIT recognition, and a public limited company is not among the entities the 2026 framework recognises."}
       ],
       "default": {"verdict": "check_required",
                   "reason": "Incorporated in UP. It also needs DPIIT recognition, registration on StartinUP and incubation at a StartinUP-recognised incubator (not needed from the scaling stage).",
@@ -112,6 +116,8 @@
       "level": "State (UP)",
       "benefit": "₹20,000 a month for two years (up to ₹4.8 lakh) until the prototype stage.",
       "rules": [
+        {"if": {"type_code_in": ["PLC"]}, "verdict": "not_eligible",
+         "reason": "It needs DPIIT recognition, and a public limited company is not among the entities the 2026 framework recognises."},
         {"if": {"fact": "stage", "known_and_not_in": ["ideation", "validation", "prototype"]}, "verdict": "check_required",
          "reason": "The allowance runs only until the prototype stage, and the portal lists this startup at a later stage ({stage}). The portal's stage is self-declared and may be out of date, so the current stage must be confirmed.",
          "missing": ["current stage", "DPIIT recognition", "incubator's recommendation"]},
@@ -137,6 +143,8 @@
       "level": "State (UP)",
       "benefit": "Up to ₹10 lakh for building a prototype (50% more for women-led startups, Purvanchal or Bundelkhand offices, and agri, circular or climate sectors).",
       "rules": [
+        {"if": {"type_code_in": ["PLC"]}, "verdict": "not_eligible",
+         "reason": "It needs DPIIT recognition, and a public limited company is not among the entities the 2026 framework recognises."},
         {"if": {"all": [{"fact": "startinup_listed", "is": true}, {"fact": "incubated", "is": true}]}, "verdict": "check_required",
          "reason": "Listed on Startup in UP and incubated. It still needs DPIIT recognition and the incubator's recommendation; software qualifies only if it is a standalone, technically advanced product.",
          "missing": ["DPIIT recognition", "incubator's recommendation"]}

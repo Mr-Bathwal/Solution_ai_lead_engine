@@ -124,7 +124,7 @@ def test_gst_text_leaves_the_e_commerce_case_to_the_ca():
 
 def test_every_rule_says_when_it_was_checked():
     rules = deadlines.load_rules()
-    assert rules["confirmed_by"] is None, "nothing is confirmed until the CA signs"
+    assert bool(rules["confirmed_by"]) == bool(rules["confirmed_on"]), "a signature has a name and a date, or neither"
     for r in rules["rules"]:
         assert "verified_on" in r, r["id"]
         if r.get("changed_on"):
@@ -305,7 +305,7 @@ def test_new_shortlist_entries_record_day_and_fit_and_kept_ones_do_not_change(db
     assert again["U62099UP2026PTC500099"]["as_of"] == "2026-10-08" and again["U62099UP2026PTC500099"]["rank"] == 6
 
 
-def test_an_earlier_months_shortlist_has_no_next_action_this_month(db):
+def test_an_earlier_months_shortlist_has_no_next_action_this_month(db, unsigned):
     db.companies.insert_one(_company("U62099UP2026PTC600001", "2026-09-15"))
     env = {"HOLDOUT_SALT": "next"}
     leads.run(db, month="2026-10", as_of=D(2026, 10, 3), holdout_pct=0, env=env, log=lambda m: None)

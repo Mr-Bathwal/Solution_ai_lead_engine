@@ -1041,6 +1041,81 @@ describe('WhatsApp replies and Meta\'s webhook', () => {
   });
 });
 
+describe('dates a CA confirmed, schemes nobody has', () => {
+  // the night the platform's rules engine cannot answer: our own scheme list is not signed off, the dates are
+  const SPLIT = { ...needs(false), deadlines_confirmed: true, schemes_confirmed: false };
+
+  test('the page shows the dates and no schemes; a claim records that none were shown', async () => {
+    await db.collection('leads').updateOne({ company_id: CID }, { $set: { needs: SPLIT } });
+    const { o } = setup();
+    const srv = publicServer(o);
+    const base = await listen(srv);
+    try {
+      const token = await o.tokens.issue({ purpose: 'company_page', companyId: CID });
+      const page = await (await fetch(`${base}/c/${token}`)).text();
+      assert.match(page, /INC-20A/);
+      assert.ok(!page.includes('Udyam') && !page.includes('id="schemes"'), 'not "no scheme applies" either: nobody has checked');
+      await claimWithCallback(o, base);
+    } finally {
+      srv.close();
+    }
+    assert.deepEqual((await db.collection('activities').findOne({ type: 'claimed' })).data.schemes_shown, []);
+  });
+
+  test('reminders go out on the dates alone; scheme alerts wait for confirmed schemes, and the other way round', async () => {
+    const { planReminders } = await import('../src/outreach/reminders.js');
+    const { o } = setup({ PLATFORM_NOTIFY_URL: 'https://platform.example.in/notify', PLATFORM_API_KEY: 'k' });
+    const srv = publicServer(o);
+    const base = await listen(srv);
+    try {
+      const token = await o.tokens.issue({ purpose: 'company_page', companyId: CID });
+      const csrf = /name="csrf" value="([^"]+)"/.exec(await (await fetch(`${base}/c/${token}/claim`)).text())[1];
+      const form = new URLSearchParams({ csrf, name: 'Rahul Verma', role: 'Director', email: 'rahul@vezras.in' });
+      form.append('consent', 'email_reminders');
+      form.append('consent', 'email_schemes');
+      assert.equal((await fetch(`${base}/c/${token}/claim`, { method: 'POST', body: form })).status, 200);
+    } finally {
+      srv.close();
+    }
+    const started = { scheme_id: 'dpiit_recognition', name: 'DPIIT startup recognition', verdict: 'eligible', benefit: 'b', missing: [] };
+    const due = new Date(clock().getTime() + o.cfg.reminders.days_before[0] * 86_400_000 + 19_800_000).toISOString().slice(0, 10);
+    const plan = async (flags) => {
+      await db.collection('leads').updateOne({ company_id: CID }, { $set: { needs: { ...SPLIT, ...flags, deadlines: [{ ...SPLIT.deadlines[0], due }], schemes: [...SPLIT.schemes, started] } } });
+      await db.collection('jobs').deleteMany({});
+      const s = await planReminders(o);
+      return [s.queued, s.scheme_alerts_queued];
+    };
+    assert.deepEqual(await plan({}), [1, 0], 'only the dates are confirmed');
+    assert.deepEqual(await plan({ deadlines_confirmed: false, schemes_confirmed: true }), [0, 1], 'only the schemes are');
+    assert.deepEqual(await plan({ deadlines_confirmed: false, schemes_confirmed: false, rules_confirmed: true }), [0, 0], 'the old flag never overrules the new ones');
+  });
+
+  test('a call back speaks of the dates and leaves the schemes out', async () => {
+    const sarvam = fakeSarvam();
+    const { o } = setup(SARVAM_ENV, { voice: LIVE_VOICE, fetch: sarvam.fetch });
+    const srv = publicServer(o);
+    const base = await listen(srv);
+    try {
+      await claimWithCallback(o, base);
+    } finally {
+      srv.close();
+    }
+    await db.collection('leads').updateOne({ company_id: CID }, { $set: { needs: SPLIT } });
+    await makeDue();
+    assert.equal((await o.handlers[JOB_CALL](await o.queue.claim('t', { types: [JOB_CALL] }))).status, 'placed');
+    const said = sarvam.calls[0].body.app_config.agent_variables;
+    assert.match(said.next_dates, /INC-20A/);
+    assert.equal(said.schemes ?? null, null);
+  });
+
+  test('the MCP calendar gives the dates as confirmed', async () => {
+    await db.collection('leads').updateOne({ company_id: CID }, { $set: { needs: SPLIT } });
+    const r = await handleMcp(db, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'deadline_calendar', arguments: { company_id: CID } } });
+    assert.equal(r.result.structuredContent.rules_confirmed, true);
+    assert.doesNotMatch(r.result.structuredContent.caveat, /do not tell a founder/);
+  });
+});
+
 describe('scheme alerts', () => {
   test('a founder who asked hears about a scheme that starts to apply after the claim, once, through the platform\'s mail', async () => {
     const { planReminders, JOB_SCHEME } = await import('../src/outreach/reminders.js');
@@ -1222,6 +1297,25 @@ describe('launch tools', () => {
     for (const name of ['PUBLIC_BASE_URL', 'privacy notice', 'mailbox-1 SMTP', 'MX outreach.example.in', 'SPF outreach.example.in', 'DMARC outreach.example.in', 'warm-up log', 'MCA file']) assert.ok(failed.includes(name), name);
     assert.match(formatPreflight(broken), /NOT READY/);
     assert.match(broken.find((r) => r.name === 'mailbox-1 SMTP').detail, /535/);
+  });
+
+  test('preflight refuses to go live on a database that was used for a rehearsal, or with an Admin cookie that travels in the clear', async () => {
+    const { loadSchema } = await import('../src/config.js');
+    const { preflight } = await import('../src/ops/preflight.js');
+    const run = async (env) => {
+      const { cfg, o } = setup({ ...READY_ENV, ...env });
+      return preflight({ cfg, spec: loadSchema(), db, deps: o, live: false, fetch: healthy, clock, dns: fakeDns, warmupLog: null });
+    };
+    const now = new Date(clock());
+    await db.collection('messages').insertOne({ kind: 'first_touch', channel: 'email', company_id: 'U62099UP2026PTC999999', status: 'sent', language: 'en',
+      idem_key: 'msg:first_touch:rehearsed', evidence: { version: 't', hash: 'a'.repeat(64), pack: {} }, send: { transport: 'outbox' }, created_at: now, updated_at: now,
+      expires_at: new Date(now.getTime() + 86_400_000) });
+    const live = await run({ LEADENGINE_ENV: 'production', ADMIN_TRUST_PROXY: '1', ADMIN_SECURE_COOKIES: '0' });
+    assert.equal(live.find((r) => r.name === 'rehearsal emails')?.status, 'fail');
+    assert.equal(live.find((r) => r.name === 'Admin cookie').status, 'fail');
+    const rehearsing = await run({ LEADENGINE_ENV: 'test', ADMIN_SECURE_COOKIES: '1' });
+    assert.equal(rehearsing.find((r) => r.name === 'rehearsal emails'), undefined, 'a rehearsal database is where such emails belong');
+    assert.equal(rehearsing.find((r) => r.name === 'Admin cookie').status, 'pass');
   });
 
   test('platform:check holds the platform\'s answers to the contract; test events are checked but never recorded', async () => {

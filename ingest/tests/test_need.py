@@ -172,7 +172,7 @@ def test_stages_never_move_backwards(db):
     assert db.leads.find_one()["stage"] == "engaged"
 
 
-def test_unconfirmed_rules_block_outreach(db):
+def test_unconfirmed_rules_block_outreach(db, unsigned):
     db.companies.insert_one(_company(1))
     leads.run(db, month="2026-10", as_of=date(2026, 10, 1), env={"HOLDOUT_SALT": "s"}, log=lambda m: None)
     lead = db.leads.find_one()

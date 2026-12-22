@@ -67,6 +67,16 @@ const formName = (form) => (typeof form === 'string' && /\d/.test(form) && !/no 
 const attr = (c, k) => c?.attrs?.[k]?.value ?? null;
 
 /**
+ * Whether a CA has confirmed the deadline rules, and whether the scheme verdicts may be shown (the
+ * platform's rules engine gave them, or a CA confirmed ours). A first email needs both
+ * (needs.rules_confirmed); a deadline reminder needs only the dates, so a night on which the platform
+ * cannot answer does not cost a founder a reminder. Leads written before the two were kept apart have
+ * only rules_confirmed.
+ */
+export const datesConfirmed = (needs) => (needs?.deadlines_confirmed ?? needs?.rules_confirmed) === true;
+export const schemesConfirmed = (needs) => (needs?.schemes_confirmed ?? needs?.rules_confirmed) === true;
+
+/**
  * Who a first email goes to: the registered email from the MCA master data (published under the
  * Companies Act). With recipient.use_website_email on, a role address the company publishes on its
  * own website is used instead when there is no registered email, when the registered email is a

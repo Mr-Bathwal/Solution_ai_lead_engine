@@ -4,7 +4,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { failureCounter } from '../admin/server.js';
 import { parseMultipart } from '../admin/mca.js';
 import { maskEmail } from '../admin/queries.js';
-import { displayName, istDate } from '../outreach/evidence.js';
+import { datesConfirmed, displayName, istDate, schemesConfirmed } from '../outreach/evidence.js';
 import { stopOutreach } from '../outreach/stop.js';
 import { tokenId } from '../outreach/tokens.js';
 import { queueCallback } from '../voice/calls.js';
@@ -125,11 +125,13 @@ export function createPublicServer({
         law: d.law ?? null, source_url: d.source_url ?? null, note: d.note ?? null }));
     const schemes = (needs.schemes ?? []).filter((s) => ['eligible', 'check_required'].includes(s.verdict))
       .map((s) => ({ id: s.scheme_id ?? s.id ?? null, name: s.name, verdict: s.verdict, benefit: s.benefit ?? null, missing: s.missing ?? [], source_url: s.source_url ?? null }));
+    const confirmed = datesConfirmed(needs);
+    const schemesShown = confirmed && schemesConfirmed(needs);
     const a = (k) => company.attrs?.[k]?.value ?? null;
     return {
       company: { id: company._id, name: displayName(company), kind: company.kind, legal_form: a('company_type'), incorporated: a('incorporation_date'),
         district: a('registered_district') ?? a('district') },
-      lead, confirmed: needs.rules_confirmed === true, deadlines, schemes,
+      lead, confirmed, deadlines, schemes_confirmed: schemesShown, schemes: schemesShown ? schemes : [],
     };
   }
 
@@ -343,7 +345,7 @@ export function createPublicServer({
         campaign: page.campaign ?? null, holdout,
         idem_key: `claimed:${cid}:${personId}`, data: { person_id: personId, consents: chosen.map((o) => ({ channel: o.channel, purpose: o.purpose })),
           // the schemes the page showed, so a scheme alert is only about one that starts to apply later
-          schemes_shown: view.confirmed ? view.schemes.map((s) => s.id).filter(Boolean) : [] } });
+          schemes_shown: view.schemes.map((s) => s.id).filter(Boolean) } });
     } catch (err) {
       if (err?.code !== 11000) throw err;      // claimed again by the same person: the consents above are still recorded
     }

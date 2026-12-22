@@ -22,12 +22,14 @@ was the person's own: the database copy is blanked by the erasure, the raw answe
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 
-from .enrich.infyner import PROVIDER
+from .enrich.infyner import PROVIDER, search_source
 from .util import sha256_text
 
 VENDOR_ATTRS = ("registered_email", "registered_office", "registered_pincode", "directors_count", "full_profile_at")
+_IDS = re.compile(r"\b(?:[LUF]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}|[A-Z]{3}-\d{4})\b")          # a CIN or an LLPIN
 ENGAGED = ["sent", "replied", "claimed", "call_requested", "call_completed", "signed_up", "service_request", "paid"]
 
 
@@ -36,21 +38,27 @@ def vendor_prefixes(cid: str, provider: str = PROVIDER) -> list[str]:
     return [f"vendor_{provider}/{sha256_text(f'{provider}://{op}/{cid}')[:16]}/" for op in ("lookup", "profile")]
 
 
-def erase_vendor_raw(raw, cid: str, db=None) -> int:
-    """Deletes every stored vendor answer about `cid`: its lookups and profiles, and (given `db`) every
-    name search whose answer listed it, which is stored under the searched name, not the CIN. Returns
-    how many objects were removed."""
-    n = 0
-    for prefix in vendor_prefixes(cid):
-        for key in list(raw.keys_under(prefix)):
-            if raw.delete(key):
-                n += 1
-    if db is not None:
-        for d in db.enrichment_cache.find({"provider": PROVIDER, "op": "search", "result.items.cin": {"$in": [cid, cid.lower()]},
-                                           "raw_ref.key": {"$type": "string"}}, {"raw_ref": 1}):
-            if raw.delete(d["raw_ref"]["key"]):
-                n += 1
-            db.enrichment_cache.update_one({"_id": d["_id"]}, {"$set": {"raw_ref": None}})
+def search_answers(raw, provider: str = PROVIDER) -> dict[str, set[str]]:
+    """{CIN or LLPIN: the stored name searches whose answer lists it}. A search is filed under the name
+    searched for, and its cache entry expires long before the answer does, so the answers are read."""
+    out: dict[str, set[str]] = {}
+    for key in raw.keys_under(f"{search_source(provider)}/"):
+        for cid in set(_IDS.findall(raw.get({"key": key}).decode("utf-8", errors="replace").upper())):
+            out.setdefault(cid, set()).add(key)
+    return out
+
+
+def erase_vendor_raw(raw, cids: list[str], db) -> int:
+    """Deletes every stored vendor answer about these companies: their lookups and profiles, and every name
+    search whose answer listed one of them. Returns how many objects were removed."""
+    if not cids:
+        return 0
+    listed = search_answers(raw)
+    keys = {k for cid in cids for prefix in vendor_prefixes(cid) for k in raw.keys_under(prefix)}
+    keys |= {k for cid in cids for k in listed.get(cid.upper(), ())}
+    n = sum(raw.delete(k) for k in sorted(keys))
+    if keys:
+        db.enrichment_cache.update_many({"raw_ref.key": {"$in": sorted(keys)}}, {"$set": {"raw_ref": None}})
     return n
 
 
@@ -78,8 +86,8 @@ def run_retention(db, raw, *, months: int = 12, apply: bool = False, now: dateti
         db.companies.update_one({"_id": cid}, {"$unset": {f"attrs.{k}": "" for k in VENDOR_ATTRS}, "$set": {"updated_at": now}})
         r = db.people.update_many({"company_ids": cid, "din": {"$type": "string"}}, {"$pull": {"company_ids": cid}, "$set": {"updated_at": now}})
         out["people_unlinked"] += r.modified_count
-        out["raw_removed"] += erase_vendor_raw(raw, cid)
         out["cache_removed"] += db.enrichment_cache.delete_many({"provider": PROVIDER, "key": cid}).deleted_count
+    out["raw_removed"] = erase_vendor_raw(raw, due, db)
     out["people_removed"] = db.people.delete_many({"company_ids": {"$size": 0}, "contacts": {"$size": 0}}).deleted_count
     db.audit_log.insert_one({"at": datetime.now(timezone.utc), "actor": actor, "role": None, "action": "erasure", "target": None, "fields": list(VENDOR_ATTRS),
                              "detail": {k: v for k, v in out.items() if k != "applied"} | {"done": True}})

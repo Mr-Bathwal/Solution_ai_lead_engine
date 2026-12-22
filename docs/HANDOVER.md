@@ -159,9 +159,9 @@ About 45 minutes, with Sujas and Murari's team, on 25 November. Bring the server
 
 ## Tests
 
-- **`services`:** `npm test`, 297 tests against a throwaway MongoDB.
-- **`ingest`:** `.venv/bin/python -m pytest`, 353 tests.
-- **On every push:** GitHub Actions runs both suites on Linux with a real mongod (`.github/workflows/ci.yml`).
+- **`services`:** `npm test`, against a throwaway MongoDB the tests start themselves.
+- **`ingest`:** `.venv/bin/python -m pytest`, the same way.
+- **On every push:** GitHub Actions runs both suites on Linux with a real mongod, the linters and a dependency audit (`.github/workflows/ci.yml`), and CodeQL (`codeql.yml`).
 - **The four test sets:** `eval:qc`, `eval:replies`, `leadengine eval extraction` and `leadengine kb eval`.
 
 Run all of them after any change.

@@ -115,14 +115,16 @@ export function isRoleAddress(email) {
  */
 export const emailIsPersonal = (email) => typeof email === 'string' && email.trim() !== '' && !isRoleAddress(email);
 
-/** "https://www.Acme.in/about" -> "acme.in". */
+/**
+ * "https://www.Acme.in/about" -> "acme.in", "hello@acme.in" -> "acme.in". Only what comes before the
+ * path names the host: "medium.com/@acme.in" is a page on medium.com. The same rule as web.py's
+ * normalize_domain.
+ */
 export function normalizeDomain(input) {
   if (typeof input !== 'string') return null;
-  let s = input.replace(INVISIBLE, '').trim().toLowerCase();
-  if (s.includes('@')) s = s.slice(s.lastIndexOf('@') + 1);
-  s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, '').split(/[/?#]/)[0].split(':')[0];
-  const host = asciiHost(s);
-  return host ? host.replace(/^www\d?\./, '') : null;
+  const s = input.replace(INVISIBLE, '').trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, '').split(/[/\\?#]/)[0];
+  const host = asciiHost(s.slice(s.lastIndexOf('@') + 1).split(':')[0]);
+  return host && !/\.\d+$/.test(host) ? host.replace(/^www\d?\./, '') : null;
 }
 
 /** A national Indian number (10 digits, or 11 with a trunk 0 written after +91) in E.164. */

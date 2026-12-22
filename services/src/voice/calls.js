@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { ObjectId } from 'mongodb';
 import { contactKey } from '../consent/ledger.js';
 import { DeferError } from '../jobs/worker.js';
-import { displayName, formatDate, istDate } from '../outreach/evidence.js';
+import { datesConfirmed, displayName, formatDate, istDate, schemesConfirmed } from '../outreach/evidence.js';
 import { Meter, istMonth } from '../outreach/meter.js';
 import { VoiceUnavailable } from './sarvam.js';
 
@@ -191,11 +191,10 @@ export function voiceHandlers(deps) {
 
     const [company, lead] = await Promise.all([db.collection('companies').findOne({ _id: cid }), db.collection('leads').findOne({ company_id: cid })]);
     const name = displayName(company);
-    const confirmed = lead?.needs?.rules_confirmed === true;
     const today = istDate(now);
-    const nextDates = confirmed ? (lead.needs.deadlines ?? []).filter((d) => ['due_soon', 'upcoming'].includes(d.status) && d.due >= today).slice(0, 3)
+    const nextDates = datesConfirmed(lead?.needs) ? (lead.needs.deadlines ?? []).filter((d) => ['due_soon', 'upcoming'].includes(d.status) && d.due >= today).slice(0, 3)
       .map((d) => `${d.title}${/\d/.test(d.form ?? '') && !/no MCA/i.test(d.form) ? ` (${d.form})` : ''} by ${formatDate(d.due, language)}`) : [];
-    const schemes = confirmed ? (lead.needs.schemes ?? []).filter((s) => ['eligible', 'check_required'].includes(s.verdict)).slice(0, 2).map((s) => s.name) : [];
+    const schemes = schemesConfirmed(lead?.needs) ? (lead.needs.schemes ?? []).filter((s) => ['eligible', 'check_required'].includes(s.verdict)).slice(0, 2).map((s) => s.name) : [];
     const variables = {
       call_id: String(call._id), company_name: name, contact_name: String(person.name ?? '').split(/\s+/)[0] || null, language,
       next_dates: nextDates.join('; ') || 'not confirmed yet: offer to send them once they are', schemes: schemes.join('; ') || null,

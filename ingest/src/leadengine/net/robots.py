@@ -15,7 +15,6 @@ the * and $ wildcards. Under it, "Allow: /" followed by "Disallow: /private" wou
 /private. Here, as RFC 9309 section 2.2.2 requires, the longest matching rule wins. Where an Allow
 and a Disallow rule are equally long, the RFC prefers Allow; we prefer Disallow.
 """
-import re
 import time
 from dataclasses import dataclass, field
 from typing import Callable
@@ -23,25 +22,42 @@ from urllib.parse import unquote, urljoin, urlsplit
 
 import requests
 
+from .urls import canonical_url, within
+
 MAX_ROBOTS_BYTES = 500 * 1024   # RFC 9309 section 2.5: parse at least 500 KiB; anything beyond is ignored
 MAX_REDIRECTS = 5               # RFC 9309 section 2.3.1.2: follow at least five redirects
+MAX_SECONDS = 60                # for one whole answer, however slowly it is sent
 
 
 @dataclass(frozen=True)
 class Rule:
     allow: bool
     pattern: str
-    rx: re.Pattern
+    parts: tuple                 # the text between the wildcards
+    anchored: bool               # ends in "$": the path must end there
 
     @classmethod
     def make(cls, allow: bool, pattern: str) -> "Rule":
         p = unquote(pattern)
         anchored = p.endswith("$")
-        body = re.escape(p[:-1] if anchored else p).replace(r"\*", ".*")
-        return cls(allow, p, re.compile(body + ("$" if anchored else ""), re.S))
+        return cls(allow, p, tuple((p[:-1] if anchored else p).split("*")), anchored)
 
     def matches(self, path: str) -> bool:
-        return bool(self.rx.match(path))
+        """Each part is looked for after the one before it, taking the first place it fits. One pass, so a
+        rule with many wildcards cannot make the matching slow, as a regular expression could."""
+        first, *rest = self.parts
+        if not path.startswith(first):
+            return False
+        at = len(first)
+        if not rest:
+            return not self.anchored or at == len(path)
+        middle, last = (rest[:-1], rest[-1]) if self.anchored else (rest, "")
+        for part in middle:
+            found = path.find(part, at)
+            if found < 0:
+                return False
+            at = found + len(part)
+        return not self.anchored or (path.endswith(last) and len(path) - len(last) >= at)
 
 
 @dataclass
@@ -120,6 +136,7 @@ class RobotsEntry:
     reason: str
     fetched_at: float
     rules: RobotsRules | None = field(default=None, repr=False)
+    temporary: bool = False        # deny_all because it could not be read just now, not because it says no
 
 
 class _Refused(Exception):
@@ -170,6 +187,10 @@ class RobotsCache:
         """robots.txt, following up to five redirects by hand (RFC 9309 section 2.3.1.2) so that every
         hop passes the fetcher's address check; read in a stream and cut at MAX_ROBOTS_BYTES."""
         for _hop in range(MAX_REDIRECTS + 1):
+            try:
+                url = canonical_url(url)
+            except ValueError as exc:
+                raise _Refused(str(exc)) from exc
             host = urlsplit(url).hostname or ""
             if self.guard:
                 try:
@@ -178,29 +199,36 @@ class RobotsCache:
                     raise _Refused(str(exc)) from exc
             if self.before_fetch:
                 self.before_fetch(urlsplit(url).netloc)
-            r = self.session.get(url, timeout=self.timeout, allow_redirects=False, stream=True,
-                                 verify=self.verify(host.lower()), headers={"User-Agent": self.user_agent})
-            location = r.headers.get("location") or r.headers.get("Location")
-            if r.status_code in (301, 302, 303, 307, 308) and location:
-                r.close()
+            r, body, location = within(MAX_SECONDS, url, lambda url=url, host=host: self._exchange(url, host))
+            if location:
                 url = urljoin(url, location)
                 continue
-            body, size = [], 0
-            for chunk in r.iter_content(64 * 1024):
-                body.append(chunk)
-                size += len(chunk)
-                if size >= MAX_ROBOTS_BYTES:
-                    break
-            r.close()
-            return r, b"".join(body)[:MAX_ROBOTS_BYTES]
+            return r, body
         raise requests.TooManyRedirects(f"robots.txt redirected more than {MAX_REDIRECTS} times")
+
+    def _exchange(self, url: str, host: str):
+        """(answer, body, where it redirects to or None) for one robots.txt request."""
+        r = self.session.get(url, timeout=self.timeout, allow_redirects=False, stream=True,
+                             verify=self.verify(host.lower()), headers={"User-Agent": self.user_agent})
+        location = r.headers.get("location") or r.headers.get("Location")
+        if r.status_code in (301, 302, 303, 307, 308) and location:
+            r.close()
+            return r, b"", location
+        body, size = [], 0
+        for chunk in r.iter_content(64 * 1024):
+            body.append(chunk)
+            size += len(chunk)
+            if size >= MAX_ROBOTS_BYTES:
+                break
+        r.close()
+        return r, b"".join(body)[:MAX_ROBOTS_BYTES], None
 
     def _load(self, origin: str) -> RobotsEntry:
         now = self.clock()
         try:
             r, content = self._get(origin + "/robots.txt")
         except requests.RequestException as exc:
-            return RobotsEntry("deny_all", f"robots.txt unreachable ({type(exc).__name__})", now)
+            return RobotsEntry("deny_all", f"robots.txt unreachable ({type(exc).__name__})", now, temporary=True)
         except _Refused as exc:       # the fetcher's address check refused a hop
             return RobotsEntry("deny_all", f"robots.txt not fetched: {exc}", now)
         if 200 <= r.status_code < 300:
@@ -212,5 +240,5 @@ class RobotsCache:
         if r.status_code in (401, 403):
             return RobotsEntry("deny_all", f"robots.txt answered {r.status_code}: the server is refusing us", now)
         if r.status_code == 429 or r.status_code >= 500:
-            return RobotsEntry("deny_all", f"robots.txt answered {r.status_code}: treated as unreachable", now)
+            return RobotsEntry("deny_all", f"robots.txt answered {r.status_code}: treated as unreachable", now, temporary=True)
         return RobotsEntry("allow_all", f"no robots.txt ({r.status_code})", now)

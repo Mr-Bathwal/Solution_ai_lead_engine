@@ -44,11 +44,18 @@ class Answers:
 
 def test_an_answer_that_is_not_an_object_falls_back_instead_of_failing_the_night():
     f = schemes.Facts(kind="company", type_code="PTC", incorporated=date(2026, 9, 1), as_of=date(2026, 10, 27))
-    for body in ([], "ok", None, {}, {"rules_version": "x"}, {"verdicts": "none"}, {"verdicts": ["eligible"]}):
+    for body in ([], "ok", None, {}, {"rules_version": "x"}, {"verdicts": "none"}, {"verdicts": []},
+                 {"verdicts": ["eligible"]}, {"verdicts": [{"scheme_id": "x", "name": "X", "verdict": "maybe"}]},
+                 {"verdicts": [{"scheme_id": "x", "verdict": "eligible"}]}, {"verdicts": [{"name": "X", "verdict": "eligible"}]}):
         c = schemes.PlatformRulesClient("https://rules.example", "k")
         c.session = Answers(body)
         verdicts, source = schemes.verdicts_for(f, client=c)
-        if isinstance(body, dict) and isinstance(body.get("verdicts"), list):
-            assert source == "platform_rules_engine" and verdicts == [], body   # entries that are not objects are skipped
-        else:
-            assert source == "provisional_rules" and c.failures == 1, body
+        assert source == "provisional_rules" and verdicts and c.failures == 1, body
+
+
+def test_a_usable_verdict_is_kept_beside_one_that_is_not():
+    f = schemes.Facts(kind="company", type_code="PTC", incorporated=date(2026, 9, 1), as_of=date(2026, 10, 27))
+    c = schemes.PlatformRulesClient("https://rules.example", "k")
+    c.session = Answers({"rules_version": "p1", "verdicts": [{"scheme_id": "sisfs", "name": "Seed Fund", "verdict": "not_eligible"}, {"verdict": "eligible"}]})
+    verdicts, source = schemes.verdicts_for(f, client=c)
+    assert source == "platform_rules_engine" and [v["scheme_id"] for v in verdicts] == ["sisfs"] and c.failures == 0

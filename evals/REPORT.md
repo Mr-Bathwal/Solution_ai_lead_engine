@@ -1,6 +1,6 @@
 # Lead engine evals: report
 
-Run 2026-12-22T06:41:35.561Z (IST 2026-12-22 12:11), 28.1 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
+Run 2026-12-22T07:08:18.716Z (IST 2026-12-22 12:38), 16.8 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
 
 ## Scorecard
 
@@ -11,7 +11,7 @@ Run 2026-12-22T06:41:35.561Z (IST 2026-12-22 12:11), 28.1 s, by `node evals/run.
 | 3. Compliance gate | 39/39 cases agree (100.0%); 0 disagreement(s), 0 harness error(s) |
 | 4. Privacy egress | 13 outside calls over 6 services; no canary left the engine |
 | 5. Matching and websites | 48 pairs: precision 100.0%, recall 47.1% (linked or sent to review 34/34); websites 30/30, directories and social networks rejected 23/23; web search egress clean |
-| 6. Docs agree with the code | 256 items checked; 2 mismatch(es) |
+| 6. Docs agree with the code | 253 items checked; 0 mismatch(es) |
 
 ## Findings
 
@@ -22,12 +22,6 @@ Most severe first. Each was observed in this run; the file:line points at the co
 - **Where:** services/src/outreach/templates.js:28, services/src/outreach/draft.js:34
 - **Failing cases:** 71/71 drafts: other links: https://solutionai.in
 - **Why it matters:** templates.js promises "one link to the company's page and one to unsubscribe", and the AI prompt says the page link is "the only link", yet the signature it must copy word for word holds https://solutionai.in. qc.js deliberately allows it. Harmless in itself, but the promise, the prompt and the code disagree; decide which is meant.
-
-### 2. [Low] Docs and code disagree
-
-- **Where:** .env.example, docs/HANDOVER.md, docs/platform-openapi.yaml
-- **Failing cases:** README.md:13 says 650 total tests; there are 707, docs/HANDOVER.md:162 says 297 node tests; there are 351
-- **Why it matters:** The handover is what the team runs the engine from after 25 November; a variable missing from .env.example is a setting nobody will know to set, and stale test counts make a missing test hard to notice.
 
 ## 1. Draft factuality and lawfulness
 
@@ -167,7 +161,7 @@ Canary personal data (fixtures/canaries.json) planted in the company record, the
 
 | Run | Links | Wrong links | Precision | Recall | Same pairs linked or sent to review | Seconds |
 |---|---|---|---|---|---|---|
-| exact_and_splink | 16 | 0 | 100.0% | 47.1% | 34/34 | 2 |
+| exact_and_splink | 16 | 0 | 100.0% | 47.1% | 34/34 | 1.2 |
 | exact_only | 16 | 0 | 100.0% | 47.1% | 24/34 | 0 |
 
 **Every miss (exact_and_splink):**
@@ -238,7 +232,7 @@ Canary personal data (fixtures/canaries.json) planted in the company record, the
 - **OpenAPI:** 27 paths (24 served by the engine): every engine path is served and every platform path has a client. Admin JSON routes not in the contract (informational): none.
 - **.env.example:** 82 variables documented, 70 read by the code. Read but not documented: none. Documented but never read by the code: EXPORT_S3_URI (read by ops/deploy scripts only).
 - **Config files:** 13 referenced, 11 parsed: all exist and parse.
-- **Test counts:** real 351 Node (static count of test( and it( calls in services/test/*.test.js) and 356 Python (pytest --collect-only (collects, runs nothing)). Quoted: README.md:13 total 650; docs/HANDOVER.md:162 node 297; docs/HANDOVER.md:163 python 353. Off by more than 2% or 5: README.md:13 total 650 (real 707); docs/HANDOVER.md:162 node 297 (real 351).
+- **Test counts:** real 356 Node (static count of test( and it( calls in services/test/*.test.js) and 430 Python (pytest --collect-only (collects, runs nothing)). Quoted: . All close.
 
 ## Limits of this run
 

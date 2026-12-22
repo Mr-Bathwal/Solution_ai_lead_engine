@@ -1,6 +1,5 @@
 """Company websites and domains."""
 import re
-from urllib.parse import urlsplit
 
 # Pages on shared platforms are not a company's own domain: suppressing, matching or emailing on
 # "facebook.com" would touch every company that has a page there.
@@ -40,14 +39,12 @@ def normalize_domain(value) -> str | None:
     """"https://www.Acme.in/about" -> "acme.in", the same rule as services/src/util/normalize.js."""
     if not isinstance(value, str) or not value.strip():
         return None
-    s = value.strip().lower()
-    if "@" in s:
-        s = s.rsplit("@", 1)[1]
-    if not re.match(r"^[a-z][a-z0-9+.-]*://", s):
-        s = "http://" + s
-    host = (urlsplit(s).hostname or "").rstrip(".")
+    s = re.sub(r"^[a-z][a-z0-9+.-]*://", "", value.strip().lower())
+    # only what comes before the path names the host: medium.com/@acme.in is a page on medium.com, and
+    # everything that opens a URL reads a backslash as a slash
+    host = re.split(r"[/\\?#]", s, maxsplit=1)[0].rsplit("@", 1)[-1].split(":")[0].rstrip(".")
     host = re.sub(r"^www\d?\.", "", host)
-    return host if DOMAIN_RX.match(host) else None
+    return host if DOMAIN_RX.match(host) and not host.rsplit(".", 1)[-1].isdigit() else None
 
 
 def shared_host(domain: str) -> bool:

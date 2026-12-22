@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ObjectId } from 'mongodb';
 import { contactKey } from '../consent/ledger.js';
 import { DeferError } from '../jobs/worker.js';
-import { formatDate, displayName, istDate } from './evidence.js';
+import { datesConfirmed, displayName, formatDate, istDate, schemesConfirmed } from './evidence.js';
 import { Meter, istMonth } from './meter.js';
 import { templateApproved } from './whatsapp.js';
 
@@ -87,10 +87,7 @@ export async function planReminders(deps) {
     stats.people += 1;
     for (const cid of person.company_ids ?? []) {
       const lead = await db.collection('leads').findOne({ company_id: cid });
-      if (lead?.needs?.rules_confirmed !== true) {
-        stats.rules_unconfirmed += 1;
-        continue;
-      }
+      if (!datesConfirmed(lead?.needs)) stats.rules_unconfirmed += 1;
       for (const contact of person.contacts ?? []) {
         if (contact.legal_basis !== 'consent' || !['email', 'whatsapp'].includes(contact.channel)) continue;
         const consent = await ledger.statusForAddress({ channel: contact.channel, address: contact.address, purpose: 'deadline_reminders' });
@@ -98,7 +95,7 @@ export async function planReminders(deps) {
           stats.no_consent += 1;
           continue;
         }
-        for (const d of lead.needs.deadlines ?? []) {
+        for (const d of datesConfirmed(lead?.needs) ? lead.needs.deadlines ?? [] : []) {
           if (!FIRM.has(d.status) || !d.due) continue;
           const days = Math.round((Date.parse(`${d.due}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / DAY);
           if (!cfg.reminders.days_before.includes(days)) continue;
@@ -111,7 +108,7 @@ export async function planReminders(deps) {
       }
       // scheme alerts, by email, for a scheme that started to apply after the founder claimed the page
       const email = (person.contacts ?? []).find((c) => c.channel === 'email' && c.legal_basis === 'consent');
-      if (email && (await ledger.statusForAddress({ channel: 'email', address: email.address, purpose: 'scheme_alerts' })).granted) {
+      if (email && schemesConfirmed(lead?.needs) && (await ledger.statusForAddress({ channel: 'email', address: email.address, purpose: 'scheme_alerts' })).granted) {
         const claim = await db.collection('activities').findOne({ type: 'claimed', company_id: cid, 'data.person_id': person._id });
         const shown = new Set(claim?.data?.schemes_shown ?? []);
         for (const s of lead.needs.schemes ?? []) {
@@ -262,7 +259,7 @@ export function reminderHandlers(deps) {
     const today = istDate(clock());
     if (due < today) return { skipped: 'the deadline has passed' };
     const lead = await db.collection('leads').findOne({ company_id: cid });
-    if (lead?.needs?.rules_confirmed !== true) return { skipped: 'rules not confirmed' };
+    if (!datesConfirmed(lead?.needs)) return { skipped: 'rules not confirmed' };
     const d = (lead.needs.deadlines ?? []).find((x) => x.id === did && x.due === due && FIRM.has(x.status));
     if (!d) return { skipped: 'the deadline no longer applies as planned' };
     const { person, contact } = await contactOf(pid, channel);
@@ -323,7 +320,7 @@ export function reminderHandlers(deps) {
     const earlier = await sentBefore(job);
     if (earlier) return earlier;
     const lead = await db.collection('leads').findOne({ company_id: cid });
-    if (lead?.needs?.rules_confirmed !== true) return { skipped: 'rules not confirmed' };
+    if (!schemesConfirmed(lead?.needs)) return { skipped: 'rules not confirmed' };
     const s = (lead.needs.schemes ?? []).find((x) => (x.scheme_id ?? x.id) === sid && SCHEME_OK.has(x.verdict));
     if (!s) return { skipped: 'the scheme no longer applies' };
     const { person, contact } = await contactOf(pid, 'email');

@@ -30,13 +30,14 @@ from datetime import datetime, timedelta, timezone
 from pymongo import UpdateOne
 
 from .. import SCHEMA_VERSION
+from ..erasure import ErasedNames
 from ..ids import parse_cin, is_llpin
 from ..names import normalize_name
 from ..privacy import email_is_personal
 from ..util import parse_date
 from . import cache, places
 from .caps import meters
-from .infyner import PROVIDER, COST_INR, NotConfigured, VendorUnavailable
+from .infyner import COST_INR, PROVIDER, NotConfigured, VendorUnavailable, search_source
 
 FACTS_TTL = timedelta(days=90)
 
@@ -55,7 +56,7 @@ def _keep_raw(rawstore, answer, op, key, provider=PROVIDER):
     and marked as holding personal data (directors' names)."""
     if rawstore is None or not answer.raw:
         return None
-    return rawstore.put(answer.raw, source=f"vendor_{provider}", url=f"{provider}://{op}/{key}",
+    return rawstore.put(answer.raw, source=search_source(provider) if op == "search" else f"vendor_{provider}", url=f"{provider}://{op}/{key}",
                         content_type="application/json", redact=False, personal=True).key
 
 
@@ -99,6 +100,7 @@ class Waterfall:
         self.db, self.rawstore, self.caps, self.client, self.log, self.clock = db, rawstore, caps, client, log, clock
         self.meters = meters(db, caps, clock=clock)
         self.stats = Counter()
+        self.erased = ErasedNames(db)
         self.sandbox = bool(getattr(client, "sandbox", False))
         self.provider = f"{PROVIDER}_sandbox" if self.sandbox else PROVIDER   # sandbox answers never mix with live ones
 
@@ -171,7 +173,12 @@ class Waterfall:
             self.stats[f"{op}_cap_reached"] += 1
             return None, True
         a = call()
-        raw_key = _keep_raw(self.rawstore, a, op, key, self.provider)
+        named = a.fields.get("directors") or []
+        kept = [d for d in named if not self.erased.erased(d.get("name") or "")]
+        if len(kept) != len(named):               # someone asked to be erased: neither their name nor the answer holding it is kept
+            a.fields["directors"] = kept
+            self.stats["erased_directors_dropped"] += len(named) - len(kept)
+        raw_key = _keep_raw(self.rawstore, a, op, key, self.provider) if len(kept) == len(named) else None
         doc = cache.put(self.db, self.provider, op, key, status=a.status,
                         result={"fields": a.fields, "items": a.items, "error": a.error} if a.status != "not_found" else None,
                         kind=kind, raw_ref={"key": raw_key} if raw_key else None,

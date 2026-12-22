@@ -254,8 +254,8 @@ class MongoSink:
                                       "seen_at": r.fetched_at}
             on_insert = {"kind": c["kind"], "state": "UP", "ids": c["ids"], "former_names": [],
                          "first_seen_at": now, "schema_version": SCHEMA_VERSION}
-            if c.get("cohort"):
-                on_insert["cohort"] = c["cohort"]
+            if c.get("cohort"):          # set on a known company too: an earlier load may not have read its date
+                sets["cohort"] = c["cohort"]
             ops.append(UpdateOne({"_id": c["_id"]},
                                  {"$setOnInsert": on_insert, "$set": sets, "$addToSet": {"sources": r.source}},
                                  upsert=True))

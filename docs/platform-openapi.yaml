@@ -1079,7 +1079,9 @@ components:
             needs:
               type: object
               properties:
-                rules_confirmed: {type: boolean}
+                deadlines_confirmed: {type: boolean, description: A chartered accountant has signed off the deadline rules.}
+                schemes_confirmed: {type: boolean, description: "The platform's rules engine gave the scheme verdicts, or a chartered accountant signed off ours."}
+                rules_confirmed: {type: boolean, description: Both of the above. A first email needs both.}
                 rules_version: {type: string}
                 verdicts_by: {type: string}
                 computed_at: {type: string, format: date-time}

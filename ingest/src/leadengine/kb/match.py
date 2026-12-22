@@ -28,8 +28,9 @@ measured against labels the matcher never saw.
 """
 import hashlib
 import math
+import re
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 
 from ..ids import parse_cin
@@ -119,12 +120,18 @@ class Decision:
     decided_by: str | None = "matcher"
 
 
+_INITIAL_P = re.compile(r"\s+P\.?\s+(LIMITED|LTD)\.?\s*$", re.IGNORECASE)
+
+
 def company_from(cid: str, name: str, kind: str, inc_date: str | None, nic_division: str | None = None) -> Company:
     """A Company as the matcher sees it. The legal form comes from the name; a CIN of type OPC says
     "one person company" even when the name lost its "(OPC)", and a name with no form at all takes the
     form its CIN type implies."""
     k = normalize_name(name)
     cin = parse_cin(cid)
+    if cin and cin.type_code == "PLC" and k.legal_form == "pvt ltd" and (initial := _INITIAL_P.search(name)):
+        # a public company's "GOMTI P LIMITED" ends in the initial P; it is not "GOMTI (P) LIMITED"
+        k = replace(normalize_name(name[:initial.start()] + " P"), legal_form="ltd")
     form = k.legal_form
     if cin and cin.type_code == "OPC":
         form = "opc pvt ltd"
@@ -867,7 +874,7 @@ def decide(s: Startup, index: CompanyIndex, exact: list[Candidate], fuzzy: list[
 
     if top.method == "exact_name":
         exact_ids = [x for x in cands if x.method == "exact_name"]
-        written = top.evidence.get("form_in_name", True)
+        written = ev["form_in_name"] = top.evidence.get("form_in_name", True)
         dated = beyond_ev["founder_year_agrees"] is True or beyond_ev["listed_soon_after_incorporation"] is True
         # "Kunjal Industries Pvt Ltd" and the brand "Kunjal": the founder wrote the registered name out, and
         # it is not this company's, so "Kunjal" matching KUNJAL PRIVATE LIMITED is another company's name
@@ -927,10 +934,16 @@ def _show(s: Startup, c: Company, cand: Candidate) -> dict:
     return out
 
 
+def _bare_name(d: Decision) -> bool:
+    """Linked on a name with no legal form in it, which may be a brand rather than the registered name."""
+    return d.method == "exact_name" and d.evidence.get("form_in_name") is False
+
+
 def one_to_one(decisions: dict[str, Decision], index: CompanyIndex) -> int:
     """A company is one startup. Two portal entries with the same registered name (an exact or a
-    manual link) are one startup listed twice and both keep the link; a Splink link to a company that
-    another startup also claims goes to a person. Returns the number of links sent to review."""
+    manual link) are one startup listed twice and both keep the link. A Splink link to a company that
+    another startup also claims goes to a person, and so does a link on a bare name ("Nexora") when
+    another startup wrote the registered name in full. Returns the number of links sent to review."""
     claims = defaultdict(list)
     for k, d in decisions.items():
         if d.status == "linked":
@@ -939,9 +952,10 @@ def one_to_one(decisions: dict[str, Decision], index: CompanyIndex) -> int:
     for cid, keys in claims.items():
         if len(keys) < 2:
             continue
+        in_full = {k for k in keys if decisions[k].method != "splink" and not _bare_name(decisions[k])}
         for k in keys:
             d = decisions[k]
-            if d.method != "splink":
+            if d.method != "splink" and not (_bare_name(d) and in_full):
                 continue
             others = sorted(x for x in keys if x != k)
             d.evidence["why_review"] = (f"{index.by_id[cid].name} is also linked to {', '.join(others)}; "
