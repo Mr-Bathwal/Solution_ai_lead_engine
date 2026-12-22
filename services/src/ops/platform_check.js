@@ -44,7 +44,7 @@ export async function platformCheck({ cfg, deps, fetch = globalThis.fetch, notif
     try {
       const a = await post(fetch, `${env.RULES_ENGINE_URL.replace(/\/+$/, '')}/v1/verdicts`, env.RULES_ENGINE_KEY ?? '', { company: {
         kind: 'company', type_code: 'PTC', state: 'UP', incorporated: TEST_COMPANY.incorporated, as_of: clock().toISOString().slice(0, 10),
-        district: 'Lucknow', sector: 'SaaS, IT & Cloud', stage: null, startinup_listed: false, incubated: false, dpiit_recognised: null } });
+        district: 'Lucknow', sector: 'SaaS, IT & Cloud', stage: null, startinup_listed: null, incubated: null, dpiit_recognised: null } });
       const problems = [];
       if (a.status !== 200) problems.push(`answered ${a.status}`);
       if (!a.json) problems.push('the answer is not JSON');

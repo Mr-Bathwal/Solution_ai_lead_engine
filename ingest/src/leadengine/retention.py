@@ -36,13 +36,21 @@ def vendor_prefixes(cid: str, provider: str = PROVIDER) -> list[str]:
     return [f"vendor_{provider}/{sha256_text(f'{provider}://{op}/{cid}')[:16]}/" for op in ("lookup", "profile")]
 
 
-def erase_vendor_raw(raw, cid: str) -> int:
-    """Deletes every stored vendor answer about `cid`. Returns how many objects were removed."""
+def erase_vendor_raw(raw, cid: str, db=None) -> int:
+    """Deletes every stored vendor answer about `cid`: its lookups and profiles, and (given `db`) every
+    name search whose answer listed it, which is stored under the searched name, not the CIN. Returns
+    how many objects were removed."""
     n = 0
     for prefix in vendor_prefixes(cid):
         for key in list(raw.keys_under(prefix)):
             if raw.delete(key):
                 n += 1
+    if db is not None:
+        for d in db.enrichment_cache.find({"provider": PROVIDER, "op": "search", "result.items.cin": {"$in": [cid, cid.lower()]},
+                                           "raw_ref.key": {"$type": "string"}}, {"raw_ref": 1}):
+            if raw.delete(d["raw_ref"]["key"]):
+                n += 1
+            db.enrichment_cache.update_one({"_id": d["_id"]}, {"$set": {"raw_ref": None}})
     return n
 
 

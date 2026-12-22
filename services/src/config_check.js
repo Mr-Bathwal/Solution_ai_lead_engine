@@ -55,6 +55,7 @@ export function configProblems({ caps, outreach, llm, monitor }) {
   for (const [task, t] of Object.entries(llm?.tasks ?? {})) {
     need(Object.hasOwn(models, t?.model), 'llm.json', `task ${task} uses model "${t?.model}", which is not in models`);
     need(isPos(t?.max_output_tokens), 'llm.json', `task ${task} needs a positive max_output_tokens`);
+    for (const [lang, n] of Object.entries(t?.max_output_tokens_by_language ?? {})) need(isPos(n), 'llm.json', `task ${task}: max_output_tokens_by_language.${lang} must be positive`);
   }
 
   // monitor.json

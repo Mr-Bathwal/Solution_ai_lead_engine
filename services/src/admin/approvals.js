@@ -80,7 +80,8 @@ export async function decideApproval(db, { id, decision, user, note, subject, bo
   const store = new MessageStore(db, { clock });
   const current = await store.byId(_id);
   if (!current) throw new RangeError('no such message');
-  const edit = typeof subject === 'string' && typeof body === 'string' ? { subject, body } : null;
+  // only what the person changed need be given: the other part stays as drafted
+  const edit = typeof subject === 'string' || typeof body === 'string' ? { subject: subject ?? current.draft.subject, body: body ?? current.draft.body } : null;
   const r = await store.decide(_id, { decision, user, note, edit, cfg, org });
   if (!r.ok) return { ok: false, qc: r.qc, queued: false };
   let queued = false;

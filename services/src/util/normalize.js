@@ -11,7 +11,7 @@ const EMAIL_RX = /^[\p{L}\p{M}\p{N}.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-
 const DOMAIN_RX = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 /** Invisible characters that creep into copied addresses: zero-width spaces and joiners, BOM. */
-const INVISIBLE = /[​-‍⁠﻿]/g;
+const INVISIBLE = /[\u200B-\u200D\u2060\uFEFF]/g;
 
 /** A host name in its ASCII form: "डाक.भारत" -> "xn--11bx1g.xn--h2brj9c". Null if it is not one. */
 function asciiHost(host) {
@@ -27,7 +27,7 @@ function asciiHost(host) {
  */
 export function normalizeEmail(input) {
   if (typeof input !== 'string') return null;
-  let s = input.replace(INVISIBLE, '').replace(/ /g, ' ').trim();
+  let s = input.replace(INVISIBLE, '').replace(/\u00A0/g, ' ').trim();
   const named = /<([^<>\s]+)>\s*$/.exec(s); // display-name form: Name <address>
   if (named) s = named[1];
   s = s.replace(/^mailto:/i, '').replace(/^[<("']+|[>)"']+$/g, '').replace(/[.,;:]+$/, '').normalize('NFC');

@@ -54,6 +54,8 @@ Content-Type: application/json
 - Only public, company-level facts are sent; nothing about any person.
 - If the endpoint is slow or down, the engine falls back to its provisional rules and labels the verdicts as such. A timeout of 10 seconds is assumed.
 - **Volume:** the engine asks once per company per night: about 12,700 calls today, growing by about 2,500 a month (and by roughly 290,000 at once if the MCA back files to 2016 are loaded). A batch endpoint (many companies per call) is strongly preferred; with a single-company endpoint the engine will stop calling for the night after a few consecutive failures, so an outage cannot hold the nightly up for hours.
+- `startinup_listed` and `incubated` are `true` or `null`: `null` means the engine has not seen the company there, which is not a no. `incorporated` is `null` when the engine holds no date.
+- Each verdict may carry `benefit`, one line on what the founder gets: the email, the company page and Admin show it.
 - An unknown fact must never produce "not eligible". It should produce "check required" with the fact listed under `missing`.
 - A "closed" verdict should carry the date until which it holds (`valid_until`): the engine's own rules downgrade a closed verdict to "check required" once that date passes, because a wrong "closed" stops a founder applying.
 
@@ -65,13 +67,13 @@ The engine serves its own Admin pages today (`node services/src/cli.js admin`): 
 |---|---|
 | `GET /api/pipeline?month=YYYY-MM` | Funnel counts, holdout size, cohorts, sector themes, districts, the month's shortlist, latest runs, cap usage, rules status |
 | `GET /api/companies?q=&stage=&cohort=&page=` | A page of companies with stage and fit |
-| `GET /api/companies/{CIN or LLPIN}` | One company: every fact with its source and date, fit score explained, deadline calendar, scheme verdicts, portal entries, timeline. Personal data is hidden. |
+| `GET /api/companies/{id}` | One company, by CIN or LLPIN: every fact with its source and date, fit score explained, deadline calendar, scheme verdicts, portal entries, timeline. Personal data is hidden. |
 | `GET /api/companies/{id}?personal=1` | The same with directors' names and portal team members. Admin role only, and logged. |
 | `GET /api/review` | Portal startups the matcher was not sure about, with candidates. Team members are given as a count only. |
 | `POST /api/review` | `{"entity": "UPLC_...", "company": "CIN", "decision": "same" or "different" or "unsure", "note": "..."}`. Reviewer role or higher; logged. |
 | `GET /api/approvals` | Outreach emails waiting for a person, with their quality-check result, and what happened to recent ones (Phase 3) |
 | `GET /api/approvals/{id}` | One email: the text, its evidence pack, every quality check, the compliance gate's last answer and its history |
-| `POST /api/approvals/{id}` | `{"decision": "approve" or "reject", "subject": "...", "body": "...", "note": "..."}`; subject and body only when edited. An edit that fails the quality check is refused (422). Reviewer role or higher; logged. |
+| `POST /api/approvals/{id}` | `{"decision": "approve" or "reject", "subject": "...", "body": "...", "note": "..."}`; subject or body only if the person changed it (a part left out stays as drafted). An edit that fails the quality check is refused (422). Reviewer role or higher; logged. |
 | `POST /api/approvals/{id}/outcome` | `{"outcome": "replied" or "bounced" or "complained"}` for a sent email, until replies are read automatically; a bounce or complaint also suppresses the address |
 | `POST /api/approvals/{id}/resolve` | `{"sent": "yes" or "no"}` for an email whose send was interrupted, after a person has checked the mailbox's Sent folder |
 | `GET /api/signals` | Funding news matched to a UP company, waiting for a person, and the latest decisions |
@@ -93,7 +95,7 @@ The engine serves its own Admin pages today (`node services/src/cli.js admin`): 
 | `POST /api/calls/{id}` | `{"note": "..."}` marks the call dealt with. Reviewer role or higher; logged |
 | `GET /api/results?month=YYYY-MM` | The month's lift over the holdout (with confidence intervals), costs per shortlisted, engaged and paying company, channel health (mailboxes, WhatsApp, calls, replies, page opens) and campaign results |
 | `GET /api/alerts` | Open alerts, most severe first: `_id`, `kind`, `severity` (`critical`, `warn`, `info`), `message`, first and last seen |
-| `POST /api/events` | The platform's sign-ups, service requests and payments, signed with `EVENTS_SECRET` (section 4.1); no sign-in |
+| `POST /api/events` | The platform's sign-ups, service requests and payments, signed with `PLATFORM_EVENTS_SECRET` (section 4.1); no sign-in |
 | `POST /mcp` | The MCP tools over JSON-RPC (section 4.2), one message in and one answer out; any role, with a token or the platform's headers (not a browser session) |
 
 **Sign-in today:** each person has a token (`node services/src/cli.js admin:user email role`), and the API takes it as `Authorization: Bearer <token>`. The roles are viewer, reviewer and admin. Every sign-in, sign-out, refused token, reveal of personal data and review decision is written to `audit_log`; wrong tokens are throttled per address, and signing out ends the session on the server, not just in the browser. Link targets in the JSON (`source_url`) are always http(s) or null.
@@ -242,7 +244,7 @@ X-Signature: sha256=<hex HMAC-SHA256 of the raw request body, keyed with PLATFOR
 
 - **`id`** is yours and unique: a resent event is recorded once.
 - **`company_id`** is the CIN or LLPIN. The claim handed it to the platform at sign-up (section 3.1). For a founder who came another way, send it if their business profile has one; the engine still records the event, with no lead.
-- **`at`** is when it happened, with its time zone.
+- **`at`** is when it happened, as an ISO date and time with its time zone (`Z` or `+05:30`); without one, in the future, or more than a year old, it is refused.
 - **`amount_paise`** applies to payments only, in whole paise. `reference` is the Razorpay payment id, kept for reconciliation.
 - **Nothing about the person** (name, email, phone, user id) is to be sent; anything beyond these fields is dropped. (The one exception is `consent_withdrawn`, below.)
 - **A wrong or missing signature** gets 401 and is logged. After ten in a minute from one address, the engine answers 429 for a minute.
@@ -264,7 +266,7 @@ Reminders and scheme alerts sent by email go out through the platform's mail (se
   "channel": "email", "address": "founder@example.in", "purpose": "deadline_reminders" }
 ```
 
-- **`channel`** is `email`, `whatsapp` or `voice`; **`address`** is the email address or phone number that withdrew.
+- **`channel`** is `email`, `whatsapp` or `voice`; **`address`** is the email address or phone number that withdrew. One we cannot read comes back as `"ok": false`; correct it and send it again with the same `id`.
 - **`purpose`** is one of `deadline_reminders`, `service_updates`, `scheme_alerts`, `marketing` or `callback`. Leave it out to withdraw every purpose on that channel.
 - The engine records a withdrawal in its consent ledger for each purpose still granted to that address, and stops sending at once. The address is used only to find the ledger entries; it is not stored with the event. The result lists the purposes it withdrew (`"withdrawn": ["deadline_reminders"]`), empty if none was granted.
 - This is the one event that carries a person's address, because consent belongs to the address. Send it over the same signed request as the others.

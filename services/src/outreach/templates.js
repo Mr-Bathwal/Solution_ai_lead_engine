@@ -30,10 +30,20 @@ function signature(sender, org) {
 }
 
 /** The name without its legal form, for a subject that would otherwise be too long: "Vezras Technologies". */
-export const shortName = (name) => String(name).replace(/\s+(private limited|pvt\.?\s?ltd\.?|limited|llp)$/i, '').trim();
+export const shortName = (name) => String(name).replace(/\s+(?:\(opc\)\s+)?(private limited|pvt\.?\s?ltd\.?|limited|llp)$/i, '').trim();
 const SUBJECT_MAX = 90;
-/** The subject with the full name, or the short name when the full one would make it longer than SUBJECT_MAX. */
-const subjectWith = (name, make) => (make(name).length <= SUBJECT_MAX ? make(name) : make(shortName(name)));
+/** Whole words of `text`, at most `max` characters with the "…" that marks the cut; a joining word never comes last. */
+function cutAtWord(text, max) {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
+  const whole = /\s/.test(cut) ? cut.replace(/\s+\S*$/, '') : cut;
+  return `${whole.replace(/(?:\s+(?:and|for|of|&))+$/i, '')}…`;
+}
+/** The subject with the full name; with the short name when that is too long; else with the short name cut at a word. */
+const subjectWith = (name, make) => {
+  for (const n of [name, shortName(name)]) if (make(n).length <= SUBJECT_MAX) return make(n);
+  return make(cutAtWord(shortName(name), SUBJECT_MAX - make('').length));
+};
 
 const EN = {
   firstSubject: (p) => subjectWith(p.company.name, (n) => `${n}: your next filing dates`),
@@ -178,7 +188,8 @@ export function templateDraft(pack, { kind, language = 'en', sender, org, firstS
     const blocks = [t.greeting(pack), `${t.followIntro(pack, firstSentOn)} ${t.followNext(brief, next)}`,
       `${t.followPage}\n${PAGE_URL}`, t.followClose, sign, t.followWhy(pack)];
     const subject = t.followSubject(firstSubject);
-    return { subject: subject.length <= SUBJECT_MAX ? subject : t.followSubject(firstSubject.replace(pack.company.name, shortName(pack.company.name))), body: blocks.join('\n\n') };
+    const brieferSubject = t.followSubject(firstSubject.replace(pack.company.name, shortName(pack.company.name)));
+    return { subject: subject.length <= SUBJECT_MAX ? subject : cutAtWord(brieferSubject, SUBJECT_MAX), body: blocks.join('\n\n') };
   }
   if (kind === 'new_need') {
     if (!pack.need || !pack.thread?.first_sent_on) throw new TypeError('a new-need message needs pack.need and the first email\'s date');

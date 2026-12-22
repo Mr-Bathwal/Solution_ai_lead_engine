@@ -29,6 +29,7 @@ tags:
 paths:
   /v1/verdicts:
     post:
+      operationId: schemeVerdicts
       tags: [platform]
       summary: Scheme verdicts for one company (RULES_ENGINE_URL + /v1/verdicts)
       description: |
@@ -62,6 +63,7 @@ paths:
                     items: { $ref: "#/components/schemas/Verdict" }
   /onboarding:
     post:
+      operationId: onboarding
       tags: [platform]
       summary: Pre-filled sign-up after a claim (PLATFORM_ONBOARDING_URL)
       description: |
@@ -88,6 +90,7 @@ paths:
                   signup_url: { type: string, format: uri, pattern: "^https://", description: must be https }
   /notify:
     post:
+      operationId: notify
       tags: [platform]
       summary: A reminder or a scheme alert for a signed-up founder (PLATFORM_NOTIFY_URL)
       description: |
@@ -115,6 +118,7 @@ paths:
                   id: { type: string, description: "the platform's notification id" }
   /api/events:
     post:
+      operationId: sendEvents
       tags: [engine]
       summary: Sign-ups, service requests and payments, so the engine can attribute them
       description: |
@@ -122,6 +126,7 @@ paths:
         PLATFORM_EVENTS_SECRET>`. A resent event (same `id`) is recorded once. Events whose `id` starts
         with `test_` are checked and answered but not recorded. After ten wrong signatures in a minute
         from one address the engine answers 429 for a minute.
+      security: [{ eventSignature: [] }]
       parameters:
         - name: X-Signature
           in: header
@@ -142,12 +147,13 @@ paths:
         "200": { description: "recorded (each event's result inside)", content: { application/json: { schema: { $ref: "#/components/schemas/EventsResult" } } } }
         "400": { description: "not JSON, or neither one event nor { events }" }
         "401": { description: bad or missing signature }
-        "413": { description: more than 100 events }
+        "413": { description: "more than 100 events, or a body over 256 KB" }
         "422": { description: every event in the request was invalid, content: { application/json: { schema: { $ref: "#/components/schemas/EventsResult" } } } }
         "429": { description: too many wrong signatures from this address }
         "503": { description: PLATFORM_EVENTS_SECRET is not configured on the engine }
   /mcp:
     post:
+      operationId: mcp
       tags: [engine]
       summary: The engine's MCP tools for Mr. AI (JSON-RPC 2.0, streamable HTTP without a stream)
       description: |
@@ -173,35 +179,52 @@ paths:
         "403": { description: "a browser session instead of a bearer token, or another origin" }
   /api/pipeline:
     get:
+      operationId: getPipeline
       tags: [engine]
       summary: Funnel, cohorts, sectors, districts, the shortlist, runs, caps (the Pipeline page)
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
       parameters: [{ name: month, in: query, schema: { type: string, pattern: "^\\d{4}-\\d{2}$" } }]
-      responses: { "200": { description: JSON } }
+      responses:
+        "200": { description: JSON, content: { application/json: { schema: { $ref: "#/components/schemas/Pipeline" } } } }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "429": { $ref: "#/components/responses/Throttled" }
   /api/companies:
     get:
+      operationId: getCompanies
       tags: [engine]
       summary: UP companies, 50 a page, searchable by name or CIN and filtered by stage and cohort (the Companies page)
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
       parameters:
-        - { name: q, in: query, schema: { type: string }, description: part of a name, or a CIN or LLPIN }
+        - { name: q, in: query, schema: { type: string }, description: "part of a name, or a CIN or LLPIN" }
         - { name: stage, in: query, schema: { type: string } }
         - { name: cohort, in: query, schema: { type: string, pattern: "^\\d{4}-\\d{2}$" } }
         - { name: page, in: query, schema: { type: integer, minimum: 1 } }
-      responses: { "200": { description: JSON } }
+      responses:
+        "200": { description: JSON, content: { application/json: { schema: { $ref: "#/components/schemas/CompanyList" } } } }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "429": { $ref: "#/components/responses/Throttled" }
   /api/approvals:
     get:
+      operationId: getApprovals
       tags: [engine]
       summary: Drafted emails waiting for a person, with their quality check and evidence (the Approvals page)
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
-      responses: { "200": { description: JSON } }
+      responses:
+        "200": { description: JSON, content: { application/json: { schema: { $ref: "#/components/schemas/Approvals" } } } }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "429": { $ref: "#/components/responses/Throttled" }
   /api/review:
     get:
+      operationId: getReview
       tags: [engine]
       summary: Portal startups the matcher was unsure about, with candidates, the AI's advice and the news waiting (the Review page)
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
-      responses: { "200": { description: JSON } }
+      responses:
+        "200": { description: JSON, content: { application/json: { schema: { $ref: "#/components/schemas/Review" } } } }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "429": { $ref: "#/components/responses/Throttled" }
     post:
+      operationId: postReview
       tags: [engine]
       summary: A person's decision on one candidate match (reviewer role or higher; logged before it is saved; applies at the next knowledge-base build)
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
@@ -219,35 +242,55 @@ paths:
                 note: { type: string, maxLength: 500 }
       responses:
         "200": { description: saved }
-        "400": { description: not a pair the matcher proposed, or a bad decision }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "409": { $ref: "#/components/responses/Replayed" }
+        "429": { $ref: "#/components/responses/Throttled" }
+        "400": { description: "not a pair the matcher proposed, or a bad decision" }
         "403": { description: reviewers only }
   /api/alerts:
     get:
+      operationId: getAlerts
       tags: [engine]
       summary: The monitor's open alerts, most severe first
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
-      responses: { "200": { description: JSON } }
+      responses:
+        "200": { description: JSON, content: { application/json: { schema: { $ref: "#/components/schemas/Alerts" } } } }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "429": { $ref: "#/components/responses/Throttled" }
   /api/results:
     get:
+      operationId: getResults
       tags: [engine]
       summary: The month's shortlist against its holdout, the month's costs, channel health (the Results page)
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
       parameters: [{ name: month, in: query, schema: { type: string, pattern: "^\\d{4}-\\d{2}$" } }]
-      responses: { "200": { description: JSON } }
+      responses:
+        "200": { description: JSON, content: { application/json: { schema: { $ref: "#/components/schemas/Results" } } } }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "429": { $ref: "#/components/responses/Throttled" }
   /api/inbox:
     get:
+      operationId: getInbox
       tags: [engine]
       summary: Replies waiting for a person, recent ones, and mail that matched nothing (the Inbox page)
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
-      responses: { "200": { description: JSON } }
+      responses:
+        "200": { description: JSON, content: { application/json: { schema: { $ref: "#/components/schemas/Inbox" } } } }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "429": { $ref: "#/components/responses/Throttled" }
   /api/calls:
     get:
+      operationId: getCalls
       tags: [engine]
       summary: Call backs a person must make or follow up, and recent calls (the Calls page)
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
-      responses: { "200": { description: JSON } }
+      responses:
+        "200": { description: JSON, content: { application/json: { schema: { $ref: "#/components/schemas/Calls" } } } }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "429": { $ref: "#/components/responses/Throttled" }
   /api/audit:
     get:
+      operationId: getAudit
       tags: [engine]
       summary: The audit log, newest first, 100 a page (admin role only; reading it is itself logged)
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
@@ -258,16 +301,23 @@ paths:
         - { name: to, in: query, schema: { type: string, format: date } }
         - { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 1000 } }
       responses:
-        "200": { description: JSON }
+        "200": { description: JSON, content: { application/json: { schema: { $ref: "#/components/schemas/AuditLog" } } } }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "429": { $ref: "#/components/responses/Throttled" }
         "400": { description: a filter that is not valid }
         "403": { description: admins only }
   /api/labels:
     get:
+      operationId: getLabels
       tags: [engine]
       summary: Pairs to label to measure the matcher (held-out links first), with the precision so far
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
-      responses: { "200": { description: JSON } }
+      responses:
+        "200": { description: JSON, content: { application/json: { schema: { $ref: "#/components/schemas/Labels" } } } }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "429": { $ref: "#/components/responses/Throttled" }
     post:
+      operationId: postLabels
       tags: [engine]
       summary: A person's label on one pair (reviewer role or higher; logged)
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
@@ -285,16 +335,24 @@ paths:
                 note: { type: string, maxLength: 500 }
       responses:
         "200": { description: saved }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "409": { $ref: "#/components/responses/Replayed" }
+        "429": { $ref: "#/components/responses/Throttled" }
         "400": { description: "not a pair the matcher proposed, or a bad decision" }
         "403": { description: reviewers only }
   /api/signals:
     get:
+      operationId: getSignals
       tags: [engine]
       summary: Funding news the engine matched to a UP company, waiting for a person (newest first), and the latest decisions
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
-      responses: { "200": { description: JSON } }
+      responses:
+        "200": { description: JSON, content: { application/json: { schema: { $ref: "#/components/schemas/Signals" } } } }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "429": { $ref: "#/components/responses/Throttled" }
   /api/signals/{id}:
     post:
+      operationId: postSignalsById
       tags: [engine]
       summary: A person confirms or rejects one news item (reviewer role or higher; logged before it is saved). A confirmed item shows on the company's page
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
@@ -312,17 +370,24 @@ paths:
                 note: { type: string, maxLength: 500 }
       responses:
         "200": { description: saved }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "429": { $ref: "#/components/responses/Throttled" }
         "400": { description: a decision that is not confirm or reject }
         "403": { description: reviewers only }
         "404": { description: no such news item }
         "409": { description: already decided }
   /api/exports:
     get:
+      operationId: getExports
       tags: [engine]
       summary: Bulk export requests and their status (design 7.11)
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
-      responses: { "200": { description: JSON } }
+      responses:
+        "200": { description: JSON, content: { application/json: { schema: { $ref: "#/components/schemas/Exports" } } } }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "429": { $ref: "#/components/responses/Throttled" }
     post:
+      operationId: postExports
       tags: [engine]
       summary: Ask for a company-level CSV; an admin who is not the person asking must approve it
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
@@ -342,11 +407,15 @@ paths:
                 max_rows: { type: integer, minimum: 1, maximum: 20000, default: 5000 }
                 include_contacts: { type: boolean, description: "company addresses only, never a person's or one that opted out" }
       responses:
-        "201": { description: the request, waiting for an admin }
+        "201": { description: "the request, waiting for an admin" }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "409": { $ref: "#/components/responses/Replayed" }
+        "429": { $ref: "#/components/responses/Throttled" }
         "400": { description: a bad filter or a missing reason }
         "403": { description: reviewers and admins only }
   /api/exports/{id}:
     post:
+      operationId: postExportsById
       tags: [engine]
       summary: Approve or reject an export (admin role; never the person who asked)
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
@@ -363,10 +432,13 @@ paths:
                 note: { type: string, maxLength: 500 }
       responses:
         "200": { description: the decided request }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "429": { $ref: "#/components/responses/Throttled" }
         "403": { description: "not an admin, or the admin who asked" }
         "409": { description: already decided or expired }
   /api/exports/{id}/download:
     get:
+      operationId: getExportsDownloadById
       tags: [engine]
       summary: The CSV, for the person who asked, for 24 hours after approval; every download is logged
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
@@ -378,11 +450,16 @@ paths:
         "410": { description: the 24 hours are over }
   /api/mca:
     get:
+      operationId: getMca
       tags: [engine]
       summary: MCA monthly files waiting, failed (with the reason) and loaded
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
-      responses: { "200": { description: JSON } }
+      responses:
+        "200": { description: JSON, content: { application/json: { schema: { $ref: "#/components/schemas/McaFiles" } } } }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "429": { $ref: "#/components/responses/Throttled" }
     post:
+      operationId: postMca
       tags: [engine]
       summary: Upload the month's MCA workbook (admin role, with a token); the nightly run loads it
       security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
@@ -393,11 +470,194 @@ paths:
           application/octet-stream: { schema: { type: string, format: binary, maxLength: 31457280 } }
       responses:
         "201": { description: "saved to the inbox, with its file name, size and sha256" }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "429": { $ref: "#/components/responses/Throttled" }
         "400": { description: not an .xlsx workbook }
         "409": { description: the same file is already waiting or loaded }
         "413": { description: larger than 30 MB }
+  /api/companies/{id}:
+    get:
+      operationId: getCompaniesById
+      tags: [engine]
+      summary: "One company: every fact with its source and date, the fit score explained, deadlines, scheme verdicts and timeline"
+      security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: CIN or LLPIN }
+        - { name: personal, in: query, schema: { enum: ["1"] }, description: "directors' names and portal team members; admin role only, and logged" }
+      responses:
+        "200": { description: JSON, content: { application/json: { schema: { $ref: "#/components/schemas/Company" } } } }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/Throttled" }
+  /api/approvals/{id}:
+    get:
+      operationId: getApprovalsById
+      tags: [engine]
+      summary: "One email: the text, its evidence pack, every quality check, the gate's last answer and its history"
+      security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{24}$" } }
+      responses:
+        "200": { description: JSON, content: { application/json: { schema: { $ref: "#/components/schemas/Approval" } } } }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/Throttled" }
+    post:
+      operationId: postApprovalsById
+      tags: [engine]
+      summary: "Approve or reject one email (reviewer role or higher; logged). Send subject or body only if the person changed it: a part left out stays as drafted"
+      security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{24}$" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { enum: [approve, reject] }
+                subject: { type: string }
+                body: { type: string }
+                note: { type: string, maxLength: 1000 }
+      responses:
+        "200": { description: saved, content: { application/json: { schema: { type: object, properties: { saved: { type: boolean }, queued: { type: boolean, description: "the send is queued; the gate still decides when" } } } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Replayed" }
+        "422": { description: "the edited text fails the quality check; nothing is saved", content: { application/json: { schema: { type: object, properties: { error: { type: string }, checks: { type: array, items: { type: object, properties: { id: { type: string }, ok: { type: boolean }, detail: { type: [string, "null"] } } } } } } } } }
+        "429": { $ref: "#/components/responses/Throttled" }
+        "503": { $ref: "#/components/responses/NotReady" }
+  /api/approvals/{id}/outcome:
+    post:
+      operationId: postApprovalsOutcomeById
+      tags: [engine]
+      summary: "What came back for a sent email, when a person saw it first; a bounce or complaint also suppresses the address"
+      security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{24}$" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [outcome]
+              properties:
+                outcome: { enum: [replied, bounced, complained] }
+                note: { type: string }
+      responses:
+        "200": { description: saved, content: { application/json: { schema: { type: object, properties: { saved: { type: boolean } } } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Replayed" }
+        "429": { $ref: "#/components/responses/Throttled" }
+        "503": { $ref: "#/components/responses/NotReady" }
+  /api/approvals/{id}/resolve:
+    post:
+      operationId: postApprovalsResolveById
+      tags: [engine]
+      summary: "Settle an email whose send was interrupted, after a person looked in the mailbox's Sent folder"
+      security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{24}$" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sent]
+              properties:
+                sent: { enum: ["yes", "no"], description: "no sends it again" }
+      responses:
+        "200": { description: saved, content: { application/json: { schema: { type: object, properties: { saved: { type: boolean }, status: { enum: [sent, approved] } } } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Replayed" }
+        "429": { $ref: "#/components/responses/Throttled" }
+        "503": { $ref: "#/components/responses/NotReady" }
+  /api/inbox/{id}:
+    get:
+      operationId: getInboxById
+      tags: [engine]
+      summary: "One reply: the engine's label and why, what it did, and the email it answers. Text and sender are for reviewers and admins"
+      security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{24}$" } }
+      responses:
+        "200": { description: JSON, content: { application/json: { schema: { $ref: "#/components/schemas/InboxItem" } } } }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/Throttled" }
+    post:
+      operationId: postInboxById
+      tags: [engine]
+      summary: "Correct a reply's label, or mark it dealt with (reviewer role or higher; logged). Opted out or wrong address suppresses the sender"
+      security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{24}$" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                label: { enum: [interested, question, not_now, unsubscribe, wrong_person, unclear], description: "leave out to keep the engine's" }
+                handled: { type: boolean }
+                note: { type: string }
+      responses:
+        "200": { description: saved, content: { application/json: { schema: { type: object, properties: { saved: { type: boolean } } } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Replayed" }
+        "429": { $ref: "#/components/responses/Throttled" }
+        "503": { $ref: "#/components/responses/NotReady" }
+  /api/calls/{id}:
+    get:
+      operationId: getCallsById
+      tags: [engine]
+      summary: "One call: outcome, attempts, history and the gate's reasons. The number and transcript are for reviewers and admins"
+      security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{24}$" } }
+      responses:
+        "200": { description: JSON, content: { application/json: { schema: { $ref: "#/components/schemas/Call" } } } }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/Throttled" }
+    post:
+      operationId: postCallsById
+      tags: [engine]
+      summary: "Mark a call dealt with (reviewer role or higher; logged)"
+      security: [{ adminToken: [] }, { serviceToken: [] }, { platformProxy: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{24}$" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string }
+      responses:
+        "200": { description: saved, content: { application/json: { schema: { type: object, properties: { saved: { type: boolean } } } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignIn" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Replayed" }
+        "429": { $ref: "#/components/responses/Throttled" }
 components:
   securitySchemes:
+    eventSignature: { type: apiKey, in: header, name: X-Signature, description: "sha256=<hex HMAC-SHA256 of the raw body, keyed with PLATFORM_EVENTS_SECRET>" }
     platformKey: { type: http, scheme: bearer, description: "PLATFORM_API_KEY, the engine's key on the platform" }
     rulesKey: { type: http, scheme: bearer, description: RULES_ENGINE_KEY }
     adminToken: { type: http, scheme: bearer, description: "an Admin access token: lead-engine admin:user <email> <role>" }
@@ -419,21 +679,29 @@ components:
         X-Platform-Signature = "sha256=" + hex HMAC-SHA256 of the seven lines "v2", time, METHOD,
         request target (path and query as sent), user, role, body hash, joined by newlines.
         lead-engine admin:platform-headers prints a worked example as curl.
+  responses:
+    SignIn: { description: "no sign-in, or one that is wrong or expired", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Replayed: { description: "already decided, or a signed request that was used before: sign each request afresh", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Throttled: { description: "too many failed sign-ins from this address; wait a minute", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    BadRequest: { description: "a value that is not valid, or a body that is not JSON", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Forbidden: { description: "the person's role does not allow it", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    NotFound: { description: "no such record", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    NotReady: { description: "outreach is not configured on this server", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   schemas:
     VerdictFacts:
       type: object
       required: [kind, state, incorporated, as_of]
       properties:
         kind: { enum: [company, llp] }
-        type_code: { type: string, examples: [PTC, OPC, PLC, NPL, LLP] }
+        type_code: { type: [string, "null"], examples: [PTC, OPC, PLC, NPL, LLP] }
         state: { const: UP }
-        incorporated: { type: string, format: date }
+        incorporated: { type: [string, "null"], format: date, description: null when the engine holds no date }
         as_of: { type: string, format: date }
         district: { type: [string, "null"] }
         sector: { type: [string, "null"], description: "the engine's sector theme" }
         stage: { type: [string, "null"], description: from the startup portals }
-        startinup_listed: { type: boolean }
-        incubated: { type: boolean }
+        startinup_listed: { type: [boolean, "null"], description: "true, or null: the engine has not seen it there, which is not a no" }
+        incubated: { type: [boolean, "null"], description: "true, or null when not known" }
         dpiit_recognised: { type: [boolean, "null"], description: null means unknown }
     Verdict:
       type: object
@@ -443,6 +711,7 @@ components:
         name: { type: string }
         verdict: { enum: [eligible, check_required, not_eligible, closed, held] }
         reason: { type: string }
+        benefit: { type: [string, "null"], description: "one line on what the founder gets; shown in the email, on the company page and in Admin" }
         missing: { type: array, items: { type: string } }
         source_url: { type: [string, "null"], format: uri }
         valid_until: { type: [string, "null"], format: date, description: required with closed }
@@ -494,11 +763,12 @@ components:
         name: { type: string }
     DeadlineReminder:
       type: object
-      required: [channel, to, type, company, title, deadline, link]
+      required: [channel, to, type, idempotency_key, company, title, deadline, link]
       properties:
         channel: { const: email }
         to: { type: string, format: email }
         type: { const: deadline_reminder }
+        idempotency_key: { type: string, maxLength: 300, description: "the same key means the same notification: send it once, and answer 200 again" }
         company: { $ref: "#/components/schemas/CompanyRef" }
         title: { type: string }
         deadline:
@@ -513,11 +783,12 @@ components:
         link: { type: string, format: uri, description: "the company's page" }
     SchemeAlert:
       type: object
-      required: [channel, to, type, company, title, scheme, link]
+      required: [channel, to, type, idempotency_key, company, title, scheme, link]
       properties:
         channel: { const: email }
         to: { type: string, format: email }
         type: { const: scheme_alert }
+        idempotency_key: { type: string, maxLength: 300, description: "the same key means the same notification: send it once, and answer 200 again" }
         company: { $ref: "#/components/schemas/CompanyRef" }
         title: { type: string }
         scheme:
@@ -534,10 +805,15 @@ components:
     Event:
       type: object
       required: [id, type, at, company_id]
+      allOf:
+        - if: { properties: { type: { const: paid } } }
+          then: { required: [amount_paise] }
+        - if: { properties: { type: { const: consent_withdrawn } } }
+          then: { required: [channel, address] }
       properties:
         id: { type: string, pattern: "^[A-Za-z0-9_.:-]{1,100}$", description: "unique; test_... is checked but not recorded" }
         type: { enum: [signed_up, service_request, paid, consent_withdrawn] }
-        at: { type: string, format: date-time, description: "when it happened, with its time zone" }
+        at: { type: string, format: date-time, description: "when it happened, with its time zone (Z or +05:30); not in the future, nor more than a year ago" }
         company_id: { type: string, description: CIN or LLPIN }
         amount_paise: { type: integer, minimum: 0, maximum: 1000000000, description: payments only }
         currency: { const: INR }
@@ -564,3 +840,1003 @@ components:
               known_company: { type: boolean }
               test: { type: boolean }
               withdrawn: { type: array, items: { type: string }, description: "consent_withdrawn only: the purposes withdrawn" }
+    # ---- what the read API answers (taken from the server's own answers; services/test/platform_contract.test.js keeps the paths in step) ----
+    Pipeline:
+      description: The month's funnel and shortlist. Fields may be added; none here is removed without notice.
+      type: object
+      properties:
+        month: {type: string}
+        companies: {type: object, properties: {company: {type: integer}}}
+        funnel:
+          type: object
+          properties:
+            discovered: {type: integer}
+            shortlisted: {type: integer}
+            contacted: {type: integer}
+            engaged: {type: integer}
+            claimed: {type: integer}
+            customer: {type: integer}
+            closed: {type: integer}
+        holdout: {type: integer}
+        cohorts:
+          type: array
+          items:
+            type: object
+            properties:
+              _id: {type: string}
+              total: {type: integer}
+              eligible: {type: integer}
+              holdout: {type: integer}
+              shortlisted: {type: integer}
+              contacted: {type: integer}
+              engaged: {type: integer}
+              claimed: {type: integer}
+              customer: {type: integer}
+              closed: {type: integer}
+        themes: {type: array, items: {type: object, properties: {_id: {type: string}, n: {type: integer}}}}
+        districts: {type: array, items: {type: object, properties: {_id: {type: string}, n: {type: integer}}}}
+        links: {type: object}
+        shortlist:
+          type: array
+          items:
+            type: object
+            properties:
+              rank: {type: integer}
+              company_id: {type: string}
+              name: {type: string}
+              cohort: {type: string}
+              district: {type: string}
+              fit: {type: integer}
+              theme: {type: string}
+              holdout: {type: boolean}
+              stage: {type: string}
+              fit_at_rank: {type: integer}
+              ranked_at: {type: string, format: date-time}
+              next_deadline: {}
+              next_action: {}
+        runs:
+          type: array
+          items:
+            type: object
+            properties:
+              source: {type: string}
+              status: {type: string}
+              started_at: {type: string, format: date-time}
+              finished_at: {type: string, format: date-time}
+              id: {type: string}
+              notes: {type: array, items: {type: string}}
+        usage:
+          type: array
+          items:
+            type: object
+            properties:
+              _id: {type: string}
+              cap: {type: integer}
+              count: {type: integer}
+              meter: {type: string}
+              period: {type: string}
+              updated_at: {type: string, format: date-time}
+        rules:
+          type: object
+          properties:
+            rules_confirmed: {type: boolean}
+            rules_version: {type: string}
+            verdicts_by: {type: string}
+            computed_at: {type: string, format: date-time}
+    Results:
+      description: Lift over the holdout, costs and channel health. Fields may be added; none here is removed without notice.
+      type: object
+      properties:
+        months: {type: array, items: {type: string}}
+        lift:
+          type: object
+          properties:
+            month: {type: string}
+            contacted:
+              type: object
+              properties:
+                companies: {type: integer}
+                contacted: {type: integer}
+                opened: {type: integer}
+                replied: {type: integer}
+                claimed: {type: integer}
+                signed_up: {type: integer}
+                service_request: {type: integer}
+                paid: {type: integer}
+                revenue_paise: {type: integer}
+            holdout:
+              type: object
+              properties:
+                companies: {type: integer}
+                contacted: {type: integer}
+                opened: {type: integer}
+                replied: {type: integer}
+                claimed: {type: integer}
+                signed_up: {type: integer}
+                service_request: {type: integer}
+                paid: {type: integer}
+                revenue_paise: {type: integer}
+            paying: {type: object, properties: {diff: {type: number}, low: {type: number}, high: {type: number}}}
+            signing: {type: object, properties: {diff: {type: number}, low: {type: number}, high: {type: number}}}
+            enough: {type: boolean}
+            verdict: {type: string}
+        costs:
+          type: object
+          properties:
+            month: {type: string}
+            lines:
+              type: array
+              items: {type: object, properties: {item: {type: string}, inr: {type: number}, fixed: {type: [boolean, 'null']}}}
+            total_inr: {type: number}
+            per_shortlisted_inr: {type: number}
+            per_engaged_inr: {type: number}
+            per_paying_inr: {type: number}
+            counts: {type: object}
+        channels:
+          type: object
+          properties:
+            month: {type: string}
+            mailboxes:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: {type: string}
+                  sent: {type: integer}
+                  bounced: {type: integer}
+                  complained: {type: integer}
+                  bouncePct: {type: number}
+                  complaintPct: {type: number}
+                  sent_today: {type: integer}
+                  cap_today: {type: integer}
+                  warmup_day: {type: integer}
+                  paused: {type: boolean}
+                  limits: {type: object, properties: {bounce_pct: {type: number}, complaint_pct: {type: number}}}
+            whatsapp: {type: array}
+            calls: {type: object}
+            call_outcomes: {type: object}
+            inbound:
+              type: array
+              items: {type: object, properties: {kind: {type: string}, label: {type: [string, 'null']}, n: {type: integer}}}
+            page_opens_30d: {type: integer}
+        campaigns:
+          type: array
+          items:
+            type: object
+            properties:
+              code: {type: string}
+              name: {type: string}
+              channel: {type: string}
+              active: {type: boolean}
+              opened: {type: integer}
+              claimed: {type: integer}
+              signed_up: {type: integer}
+              paid: {type: integer}
+              revenue_paise: {type: integer}
+    CompanyList:
+      description: One page of companies. Fields may be added; none here is removed without notice.
+      type: object
+      properties:
+        total: {type: integer}
+        page: {type: integer}
+        size: {type: integer}
+        rows:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              name: {type: string}
+              kind: {type: string}
+              cohort: {type: string}
+              district: {type: string}
+              portal: {type: boolean}
+              lead:
+                type: object
+                properties:
+                  _id: {type: string}
+                  company_id: {type: string}
+                  stage: {type: string}
+                  holdout: {type: boolean}
+                  eligible: {type: boolean}
+                  score: {type: object, properties: {fit: {type: integer}}}
+    Company:
+      description: One company; personal fields are masked unless personal=1. Fields may be added; none here is removed without notice.
+      type: object
+      properties:
+        company:
+          type: object
+          properties:
+            _id: {type: string}
+            kind: {type: string}
+            state: {type: string}
+            name: {type: string}
+            name_norm: {type: string}
+            ids:
+              type: object
+              properties:
+                cin: {type: string}
+                uplc: {type: array, items: {type: string}}
+                uplc_former: {type: [array, 'null'], items: {type: string}}
+                domain: {type: [string, 'null']}
+            cohort: {type: string}
+            sources: {type: array, items: {type: string}}
+            first_seen_at: {type: string, format: date-time}
+            updated_at: {type: string, format: date-time}
+            schema_version: {type: integer}
+            former_names: {type: array}
+            attrs: {type: object}
+        lead:
+          type: object
+          properties:
+            _id: {type: string}
+            company_id: {type: string}
+            stage: {type: string}
+            holdout: {type: boolean}
+            eligible: {type: boolean}
+            eligibility_reasons: {type: array}
+            cohort: {type: string}
+            needs:
+              type: object
+              properties:
+                rules_confirmed: {type: boolean}
+                rules_version: {type: string}
+                verdicts_by: {type: string}
+                computed_at: {type: string, format: date-time}
+                deadlines:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      id: {type: string}
+                      title: {type: string}
+                      form: {type: string}
+                      due: {type: string, format: date}
+                      status: {type: string}
+                      law: {type: string}
+                      source_url: {type: string}
+                schemes:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      scheme_id: {type: string}
+                      name: {type: string}
+                      verdict: {type: string}
+                      benefit: {type: string}
+                      missing: {type: array, items: {type: string}}
+                      source_url: {type: string}
+            shortlist:
+              type: [object, 'null']
+              properties:
+                month: {type: string}
+                rank: {type: integer}
+                fit: {type: integer}
+                as_of: {type: string, format: date-time}
+            score:
+              type: object
+              properties:
+                fit: {type: integer}
+                version: {type: string}
+                theme: {type: object, properties: {name: {type: string}}}
+                components:
+                  type: array
+                  items: {type: object, properties: {key: {type: string}, points: {type: integer}, reason: {type: string}}}
+            created_at: {type: string, format: date-time}
+            updated_at: {type: string, format: date-time}
+        links:
+          type: array
+          items:
+            type: object
+            properties:
+              _id: {type: string}
+              entity_type: {type: string}
+              entity_key: {type: string}
+              company_id: {type: string}
+              status: {type: string}
+              method: {type: string}
+              probability: {type: [number, 'null']}
+              model_version: {type: string}
+              updated_at: {type: string, format: date-time}
+              evidence: {}
+              decided_by: {}
+              candidates:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    company_id: {type: string}
+                    name: {type: string}
+                    probability: {type: number}
+                    method: {type: string}
+                    incorporated: {type: string, format: date}
+              matcher:
+                type: object
+                properties:
+                  status: {type: string}
+                  company_id: {type: string}
+                  method: {type: string}
+                  probability: {type: [number, 'null']}
+        candidate_of:
+          type: array
+          items:
+            type: object
+            properties:
+              _id: {type: string}
+              entity_type: {type: string}
+              entity_key: {type: string}
+              status: {type: string}
+              model_version: {type: string}
+              updated_at: {type: string, format: date-time}
+              probability: {type: [number, 'null']}
+              evidence: {type: object, properties: {why_review: {type: string}}}
+              candidates:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    company_id: {type: string}
+                    name: {type: string}
+                    probability: {type: number}
+                    method: {type: string}
+                    incorporated: {type: string, format: date}
+              matcher:
+                type: object
+                properties: {status: {type: string}, company_id: {}, method: {type: string}, probability: {type: [number, 'null']}}
+              method: {type: [string, 'null']}
+              ai_check:
+                type: [object, 'null']
+                properties:
+                  at: {type: string, format: date-time}
+                  model: {type: string}
+                  prompt_version: {type: string}
+                  verdicts: {type: array, items: {type: object}}
+        startups:
+          type: array
+          items:
+            type: object
+            properties:
+              uplc: {type: string}
+              legal_name: {type: string}
+              entity_type: {type: string}
+              year: {type: integer}
+              since: {type: string, format: date}
+              district: {type: string}
+              team_count: {type: integer}
+              startinup_seen: {type: string, format: date-time}
+              team: {type: array, items: {type: object, properties: {name: {type: string}, role: {type: string}}}}
+              left_portals:
+                type: [array, 'null']
+                items: {type: object, properties: {source: {type: string}, since: {type: string, format: date-time}}}
+        timeline:
+          type: array
+          items:
+            type: object
+            properties: {at: {type: string, format: date-time}, what: {type: string}, detail: {type: string}}
+        signals:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              headline: {type: string}
+              url: {type: string}
+              publisher: {type: string}
+              published_at: {type: string, format: date-time}
+              confirmed_at: {type: string, format: date-time}
+        directors: {type: array}
+        claimed_by: {type: array, items: {type: object, properties: {name: {type: string}, role: {type: string}}}}
+        personal_fields: {type: array, items: {type: string}}
+        personal_shown: {type: boolean}
+    Approvals:
+      description: Emails waiting for a person, and recent ones. Fields may be added; none here is removed without notice.
+      type: object
+      properties:
+        waiting:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              company_id: {type: string}
+              company_name: {type: string}
+              kind: {type: string}
+              language: {type: string}
+              status: {type: string}
+              subject: {type: string}
+              drafter: {type: string}
+              qc_passed: {type: boolean}
+              rules_confirmed: {type: boolean}
+              mailbox: {type: string}
+              recipient:
+                type: object
+                properties:
+                  address: {type: string}
+                  source: {type: string}
+                  legal_basis: {type: string}
+                  personal: {type: boolean}
+                  domain: {type: [string, 'null']}
+                  verification:
+                    type: object
+                    properties: {result: {type: string}, provider: {type: string}, checked_at: {type: string, format: date-time}}
+              created_at: {type: string, format: date-time}
+              updated_at: {type: string, format: date-time}
+              gate: {}
+              approval: {}
+        recent:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              company_id: {type: string}
+              company_name: {type: string}
+              kind: {type: string}
+              language: {type: string}
+              status: {type: string}
+              subject: {type: string}
+              drafter: {type: string}
+              qc_passed: {type: boolean}
+              rules_confirmed: {type: boolean}
+              mailbox: {type: string}
+              recipient:
+                type: object
+                properties:
+                  address: {type: string}
+                  source: {type: string}
+                  legal_basis: {type: string}
+                  personal: {type: boolean}
+                  verification:
+                    type: object
+                    properties: {result: {type: string}, provider: {type: string}, checked_at: {type: string, format: date-time}}
+              created_at: {type: string, format: date-time}
+              updated_at: {type: string, format: date-time}
+              gate:
+                type: [object, 'null']
+                properties:
+                  at: {type: string, format: date-time}
+                  decision: {type: string}
+                  code: {type: string}
+                  reasons: {type: array, items: {type: string}}
+                  until: {}
+              approval:
+                type: object
+                properties: {decision: {type: string}, by: {type: string}, at: {type: string, format: date-time}}
+        counts: {type: object}
+        sampling:
+          type: object
+          properties:
+            mode: {type: string}
+            sample_pct: {type: number}
+            kinds: {type: array, items: {type: string}}
+            needs: {type: object, properties: {decisions: {type: integer}, agreement_pct: {type: number}}}
+            active: {type: boolean}
+            reason: {type: string}
+    Approval:
+      description: One email with its evidence, checks and history. Fields may be added; none here is removed without notice.
+      type: object
+      properties:
+        id: {type: string}
+        company_id: {type: string}
+        company_name: {type: string}
+        kind: {type: string}
+        language: {type: string}
+        status: {type: string}
+        mailbox: {type: string}
+        recipient:
+          type: object
+          properties:
+            address: {type: string}
+            source: {type: string}
+            legal_basis: {type: string}
+            personal: {type: boolean}
+            domain: {type: [string, 'null']}
+            verification:
+              type: object
+              properties: {result: {type: string}, provider: {type: string}, checked_at: {type: string, format: date-time}}
+        draft:
+          type: object
+          properties:
+            subject: {type: string}
+            body: {type: string}
+            drafter: {type: string}
+            model: {}
+            tries: {type: array, items: {type: object, properties: {drafter: {type: string}, passed: {type: boolean}}}}
+        qc:
+          type: object
+          properties:
+            passed: {type: boolean}
+            checks: {type: array, items: {type: object, properties: {id: {type: string}, ok: {type: boolean}, detail: {}}}}
+            checker: {type: string}
+        evidence:
+          type: object
+          properties:
+            version: {type: string}
+            as_of: {type: string, format: date}
+            company:
+              type: object
+              properties:
+                id: {type: string}
+                name: {type: string}
+                kind: {type: string}
+                legal_form: {type: string}
+                incorporated: {type: string, format: date}
+                district: {type: string}
+            deadlines:
+              type: array
+              items:
+                type: object
+                properties:
+                  ref: {type: string}
+                  id: {type: string}
+                  title: {type: string}
+                  form: {type: [string, 'null']}
+                  due: {type: string, format: date}
+                  status: {type: string}
+                  law: {type: string}
+                  source_url: {type: string}
+            schemes:
+              type: array
+              items:
+                type: object
+                properties:
+                  ref: {type: string}
+                  id: {type: string}
+                  name: {type: string}
+                  verdict: {type: string}
+                  benefit: {type: string}
+                  missing: {type: array, items: {type: string}}
+                  source_url: {type: string}
+            rules: {type: object, properties: {confirmed: {type: boolean}, version: {type: string}}}
+            contact: {type: [object, 'null'], properties: {basis: {type: string}, domain: {type: string}}}
+        approval:
+          type: [object, 'null']
+          properties:
+            decision: {type: string}
+            by: {type: string}
+            at: {type: string, format: date-time}
+            note: {type: string}
+            edited: {type: boolean}
+            approved_hash: {type: [string, 'null']}
+        gate:
+          type: [object, 'null']
+          properties:
+            at: {type: string, format: date-time}
+            decision: {type: string}
+            code: {type: string}
+            reasons: {type: array, items: {type: string}}
+            until: {}
+        send:
+          type: [object, 'null']
+          properties:
+            at: {type: string, format: date-time}
+            message_id: {type: string}
+            transport: {type: string}
+            response: {type: string}
+        history:
+          type: array
+          items:
+            type: object
+            properties:
+              at: {type: string, format: date-time}
+              status: {type: string}
+              by: {type: string}
+              note: {type: [string, 'null']}
+        expires_at: {type: string, format: date-time}
+    Inbox:
+      description: Replies waiting for a person, recent ones and other mail. Fields may be added; none here is removed without notice.
+      type: object
+      properties:
+        waiting:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              received_at: {type: string, format: date-time}
+              mailbox: {type: string}
+              channel: {type: string}
+              kind: {type: string}
+              label: {type: string}
+              status: {type: string}
+              confidence: {type: number}
+              by: {type: string}
+              subject: {type: string}
+              company_id: {type: string}
+              company_name: {type: string}
+              message_id: {type: string}
+              next_step: {type: string}
+              actions: {type: array, items: {type: string}}
+              handled: {}
+        recent:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              received_at: {type: string, format: date-time}
+              mailbox: {type: string}
+              channel: {type: string}
+              kind: {type: string}
+              label: {type: [string, 'null']}
+              status: {type: string}
+              confidence: {type: [number, 'null']}
+              by: {type: [string, 'null']}
+              subject: {type: string}
+              company_id: {type: string}
+              company_name: {type: string}
+              message_id: {type: string}
+              next_step: {type: string}
+              actions: {type: array, items: {type: string}}
+              handled: {}
+        other: {type: array}
+        counts: {type: object}
+    InboxItem:
+      description: One reply; the text is hidden from viewers. Fields may be added; none here is removed without notice.
+      type: object
+      properties:
+        id: {type: string}
+        received_at: {type: string, format: date-time}
+        mailbox: {type: string}
+        channel: {type: string}
+        kind: {type: string}
+        label: {type: [string, 'null']}
+        status: {type: string}
+        subject: {type: string}
+        classification:
+          type: [object, 'null']
+          properties:
+            label: {type: string}
+            confidence: {type: number}
+            by: {type: string}
+            model: {}
+            version: {type: string}
+            reasons: {type: array, items: {type: string}}
+        actions: {type: array, items: {type: string}}
+        handled: {}
+        dsn: {}
+        company_id: {type: string}
+        company_name: {type: string}
+        matched_how: {type: string}
+        message_id: {type: string}
+        from: {type: string}
+        text: {type: string}
+        text_hidden: {type: boolean}
+        next_step: {type: [string, 'null']}
+    Calls:
+      description: Calls to make or follow up, and recent ones. Fields may be added; none here is removed without notice.
+      type: object
+      properties:
+        open:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              company_id: {type: string}
+              company_name: {type: string}
+              status: {type: string}
+              outcome: {type: string}
+              attempt: {type: integer}
+              slot: {type: string}
+              language: {type: string}
+              placed_at: {type: string, format: date-time}
+              ended_at: {type: string, format: date-time}
+              duration_s: {type: integer}
+              cost_paise: {type: integer}
+              reason: {type: string}
+              needs_person: {type: boolean}
+              handled: {}
+              updated_at: {type: string, format: date-time}
+        recent:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              company_id: {type: string}
+              company_name: {type: string}
+              status: {type: string}
+              outcome: {type: string}
+              attempt: {type: integer}
+              slot: {type: string}
+              language: {type: string}
+              placed_at: {type: string, format: date-time}
+              ended_at: {type: string, format: date-time}
+              duration_s: {type: integer}
+              cost_paise: {type: integer}
+              reason: {type: string}
+              needs_person: {type: boolean}
+              handled: {}
+              updated_at: {type: string, format: date-time}
+    Call:
+      description: One call; the number and transcript are for reviewers and admins. Fields may be added; none here is removed without notice.
+      type: object
+      properties:
+        id: {type: string}
+        company_id: {type: string}
+        company_name: {type: string}
+        status: {type: string}
+        outcome: {type: string}
+        attempt: {type: integer}
+        slot: {type: string}
+        language: {type: string}
+        placed_at: {type: string, format: date-time}
+        ended_at: {type: string, format: date-time}
+        duration_s: {type: integer}
+        cost_paise: {type: integer}
+        gate:
+          type: object
+          properties:
+            at: {type: string, format: date-time}
+            code: {type: string}
+            reasons: {type: array, items: {type: string}}
+        failure_reason: {}
+        script_version: {type: string}
+        history:
+          type: array
+          items:
+            type: object
+            properties: {at: {type: string, format: date-time}, status: {type: string}, note: {type: [string, 'null']}}
+        handled: {}
+        needs_person: {type: boolean}
+        to: {type: string}
+        person: {type: object, properties: {name: {type: string}, role: {type: string}}}
+        transcript: {type: array}
+    Review:
+      description: Startups the matcher was unsure about. Fields may be added; none here is removed without notice.
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              entity_key: {type: string}
+              startup:
+                type: object
+                properties:
+                  uplc: {type: string}
+                  legal_name: {type: string}
+                  entity_type: {type: string}
+                  year: {type: integer}
+                  since: {type: string, format: date}
+                  district: {type: string}
+                  team_count: {type: integer}
+                  startinup_seen: {type: string, format: date-time}
+              evidence: {type: object, properties: {why_review: {type: string}}}
+              candidates:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    company_id: {type: string}
+                    name: {type: string}
+                    probability: {type: number}
+                    method: {type: string}
+                    incorporated: {type: string, format: date}
+              probability: {type: [number, 'null']}
+              ai_check:
+                type: [object, 'null']
+                properties:
+                  at: {type: string, format: date-time}
+                  model: {type: string}
+                  prompt_version: {type: string}
+                  verdicts: {type: array, items: {type: object}}
+        waiting: {type: integer}
+        decided: {type: integer}
+        signals_waiting: {type: integer}
+    Labels:
+      description: Pairs to label, with the precision so far. Fields may be added; none here is removed without notice.
+      type: object
+      properties:
+        total: {type: integer}
+        labelled: {type: integer}
+        waiting: {type: integer}
+        links: {type: integer}
+        held_out_links: {type: integer}
+        near_misses: {type: integer}
+        precision:
+          type: object
+          properties:
+            held_out:
+              type: object
+              properties:
+                judged: {type: integer}
+                same: {type: integer}
+                different: {type: number}
+                precision: {type: number}
+                wilson_95: {type: array, items: {type: number}}
+            all_links:
+              type: object
+              properties:
+                judged: {type: integer}
+                same: {type: integer}
+                different: {type: number}
+                precision: {type: number}
+                wilson_95: {type: array, items: {type: number}}
+        recall_check: {type: object, properties: {near_misses_labelled: {type: integer}, near_misses_same: {type: integer}}}
+        target: {type: number}
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              entity_key: {type: string}
+              company_id: {type: string}
+              kind: {type: string}
+              method: {type: string}
+              probability: {type: [number, 'null']}
+              held_out: {type: boolean}
+              startup:
+                type: object
+                properties:
+                  uplc: {type: string}
+                  legal_name: {type: string}
+                  entity_type: {type: string}
+                  year: {type: integer}
+                  since: {type: string, format: date}
+                  district: {type: string}
+                  team_count: {type: integer}
+                  startinup_seen: {type: string, format: date-time}
+              company:
+                type: object
+                properties:
+                  id: {type: string}
+                  name: {type: string}
+                  incorporated: {type: string, format: date}
+                  district: {type: string}
+    Signals:
+      description: Funding news waiting for a person. Fields may be added; none here is removed without notice.
+      type: object
+      properties:
+        waiting: {type: integer}
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              type: {type: string}
+              company_id: {type: string}
+              company_name: {type: string}
+              headline: {type: string}
+              url: {type: string}
+              publisher: {type: string}
+              published_at: {type: string, format: date-time}
+              matched_name: {type: string}
+              status: {type: string}
+              created_at: {type: string, format: date-time}
+              decided_by: {}
+              decided_at: {}
+              note: {}
+        decided:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              type: {type: string}
+              company_id: {type: string}
+              company_name: {type: string}
+              headline: {type: string}
+              url: {type: string}
+              publisher: {type: string}
+              published_at: {type: string, format: date-time}
+              matched_name: {type: string}
+              status: {type: string}
+              created_at: {type: string, format: date-time}
+              decided_by: {type: string}
+              decided_at: {type: string, format: date-time}
+              note: {type: string}
+    Exports:
+      description: Export requests. Fields may be added; none here is removed without notice.
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              _id: {type: string}
+              status: {type: string}
+              requested_by: {type: string}
+              requested_role: {type: string}
+              reason: {type: string}
+              filters: {type: object}
+              include_contacts: {type: boolean}
+              max_rows: {type: integer}
+              estimate: {type: integer}
+              requested_at: {type: string, format: date-time}
+              decided_by: {type: [string, 'null']}
+              decided_at: {type: [string, 'null'], format: date-time}
+              decision_note: {type: [string, 'null']}
+              download_until: {type: [string, 'null'], format: date-time}
+              downloads:
+                type: array
+                items:
+                  type: object
+                  properties: {at: {type: string, format: date-time}, rows: {type: integer}, sha256: {type: string}}
+        now: {type: string, format: date-time}
+        waiting: {type: integer}
+        columns: {type: array, items: {type: string}}
+        max_rows: {type: integer}
+        stages: {type: array, items: {type: string}}
+    McaFiles:
+      description: MCA files waiting, failed and loaded. Fields may be added; none here is removed without notice.
+      type: object
+      properties:
+        waiting: {type: array}
+        failed: {type: array}
+        loaded:
+          type: array
+          items:
+            type: object
+            properties:
+              run: {type: string}
+              file: {}
+              via: {type: string}
+              status: {type: string}
+              at: {type: string, format: date-time}
+              companies_up: {type: integer}
+              period: {}
+              uploaded_by: {}
+    Alerts:
+      description: Open alerts, most severe first. Fields may be added; none here is removed without notice.
+      type: object
+      properties:
+        open:
+          type: array
+          items:
+            type: object
+            properties:
+              _id: {type: string}
+              kind: {type: string}
+              severity: {enum: [critical, warn, info]}
+              message: {type: string}
+              first_seen_at: {type: string, format: date-time}
+              last_seen_at: {type: string, format: date-time}
+    AuditLog:
+      description: One page of the audit log. Fields may be added; none here is removed without notice.
+      type: object
+      properties:
+        filters: {type: object}
+        total: {type: integer}
+        page: {type: integer}
+        size: {type: integer}
+        rows:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              at: {type: string, format: date-time}
+              actor: {type: string}
+              role: {type: string}
+              action: {type: string}
+              target: {type: [object, 'null'], properties: {type: {type: string}, id: {type: [string, 'null']}}}
+              fields: {type: [array, 'null'], items: {type: string}}
+              detail:
+                type: [object, 'null']
+                properties:
+                  filters: {type: [object, 'null']}
+                  page: {type: [integer, 'null']}
+                  via: {type: [string, 'null']}
+                  address: {type: [string, 'null']}
+                  decision: {type: [string, 'null']}
+                  company_id: {type: [string, 'null']}
+                  note: {type: [string, 'null']}
+                  mode: {type: [string, 'null']}
+                  rows: {type: [integer, 'null']}
+                  columns: {type: [array, 'null'], items: {type: string}}
+                  company_emails: {type: [integer, 'null']}
+                  sha256: {type: [string, 'null']}
+                  approved_by: {type: [string, 'null']}
+                  requested_by: {type: [string, 'null']}
+                  estimate: {type: [integer, 'null']}
+                  max_rows: {type: [integer, 'null']}
+                  include_contacts: {type: [boolean, 'null']}
+                  kind: {type: [string, 'null']}
+                  edited: {type: [boolean, 'null']}
+        last_30_days: {type: array, items: {type: object, properties: {_id: {type: string}, n: {type: integer}}}}
+    Error: {type: object, required: [error], properties: {error: {type: string, description: 'what was wrong, in words'}}}

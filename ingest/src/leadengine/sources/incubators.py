@@ -59,7 +59,7 @@ def parse_recognised(html) -> list[dict]:
         cells = [" ".join(x.get_text(" ").split()) for x in r.find_all(["td", "th"])]
         if len(cells) < len(head):
             continue
-        row = {TABLE_FIELDS[h]: v for h, v in zip(head, cells) if h in TABLE_FIELDS and v}
+        row = {TABLE_FIELDS[h]: v for h, v in zip(head, cells, strict=False) if h in TABLE_FIELDS and v}
         if row.get("name"):
             out.append(row)
     return out

@@ -14,6 +14,7 @@ import { campaignPage, checkEmailPage, claimError, claimPage, claimedPage, compa
 import { TEXT, hindiState, pageLanguage } from './i18n.js';
 import { CONFIRM_HOURS } from './confirm.js';
 import { activeCampaign, campaignKey, findCompanies } from './campaigns.js';
+import { databaseReady } from '../util/ready.js';
 
 /**
  * The founder-facing pages (design 7.6), served on their own port behind the platform's HTTPS proxy
@@ -456,6 +457,7 @@ export function createPublicServer({
     }
     const path = url.pathname.replace(/\/+$/, '') || '/';
     if (path === '/healthz') return send(res, 200, 'ok', 'text/plain');
+    if (path === '/readyz') return (await databaseReady(db)) ? send(res, 200, 'ready', 'text/plain') : send(res, 503, 'database unreachable', 'text/plain');
     if (path === '/static/public.css') return send(res, 200, css, 'text/css; charset=utf-8', { 'Cache-Control': 'max-age=3600' });
     if (path === '/robots.txt') return send(res, 200, 'User-agent: *\nDisallow: /\n', 'text/plain');
     if (path === '/hooks/voice/sarvam') return handleVoiceHook(req, res);

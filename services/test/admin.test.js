@@ -125,6 +125,15 @@ describe('admin pages', () => {
     assert.equal((await get('/admin')).status, 303);
     assert.equal((await get('/api/pipeline')).status, 401);
     assert.equal((await get('/healthz')).status, 200);
+    const ready = await get('/readyz');
+    assert.deepEqual([ready.status, await ready.text()], [200, 'ready'], 'readiness pings the database, without a sign-in');
+  });
+
+  test('readiness fails fast when the database does not answer', async () => {
+    const { databaseReady } = await import('../src/util/ready.js');
+    assert.equal(await databaseReady({ command: () => new Promise(() => {}) }, { timeoutMs: 20 }), false, 'a hung database');
+    assert.equal(await databaseReady({ command: async () => { throw new Error('down'); } }), false);
+    assert.equal(await databaseReady(db), true);
   });
 
   test('pipeline page and API, with security headers', async () => {
@@ -311,7 +320,7 @@ describe('admin pages', () => {
     assert.equal((await postJson('/api/review', 'null', bearer('reviewer'))).status, 400);
     const big = await postJson('/api/review', { ...decision, note: 'n'.repeat(200 * 1024) }, bearer('reviewer'));
     assert.equal(big.status, 413);
-    assert.equal(await big.text(), 'body too large');
+    assert.deepEqual(await big.json(), { error: 'body too large' }, 'an API answers in JSON, refusals included');
   });
 
   test('sign-ins and sign-outs are logged; tokens never are', async () => {

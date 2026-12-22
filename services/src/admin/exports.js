@@ -66,8 +66,14 @@ function leadFilter(f) {
 }
 
 async function companyIds(db, f, limit) {
-  const leads = await db.collection('leads').find(leadFilter(f), { projection: { company_id: 1 } })
-    .sort({ 'shortlist.rank': 1, 'score.fit': -1, company_id: 1 }).limit(f.district ? 0 : limit).toArray();
+  // the shortlist in its order, then the rest by fit: a capped export keeps the best. (MongoDB sorts a missing
+  // rank before 1, so the unranked are given a rank of their own, last.)
+  const leads = await db.collection('leads').aggregate([
+    { $match: leadFilter(f) },
+    { $project: { company_id: 1, fit: '$score.fit', rank: { $ifNull: ['$shortlist.rank', Number.MAX_SAFE_INTEGER] } } },
+    { $sort: { rank: 1, fit: -1, company_id: 1 } },
+    ...(f.district ? [] : [{ $limit: limit }]),
+  ], { allowDiskUse: true }).toArray();
   let ids = leads.map((l) => l.company_id);
   if (f.district) {
     const re = new RegExp(`^${f.district.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');

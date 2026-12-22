@@ -251,14 +251,14 @@ def _agreement(a, b) -> str:
     if not A or not B:
         return "different"
     if len(A) == len(B):
-        slips = [(x, y) for x, y in zip(A, B) if x[0] != y[0]]
+        slips = [(x, y) for x, y in zip(A, B, strict=True) if x[0] != y[0]]
         if len(slips) == 1 and _slip(*slips[0]):
             return "typo"
     elif _spaced_slip(a, b):
         return "typo"                     # spacing differs as well as one letter: "Vastusmaart" / "Vastu Smart"
     dA, dB = [w for w in A if not w[2]], [w for w in B if not w[2]]
     if dA and len(dA) == len(dB):
-        slips = [(x, y) for x, y in zip(dA, dB) if x[0] != y[0]]
+        slips = [(x, y) for x, y in zip(dA, dB, strict=True) if x[0] != y[0]]
         if not slips or (len(slips) == 1 and _slip(*slips[0])):
             return "generic_differs"
     if dA and dB and "".join(w[0] for w in dA) == "".join(w[0] for w in dB):
@@ -361,7 +361,17 @@ def exact_candidates(s: Startup, index: CompanyIndex) -> list[Candidate]:
             if c.id not in seen and form and c.form and form != c.form:
                 seen[c.id] = Candidate(c.id, 0.5, "same_name", {"name": c.name, "matched_on": "same name, different legal form"})
                 out.append(seen[c.id])
+            elif c.id not in seen and form and c.form is None and _section8(c.id):
+                # a Section 8 company may leave "Limited" out ("X FOUNDATION"), and the portal's dropdown has
+                # no Section 8 entry: the same name goes to a person, never linked on its own
+                seen[c.id] = Candidate(c.id, 0.5, "same_name", {"name": c.name, "matched_on": "same name; a Section 8 company"})
+                out.append(seen[c.id])
     return out
+
+
+def _section8(cid: str) -> bool:
+    cin = parse_cin(cid)
+    return bool(cin and cin.type_code == "NPL")
 
 
 def variant_candidates(s: Startup, index: CompanyIndex) -> list[Candidate]:
@@ -605,7 +615,7 @@ def estimate_u(left: list[dict], right: list[dict], con) -> dict:
 
 def _blend(prior: list[float], counts: list[int]) -> list[float]:
     n = sum(counts)
-    return [(c + LABEL_PSEUDO * p) / (n + LABEL_PSEUDO) for p, c in zip(prior, counts)]
+    return [(c + LABEL_PSEUDO * p) / (n + LABEL_PSEUDO) for p, c in zip(prior, counts, strict=True)]
 
 
 def estimate_m(con, label_pairs_sql: str) -> dict:

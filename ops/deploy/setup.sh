@@ -26,8 +26,15 @@ if command -v apt-get >/dev/null; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
   apt-get install -y -qq ca-certificates curl git python3 python3-venv python3-pip logrotate cron util-linux >/dev/null
-  # Ubuntu 22.04 ships Python 3.10; the data side needs 3.11 or newer
-  python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || apt-get install -y -qq python3.11 python3.11-venv >/dev/null
+  # The data side needs Python 3.11.5 or newer (a security floor in its dependencies). Ubuntu 22.04 ships
+  # 3.10, and its python3.11 package is a 3.11.0 release candidate, so there 3.12 comes from the
+  # deadsnakes PPA, the usual source of newer Pythons for Ubuntu. 24.04 ships 3.12 and needs nothing.
+  if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11, 5))' && ! command -v python3.12 >/dev/null; then
+    apt-get install -y -qq software-properties-common >/dev/null
+    add-apt-repository -y ppa:deadsnakes/ppa >/dev/null
+    apt-get update -qq
+    apt-get install -y -qq python3.12 python3.12-venv >/dev/null
+  fi
   if ! command -v node >/dev/null || [[ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]]; then
     curl -fsSL https://deb.nodesource.com/setup_22.x | bash - >/dev/null
     apt-get install -y -qq nodejs >/dev/null
@@ -50,8 +57,11 @@ command -v node >/dev/null || { echo "Node.js was not installed: install Node.js
 command -v flock >/dev/null || { echo "flock (util-linux) is missing: the schedule needs it"; exit 2; }
 # cron copies backups and exports to S3 with the AWS CLI; it is only needed once BACKUP_S3_URI is set
 command -v aws >/dev/null || echo "note: the AWS CLI is not installed; backups stay on this server until it is (ops/deploy/README.md)"
-PY="$(command -v python3.12 || command -v python3.11 || command -v python3)"
-"$PY" -c 'import sys; assert sys.version_info >= (3, 11), sys.version' || { echo "Python 3.11 or newer is needed"; exit 2; }
+PY=""
+for c in python3.13 python3.12 python3.11 python3; do
+  if command -v "$c" >/dev/null && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 11, 5))'; then PY="$(command -v "$c")"; break; fi
+done
+[[ -n "$PY" ]] || { echo "Python 3.11.5 or newer is needed and was not found: install it, then run again"; exit 2; }
 echo "node $(node -v), $($PY --version)"
 
 say "time zone"
@@ -74,7 +84,10 @@ say "Node.js services"
 sudo -u "$USER_NAME" bash -c "cd $APP/services && npm ci --omit=dev --no-audit --no-fund --silent"
 
 say "Python data side"
-sudo -u "$USER_NAME" bash -c "cd $APP/ingest && [[ -d .venv ]] || $PY -m venv .venv; .venv/bin/pip install -q --upgrade pip && .venv/bin/pip install -q -e '.[s3]'"
+# a .venv left on an older Python (an earlier run with a 3.11.0 release candidate) is made again
+sudo -u "$USER_NAME" bash -c "cd $APP/ingest && { [[ -x .venv/bin/python ]] && .venv/bin/python -c 'import sys; sys.exit(sys.version_info < (3, 11, 5))' || { rm -rf .venv && $PY -m venv .venv; }; }"
+# the exact versions in requirements.txt, each checked against its hash, then the package itself
+sudo -u "$USER_NAME" bash -c "cd $APP/ingest && .venv/bin/pip install -q --upgrade pip && .venv/bin/pip install -q --require-hashes -r requirements.txt && .venv/bin/pip install -q --no-deps -e ."
 
 say "systemd services"
 for unit in worker pages admin; do

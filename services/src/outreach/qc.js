@@ -1,4 +1,4 @@
-import { PAGE_URL, UNSUBSCRIBE_URL } from './templates.js';
+import { PAGE_URL, UNSUBSCRIBE_URL, shortName } from './templates.js';
 import { formatDate, packFacts } from './evidence.js';
 
 /**
@@ -19,7 +19,7 @@ import { formatDate, packFacts } from './evidence.js';
  * has been shown to agree with the reviewers.
  */
 
-export const QC_VERSION = 'qc-rules-v3';   // v3: closing blocks verbatim, Devanagari digits read as digits, one-line subject
+export const QC_VERSION = 'qc-rules-v4';   // v4: a company's own name is never read as another company, a link or extra words
 
 /** The body's word limit for a kind and language: config quality.body_max_words.<kind> is a number or { en, hi }. */
 export function maxWordsFor(cfg, kind, language) {
@@ -65,6 +65,20 @@ const LETTERS = /[\p{L}]/gu;
 const asciiDigits = (s) => s.replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x966));
 /** Any other script's digits: the fact rules cannot read them, so a draft using them fails. */
 const OTHER_DIGITS = /(?![0-9०-९])\p{Nd}/u;
+
+/**
+ * The text with this company's own name (and the sender's) taken out, each replaced by one "·". The
+ * rules about other companies, links and length read this, so that a name such as "K.B. (I) Private
+ * Limited", "360Payz Payment Solutions Private Limited" or "Tripkart.com Private Limited" is never
+ * taken for another company, a link or a long sentence. A name is taken out only where it stands
+ * alone: not inside a longer word, address or link ("tripkart.com/offers" stays), and not when
+ * another legal form follows it ("Vezras Technologies LLP" is not Vezras Technologies Private Limited).
+ */
+const LEGAL_FORM = '(?:Private Limited|Pvt\\.?\\s?Ltd|Limited|LLP)';
+function withoutNames(s, own) {
+  const list = [...new Set(own.filter(Boolean))].sort((a, b) => b.length - a.length).map(escapeRx);
+  return list.length ? s.replace(new RegExp(`(?<![\\p{L}\\p{N}@./-])(?:${list.join('|')})(?![\\p{L}\\p{N}@/-]|\\.[\\p{L}\\p{N}]|\\s+${LEGAL_FORM}\\b)`, 'giu'), '·') : s;
+}
 
 const count = (s, needle) => s.split(needle).length - 1;
 const words = (s) => s.split(/\s+/).filter(Boolean).length;
@@ -135,8 +149,8 @@ export function qualityCheck(draft, pack, { kind, language, cfg, org = {}, names
   add('facts.numbers', !numbers.length, `numbers not in the evidence pack: ${[...new Set(numbers)].join(', ')}`);
   add('facts.company_named', facts.companyName && text.includes(facts.companyName), `the company's name (${facts.companyName}) does not appear`);
   // any company named with its legal form is this one (or the sender): never another company
-  const ours = [facts.companyName, org.legal_name, org.name].filter(Boolean).map((n) => n.toLowerCase());
-  const otherCompanies = [...text.matchAll(COMPANY_FORM_RX)].map((m) => m[0]).filter((n) => !ours.some((o) => n.toLowerCase().endsWith(o)));
+  const ownNames = [facts.companyName, shortName(facts.companyName)];
+  const otherCompanies = [...withoutNames(text, [...ownNames, org.legal_name, org.name]).matchAll(COMPANY_FORM_RX)].map((m) => m[0]);
   add('facts.no_other_company', !otherCompanies.length, `names another company: ${[...new Set(otherCompanies)].join(', ')}`);
 
   // ---- links and opt-out -------------------------------------------------------------------------
@@ -146,7 +160,7 @@ export function qualityCheck(draft, pack, { kind, language, cfg, org = {}, names
   const otherLinks = (text.match(URL_RX) ?? []).filter((u) => !allowed.has(u.replace(/[.,;:]+$/, '').replace(/\/+$/, '')));
   // a link written as a bare domain counts too; the sender's website and the company's own domain (the why line) are allowed
   const hosts = new Set([org.website, pack.contact?.domain].filter(Boolean).map((u) => String(u).toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '')));
-  const bare = (rest.match(BARE_DOMAIN_RX) ?? []).filter((d) => !hosts.has(d.toLowerCase().replace(/^www\./, '').replace(/\/.*$/, '')));
+  const bare = (withoutNames(rest, ownNames).match(BARE_DOMAIN_RX) ?? []).filter((d) => !hosts.has(d.toLowerCase().replace(/^www\./, '').replace(/\/.*$/, '')));
   const extra = [...otherLinks, ...bare];
   add('links.no_others', !extra.length && !/\{\{(?!page_url\}\}|unsubscribe_url\}\})[^}]*\}\}/.test(text),
     extra.length ? `links other than the page, unsubscribe and website: ${extra.join(', ')}` : 'an unknown {{placeholder}}');
@@ -187,7 +201,8 @@ export function qualityCheck(draft, pack, { kind, language, cfg, org = {}, names
   add('privacy.no_person_named', !named.length, `names a person at the company: ${named.join(', ')}`);
   add('length.subject', subject.trim().length > 0 && subject.length <= q.subject_max_chars, `the subject must be 1 to ${q.subject_max_chars} characters`);
   const maxWords = maxWordsFor(cfg, kind, language);
-  add('length.body', words(body) <= maxWords, `the body has ${words(body)} words; at most ${maxWords}`);
+  const bodyWords = words(withoutNames(body, ownNames));   // the company's name counts as one word, however long
+  add('length.body', bodyWords <= maxWords, `the body has ${bodyWords} words; at most ${maxWords}`);
 
   return { passed: checks.every((c) => c.ok), checks, checker: QC_VERSION };
 }

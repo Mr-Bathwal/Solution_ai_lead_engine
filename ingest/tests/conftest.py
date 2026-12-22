@@ -46,7 +46,7 @@ def mongo_uri():
             break
         except Exception:
             if proc.poll() is not None:
-                raise RuntimeError(f"mongod exited with {proc.returncode}")
+                raise RuntimeError(f"mongod exited with {proc.returncode}") from None
             time.sleep(0.1)
     yield uri
     proc.terminate()

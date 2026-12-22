@@ -94,6 +94,16 @@ async function companyOf(db, args) {
   return { company, lead };
 }
 
+/** Whether the engine may write to the company first. The send gate checks again, with the do-not-contact list. */
+function outreachState(lead) {
+  if (!lead) return 'no lead yet';
+  if (lead.holdout) return 'holdout: the engine never contacts this company';
+  if (lead.stage === 'closed') return 'closed: opted out, or not to be contacted';
+  if (['claimed', 'customer'].includes(lead.stage)) return `${lead.stage}: already with us; only what they agreed to receive`;
+  if (lead.eligible === false) return `not eligible: ${(lead.eligibility_reasons ?? []).join('; ')}`;
+  return 'eligible';
+}
+
 async function companyProfile(db, args) {
   const { company, lead } = await companyOf(db, args);
   const needs = lead?.needs ?? {};
@@ -101,7 +111,7 @@ async function companyProfile(db, args) {
     ...facts(company),
     on_up_startup_portals: (company.ids?.uplc ?? []).length > 0,
     stage: lead?.stage ?? null,
-    outreach: !lead ? 'no lead yet' : lead.holdout ? 'holdout: the engine never contacts this company' : lead.eligible === false ? `not eligible: ${(lead.eligibility_reasons ?? []).join('; ')}` : 'eligible',
+    outreach: outreachState(lead),
     fit: lead?.score ? { score: lead.score.fit, theme: lead.score.theme?.name ?? null, version: lead.score.version ?? null,
       reasons: (lead.score.components ?? []).filter((x) => x.points).slice(0, 8).map((x) => `${x.reason ?? x.key} (${x.points > 0 ? '+' : ''}${x.points})`) } : null,
     rules_confirmed: needs.rules_confirmed === true,
@@ -151,7 +161,7 @@ export async function handleMcp(db, msg) {
       return reply({ tools: TOOLS });
     case 'tools/call': {
       const name = msg.params?.name;
-      const fn = HANDLERS[name];
+      const fn = Object.hasOwn(HANDLERS, name) ? HANDLERS[name] : null;
       if (!fn) return error(-32602, `unknown tool: ${name}`);
       try {
         const out = await fn(db, msg.params?.arguments ?? {});

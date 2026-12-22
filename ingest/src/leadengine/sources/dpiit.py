@@ -14,12 +14,12 @@ Only the /noauth/ endpoints the public site itself calls are used; never anythin
 The search endpoint's row format has never been seen (it failed on every attempt in early October),
 so only the fields in SEARCH_KEEP would be stored, under the first stable identifier a row carries.
 """
-from datetime import date
+from datetime import datetime
 
 from ..net.fetcher import Disallowed
 from ..privacy import keep_only
 from ..records import Record, RunContext
-from ..util import sha256_text, canonical_json
+from ..util import IST, canonical_json, sha256_text
 from .upsm import scrub
 
 API = "https://api.startupindia.gov.in/sih/api"
@@ -67,7 +67,7 @@ class DpiitSource:
         ref = ctx.rawstore.put(r.content, source="dpiit_stats", url=url, content_type=r.content_type)
         data = (r.json() or {}).get("data") or {}
         ctx.stats["counters"] = 1
-        yield Record(source="dpiit_stats", natural_key=f"UP:{date.today().isoformat()}", payload=data,
+        yield Record(source="dpiit_stats", natural_key=f"UP:{datetime.now(IST).date().isoformat()}", payload=data,
                      legal_basis="public_statistics", url=url, raw_ref=ref)
 
     def _search(self, ctx):

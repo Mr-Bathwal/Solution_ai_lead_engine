@@ -44,11 +44,11 @@ class Answers:
 
 def test_an_answer_that_is_not_an_object_falls_back_instead_of_failing_the_night():
     f = schemes.Facts(kind="company", type_code="PTC", incorporated=date(2026, 9, 1), as_of=date(2026, 10, 27))
-    for body in ([], "ok", None, {"verdicts": "none"}, {"verdicts": ["eligible"]}):
+    for body in ([], "ok", None, {}, {"rules_version": "x"}, {"verdicts": "none"}, {"verdicts": ["eligible"]}):
         c = schemes.PlatformRulesClient("https://rules.example", "k")
         c.session = Answers(body)
         verdicts, source = schemes.verdicts_for(f, client=c)
-        if isinstance(body, dict) and isinstance(body["verdicts"], list):
+        if isinstance(body, dict) and isinstance(body.get("verdicts"), list):
             assert source == "platform_rules_engine" and verdicts == [], body   # entries that are not objects are skipped
         else:
             assert source == "provisional_rules" and c.failures == 1, body

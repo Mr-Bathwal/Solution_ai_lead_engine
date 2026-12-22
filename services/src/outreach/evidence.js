@@ -40,17 +40,21 @@ export function istDate(at = new Date()) {
 
 const KEEP_UPPER = new Set(['LLP', 'OPC', 'IT', 'AI', 'IOT', 'HR', 'EV', 'UP', 'II', 'III', 'IV', 'PVT', 'LTD', 'BPO', 'KPO', 'ERP', 'CRM', 'SAAS', 'B2B', 'D2C', 'ML', 'AR', 'VR', 'NGO', 'MSME']);
 
+/** Endings that read as a web address when they close a word: "TRIPKART.COM" is "Tripkart.com". */
+const WEB_ENDINGS = new Set(['COM', 'IN', 'AI', 'IO', 'CO', 'ORG', 'NET']);
+
 /**
  * A company's name as a person would write it. MCA keeps names in capitals; the portals' legal name,
  * when it is the same name in mixed case, is used as written. Otherwise each word is capitalised,
- * keeping common abbreviations in capitals.
+ * keeping common abbreviations in capitals and initials as initials ("M.K.P. Services (India)").
  */
 export function displayName(company) {
   const mca = String(company?.name ?? '').trim();
   const portal = company?.attrs?.legal_name?.value;
   if (typeof portal === 'string' && portal.trim() && portal.trim().toUpperCase() === mca.toUpperCase() && portal !== portal.toUpperCase()) return portal.trim();
   if (mca !== mca.toUpperCase()) return mca;
-  return mca.toLowerCase().split(/(\s+|-|\(|\))/).map((w) => {
+  return mca.toLowerCase().split(/(\s+|[-().&/])/).map((w, i, all) => {
+    if (all[i - 1] === '.' && (all[i - 2]?.length ?? 0) >= 3 && WEB_ENDINGS.has(w.toUpperCase()) && !all[i + 1]?.trim()) return w;
     if (KEEP_UPPER.has(w.toUpperCase())) return w.toUpperCase();
     return w ? w.charAt(0).toUpperCase() + w.slice(1) : w;
   }).join('');

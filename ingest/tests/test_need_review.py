@@ -247,6 +247,12 @@ def test_portal_facts_we_do_not_hold_are_unknown(monkeypatch):
     assert seen["f"].startinup_listed is None and seen["f"].incubated is None and seen["f"].women_led is None
     _assess(_company("U62099UP2026PTC300005", "2026-09-10", startinup_listed=True, incubators=["AIC"]), D(2026, 10, 27))
     assert seen["f"].startinup_listed is True and seen["f"].incubated is True
+    # the district: the portal's, else the registered office's
+    assert seen["f"].district is None
+    _assess(_company("U62099UP2026PTC300006", "2026-09-10", registered_district="Gorakhpur"), D(2026, 10, 27))
+    assert seen["f"].district == "Gorakhpur"
+    _assess(_company("U62099UP2026PTC300007", "2026-09-10", registered_district="Gorakhpur", district="Lucknow"), D(2026, 10, 27))
+    assert seen["f"].district == "Lucknow"
 
 
 # ---- holdout salt, tie-break, shortlist audit fields, next action ---------------------------------------

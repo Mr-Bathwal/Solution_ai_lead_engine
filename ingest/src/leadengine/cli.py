@@ -236,7 +236,7 @@ def main(argv=None):
                     return 2
                 print(json.dumps(run_retention(db, raw, months=a.months, apply=a.apply)))
                 return 0
-            out = {cin.upper(): erase_vendor_raw(raw, cin.upper()) for cin in a.cins}
+            out = {cin.upper(): erase_vendor_raw(raw, cin.upper(), db) for cin in a.cins}
             db.audit_log.insert_one({"at": datetime.now(timezone.utc), "actor": _operator(), "role": "admin", "action": "erasure",
                                      "target": {"type": "company", "id": None}, "fields": ["raw_store.vendor"],
                                      "detail": {"companies": len(out), "raw_removed": sum(out.values())}})
@@ -523,6 +523,10 @@ def nightly(db, st, *, month: str, enrich: bool = True) -> int:
         step("need", lambda: leads.run(db, month=month, shortlist_size=st.caps["shortlist_per_month"],
                                        holdout_pct=st.caps["holdout_pct"], client=PlatformRulesClient.from_env(st.env),
                                        env=st.env, require_mca_file=True))
+        fallback = (out.get("need") or {}).get("rules_engine_fallback")
+        if fallback:                      # the platform's verdicts were expected: a night on our own rules is "partial" and alerts
+            steps["rules_engine"] = "failed"
+            notes.append(f"the platform's rules engine did not answer for {fallback} companies: their verdicts are from the provisional rules")
     except BaseException as exc:          # Ctrl+C: never leave the lock 'running'
         notes.append(f"interrupted: {type(exc).__name__}")
         db.ingest_runs.update_one({"_id": run_id}, {"$set": {"status": "failed", "stats": {"steps": steps},

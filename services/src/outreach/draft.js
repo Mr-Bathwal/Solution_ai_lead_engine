@@ -92,7 +92,7 @@ export class Drafter {
         let res;
         try {
           res = await this.llm.chat({
-            task: 'draft', companyId: ctx.companyId ?? null, leadId: ctx.leadId ?? null,
+            task: 'draft', companyId: ctx.companyId ?? null, leadId: ctx.leadId ?? null, language,
             messages: draftPrompt(pack, { kind, language, fixed, maxWords: maxWordsFor(this.cfg, kind, language), feedback }),
           });
         } catch (err) {

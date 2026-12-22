@@ -87,6 +87,9 @@ export async function erase(db, { kind, value, user, secret, note = null, clock 
     // the vendor's cached answers would otherwise put the address back at the next enrichment
     out.cached_answers = (await db.collection('enrichment_cache').updateMany({ 'result.fields.email': address },
       { $set: { 'result.fields.email': null } })).modifiedCount;
+    // a name search's answer lists several companies, each with what the vendor holds on it
+    out.cached_answers += (await db.collection('enrichment_cache').updateMany({ 'result.items.email': address },
+      { $set: { 'result.items.$[hit].email': null } }, { arrayFilters: [{ 'hit.email': address }] })).modifiedCount;
   } else {
     out.calls = (await db.collection('calls').updateMany({ to: address }, { $set: { to: null, transcript: null, agent_variables: null, erased_at: now, updated_at: now } })).modifiedCount;
     // WhatsApp messages: the number, the profile name and the text

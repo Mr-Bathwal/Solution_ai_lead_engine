@@ -411,5 +411,5 @@ def test_real_profiles_parse():
     assert sum(1 for d in parsed if d.get("title")) >= 38
     assert sum(1 for d in parsed if d.get("district")) >= 30
     # cache files are named with the portal's own padding (often 9 digits); keys compare by value
-    assert all(d["uplc"] == f"UPLC_{int(f.stem.split('UPLC_')[1]):08d}" for d, f in zip(parsed, files) if d["uplc"])
+    assert all(d["uplc"] == f"UPLC_{int(f.stem.split('UPLC_')[1]):08d}" for d, f in zip(parsed, files, strict=True) if d["uplc"])
     assert len({d["uplc"] for d in parsed}) == len(parsed), "no two profiles may share a key"

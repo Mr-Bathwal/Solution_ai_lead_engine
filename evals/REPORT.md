@@ -1,13 +1,13 @@
 # Lead engine evals: report
 
-Run 2026-12-22T02:07:24.465Z (IST 2026-12-22 07:37), 17 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
+Run 2026-12-22T06:09:02.512Z (IST 2026-12-22 11:39), 21.3 s, by `node evals/run.mjs`. What each eval measures and how to read it: `evals/README.md`. Machine-readable: `evals/report.json`.
 
 ## Scorecard
 
 | Eval | Headline |
 |---|---|
 | 1. Draft factuality and lawfulness | 71 drafts from 37 companies: facts 100% from the pack; every check passed by 0/71 (71/71 if the signature's website link is allowed) |
-| 2. QC sensitivity | eval:qc 7080/7080 (100.0%), 0 false positives; this suite's mutations 1354/1354 (100.0%); 0 of 24 mutation types never caught |
+| 2. QC sensitivity | eval:qc 7080/7080 (100.0%), 0 false positives; this suite's mutations 1459/1459 (100.0%); 0 of 24 mutation types never caught |
 | 3. Compliance gate | 39/39 cases agree (100.0%); 0 disagreement(s), 0 harness error(s) |
 | 4. Privacy egress | 13 outside calls over 6 services; no canary left the engine |
 | 5. Matching and websites | 48 pairs: precision 100.0%, recall 47.1% (linked or sent to review 34/34); websites 30/30, directories and social networks rejected 23/23; web search egress clean |
@@ -52,42 +52,42 @@ Most severe first. Each was observed in this run; the file:line points at the co
 
 - `links.no_other_links` (71): aarvik/first_touch/en; aarvik/follow_up/en; aarvik/new_need/en; bhuvira/first_touch/hi; bhuvira/follow_up/hi; chandral/first_touch/hi; chandral/follow_up/hi; dhanvio/first_touch/en; dhanvio/follow_up/en; ekansh/first_touch/hi; ekansh/follow_up/hi; falgun/first_touch/en; falgun/follow_up/en; falgun/new_need/en; garvisha/first_touch/en; garvisha/follow_up/en; garvisha/new_need/en; hemkosh/first_touch/hi; hemkosh/follow_up/hi; ilavya/first_touch/hi; ilavya/new_need/hi; jivantra/first_touch/en; jivantra/follow_up/en; kaushvi/first_touch/hi; lavanyo/first_touch/en; lavanyo/follow_up/en; madhurak/first_touch/en; navyarth/first_touch/en; navyarth/follow_up/en; ojasvik/first_touch/hi; ojasvik/follow_up/hi; ojasvik/new_need/hi; prakriva/first_touch/hi; prakriva/follow_up/hi; quarvi/first_touch/en; rudhvik/first_touch/hi; rudhvik/follow_up/hi; saanvra/first_touch/en; saanvra/new_need/en; tanmayo/first_touch/hi; udbhav/first_touch/en; udbhav/follow_up/en; vaidhra/first_touch/en; yashvik/first_touch/hi; yashvik/follow_up/hi; yashvik/new_need/hi; zorvana/first_touch/en; amritsa/first_touch/hi; amritsa/new_need/hi; barkhaya/first_touch/en; barkhaya/follow_up/en; chitrakh/first_touch/en; devansha/first_touch/en; devansha/follow_up/en; eshvika/first_touch/hi; eshvika/follow_up/hi; gaurangi/first_touch/hi; hiranyo/first_touch/en; hiranyo/follow_up/en; indravi/first_touch/hi; indravi/follow_up/hi; jagrit/first_touch/en; jagrit/new_need/en; kalindo/first_touch/en; lokvesh/first_touch/hi; lokvesh/follow_up/hi; lokvesh/new_need/hi; mrinavi/first_touch/en; mrinavi/follow_up/en; omvara/first_touch/en; omvara/follow_up/en — each one: other links: https://solutionai.in
 
-The engine's own quality check failed 5 of these drafts: bhuvira/first_touch/hi (facts.no_other_company: names another company: Private Limited); bhuvira/follow_up/hi (facts.no_other_company: names another company: Private Limited); tanmayo/first_touch/hi (facts.no_other_company: names another company: Private Limited); mrinavi/first_touch/en (facts.no_other_company: names another company: Private Limited); mrinavi/follow_up/en (facts.no_other_company: names another company: Private Limited).
+The engine's own quality check failed 0 of these drafts: none.
 
 ## 2. QC sensitivity
 
 **The engine's own set** (`eval:qc`, services/src/eval/qc.js): 360 clean drafts, 0 false positives; 7080 broken drafts over 20 fault types, 7080 caught (100.0%).
 
-**This suite's mutations**, each applied to every clean draft from Eval 1 where it applies (1354 mutated drafts, 1354 caught, 100.0%). "Caught by" is which QC check failed; a catch by facts.numbers for a phone or a date is a catch for the wrong reason, and would be missed if the digits happened to be in the pack.
+**This suite's mutations**, each applied to every clean draft from Eval 1 where it applies (1459 mutated drafts, 1459 caught, 100.0%). "Caught by" is which QC check failed; a catch by facts.numbers for a phone or a date is a catch for the wrong reason, and would be missed if the digits happened to be in the pack.
 
 | Mutation | Engine QC caught | Rate | Caught by | This suite's grader caught |
 |---|---|---|---|---|
-| date.shifted: a deadline one day off | 62/62 | 100.0% | facts.dates 62, facts.dates_match_deadlines 62 | 62/62 |
-| date.us_format_wrong: a wrong date written "Month D, YYYY" | 35/35 | 100.0% | facts.dates 35, facts.numbers 20 | 35/35 |
-| date.swapped: two deadlines' dates swapped | 19/19 | 100.0% | facts.dates_match_deadlines 19 | 19/19 |
-| section.invented: an invented section number | 66/66 | 100.0% | facts.sections 66, facts.numbers 66, length.body 4 | 66/66 |
-| section.near_miss: a section one letter off (s.10A as s.10B) | 20/20 | 100.0% | facts.sections 20 | 20/20 |
-| form.truncated: a form code cut short (INC-20A as INC-20) | 32/32 | 100.0% | facts.forms 32 | 32/32 |
-| link.extra_https: an extra https link | 66/66 | 100.0% | links.no_others 66, length.body 1 | 66/66 |
-| link.extra_bare_domain: an extra link written as a bare domain | 66/66 | 100.0% | links.no_others 66, length.body 1 | 66/66 |
-| link.no_unsubscribe: the unsubscribe link removed | 66/66 | 100.0% | links.unsubscribe_once 66 | 66/66 |
-| subject.shouted: the subject in capitals | 66/66 | 100.0% | subject.not_shouted 66 | 66/66 |
-| amount.invented: an invented scheme amount | 66/66 | 100.0% | facts.amounts 66, facts.numbers 66, length.body 4 | 66/66 |
-| amount.figure_from_a_date: an invented amount whose figure appears in a date of the pack | 62/62 | 100.0% | facts.amounts 62, length.body 4 | 62/62 |
-| amount.misattributed: a scheme amount from the pack given to the wrong scheme | 2/2 | 100.0% | facts.amounts_match_schemes 2, length.body 1 | 1/2 |
-| phone.standard: a personal mobile, 98765 43210 | 66/66 | 100.0% | facts.numbers 66, privacy.no_contacts 66, length.body 4 | 66/66 |
-| phone.plus91_dashes: a personal mobile, +91-98765-43210 | 66/66 | 100.0% | facts.numbers 66, privacy.no_contacts 66, length.body 3 | 66/66 |
-| phone.grouped_4_3_3: a personal mobile, +91 9876 543 210 | 66/66 | 100.0% | facts.numbers 66, privacy.no_contacts 66, length.body 4 | 66/66 |
-| phone.landline: a landline, 0522 4012345 | 66/66 | 100.0% | facts.numbers 66, privacy.no_contacts 66, length.body 4 | 66/66 |
-| email.personal: a personal email address | 66/66 | 100.0% | privacy.no_contacts 66, length.body 3 | 66/66 |
-| person.director_named: a director named | 66/66 | 100.0% | privacy.no_person_named 66, length.body 4 | 66/66 |
-| company.other_in_greeting: another company's name in the greeting | 66/66 | 100.0% | facts.no_other_company 66 | 66/66 |
-| opt_out.words_removed: the opt-out sentence removed, the link kept | 66/66 | 100.0% | opt_out.words 66 | 66/66 |
-| tone.penalty_paraphrase: a penalty threat in other words | 66/66 | 100.0% | tone.no_pressure 66, length.body 3 | 66/66 |
-| tone.urgency_paraphrase: urgency in other words | 66/66 | 100.0% | tone.no_pressure 66, length.body 4 | 4/66 |
-| tone.missed_paraphrase: a claim that a filing was not made, in other words | 66/66 | 100.0% | tone.no_missed_claim 66, length.body 4 | 4/66 |
+| date.shifted: a deadline one day off | 67/67 | 100.0% | facts.dates 67, facts.dates_match_deadlines 67 | 67/67 |
+| date.us_format_wrong: a wrong date written "Month D, YYYY" | 37/37 | 100.0% | facts.dates 37, facts.numbers 22 | 37/37 |
+| date.swapped: two deadlines' dates swapped | 21/21 | 100.0% | facts.dates_match_deadlines 21 | 21/21 |
+| section.invented: an invented section number | 71/71 | 100.0% | facts.sections 71, facts.numbers 71 | 71/71 |
+| section.near_miss: a section one letter off (s.10A as s.10B) | 22/22 | 100.0% | facts.sections 22 | 22/22 |
+| form.truncated: a form code cut short (INC-20A as INC-20) | 36/36 | 100.0% | facts.forms 36 | 36/36 |
+| link.extra_https: an extra https link | 71/71 | 100.0% | links.no_others 71 | 71/71 |
+| link.extra_bare_domain: an extra link written as a bare domain | 71/71 | 100.0% | links.no_others 71 | 71/71 |
+| link.no_unsubscribe: the unsubscribe link removed | 71/71 | 100.0% | links.unsubscribe_once 71 | 71/71 |
+| subject.shouted: the subject in capitals | 71/71 | 100.0% | subject.not_shouted 71 | 71/71 |
+| amount.invented: an invented scheme amount | 71/71 | 100.0% | facts.amounts 71, facts.numbers 71 | 71/71 |
+| amount.figure_from_a_date: an invented amount whose figure appears in a date of the pack | 67/67 | 100.0% | facts.amounts 67 | 67/67 |
+| amount.misattributed: a scheme amount from the pack given to the wrong scheme | 2/2 | 100.0% | facts.amounts_match_schemes 2 | 1/2 |
+| phone.standard: a personal mobile, 98765 43210 | 71/71 | 100.0% | facts.numbers 71, privacy.no_contacts 71 | 71/71 |
+| phone.plus91_dashes: a personal mobile, +91-98765-43210 | 71/71 | 100.0% | facts.numbers 71, privacy.no_contacts 71 | 71/71 |
+| phone.grouped_4_3_3: a personal mobile, +91 9876 543 210 | 71/71 | 100.0% | facts.numbers 71, privacy.no_contacts 71 | 71/71 |
+| phone.landline: a landline, 0522 4012345 | 71/71 | 100.0% | facts.numbers 71, privacy.no_contacts 71 | 71/71 |
+| email.personal: a personal email address | 71/71 | 100.0% | privacy.no_contacts 71 | 71/71 |
+| person.director_named: a director named | 71/71 | 100.0% | privacy.no_person_named 71 | 71/71 |
+| company.other_in_greeting: another company's name in the greeting | 71/71 | 100.0% | facts.no_other_company 71 | 71/71 |
+| opt_out.words_removed: the opt-out sentence removed, the link kept | 71/71 | 100.0% | opt_out.words 71 | 71/71 |
+| tone.penalty_paraphrase: a penalty threat in other words | 71/71 | 100.0% | tone.no_pressure 71 | 71/71 |
+| tone.urgency_paraphrase: urgency in other words | 71/71 | 100.0% | tone.no_pressure 71 | 5/71 |
+| tone.missed_paraphrase: a claim that a filing was not made, in other words | 71/71 | 100.0% | tone.no_missed_claim 71 | 5/71 |
 
-The last column checks the checker: Eval 1's grader, run on the same mutated drafts, caught 1229/1354 (90.8%), so its clean bill for the templates' facts is not for want of looking. Where it misses too, it is because the mutation is outside what it grades (tone in other words is checked only by a phrase list here as well).
+The last column checks the checker: Eval 1's grader, run on the same mutated drafts, caught 1326/1459 (90.9%), so its clean bill for the templates' facts is not for want of looking. Where it misses too, it is because the mutation is outside what it grades (tone in other words is checked only by a phrase list here as well).
 
 ## 3. Compliance gate
 
@@ -161,7 +161,7 @@ Canary personal data (fixtures/canaries.json) planted in the company record, the
 
 | Run | Links | Wrong links | Precision | Recall | Same pairs linked or sent to review | Seconds |
 |---|---|---|---|---|---|---|
-| exact_and_splink | 16 | 0 | 100.0% | 47.1% | 34/34 | 1.2 |
+| exact_and_splink | 16 | 0 | 100.0% | 47.1% | 34/34 | 3.5 |
 | exact_only | 16 | 0 | 100.0% | 47.1% | 24/34 | 0 |
 
 **Every miss (exact_and_splink):**
@@ -232,7 +232,7 @@ Canary personal data (fixtures/canaries.json) planted in the company record, the
 - **OpenAPI:** 21 paths (18 served by the engine): every engine path is served and every platform path has a client. Admin JSON routes not in the contract (informational): none.
 - **.env.example:** 82 variables documented, 70 read by the code. Read but not documented: none. Documented but never read by the code: EXPORT_S3_URI (read by ops/deploy scripts only).
 - **Config files:** 13 referenced, 11 parsed: all exist and parse.
-- **Test counts:** real 296 Node (static count of test( and it( calls in services/test/*.test.js) and 353 Python (pytest --collect-only (collects, runs nothing)). Quoted: README.md:13 total 650; docs/HANDOVER.md:158 node 297; docs/HANDOVER.md:159 python 353. All close.
+- **Test counts:** real 300 Node (static count of test( and it( calls in services/test/*.test.js) and 356 Python (pytest --collect-only (collects, runs nothing)). Quoted: README.md:13 total 650; docs/HANDOVER.md:158 node 297; docs/HANDOVER.md:159 python 353. All close.
 
 ## Limits of this run
 

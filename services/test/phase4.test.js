@@ -1088,6 +1088,8 @@ describe('an erasure request', () => {
     // the vendor's cached answer, a bounce report naming the address, and a WhatsApp message from the number
     await db.collection('enrichment_cache').insertOne({ _id: `infyner:lookup:${CID}`, provider: 'infyner', op: 'lookup', key: CID, status: 'found', result: { fields: { email, roc: 'RoC-Kanpur' } },
       fetched_at: clock(), expires_at: clock() });
+    await db.collection('enrichment_cache').insertOne({ _id: 'infyner:search:vezras|pvt', provider: 'infyner', op: 'search', key: 'vezras|pvt', status: 'found',
+      result: { fields: {}, items: [{ cin: CID, email }, { cin: 'U62099UP2026PTC300009', email: 'office@other.in' }] }, fetched_at: clock(), expires_at: clock() });
     await db.collection('inbound').insertOne({ idem_key: 'in:mailbox-1:1:2', mailbox: 'mailbox-1', uid: 2, uidvalidity: 1, kind: 'bounce', status: 'done', from: { address: 'mailer-daemon@zoho.in', name: null },
       subject: null, text: null, actions: [], dsn: { kind: 'delivery', recipients: [{ recipient: email, action: 'failed', status: '5.1.1', diagnostic: `550 ${email} unknown` }] },
       received_at: clock(), created_at: clock(), updated_at: clock(), expires_at: clock() });
@@ -1115,7 +1117,8 @@ describe('an erasure request', () => {
 
     const e = await erase(db, { kind: 'email', value: 'Rahul.Verma@Gmail.com', user: 'admin@solutionai.in', secret: TEST_SECRET, clock, files: { outboxDir, realReplies } });
     assert.deepEqual([e.consents, e.messages, e.inbound, e.companies, e.contacts_removed, e.people_removed], [1, 1, 1, 1, 1, 0]);
-    assert.deepEqual([e.website_emails, e.cached_answers, e.bounce_reports], [1, 1, 1]);
+    assert.deepEqual([e.website_emails, e.cached_answers, e.bounce_reports], [1, 2, 1]);
+    assert.deepEqual((await db.collection('enrichment_cache').findOne({ op: 'search' })).result.items.map((i) => i.email), [null, 'office@other.in'], 'only the erased address goes');
     assert.deepEqual([e.outbox_files, e.labelled_replies, e.notes], [1, 1, 1]);
     assert.deepEqual(readdirSync(outboxDir), ['b.eml'], 'only the copy addressed to them');
     assert.doesNotMatch(readFileSync(realReplies, 'utf8'), /call me/);

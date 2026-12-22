@@ -305,7 +305,7 @@ def leave_one_out_eval(index: match.CompanyIndex, *, params: dict, sample: int =
                                  year=c.inc_year, since=since))
         ex = {s.key: match.exact_candidates(s, idx) for s in fakes}
         fz, _ = match.splink_candidates([s for s in fakes if not ex[s.key]], idx, params=params, log=log)
-        for c, s in zip(fold, fakes):
+        for c, s in zip(fold, fakes, strict=True):
             d = match.decide(s, idx, ex[s.key], fz.get(s.key, []), {})
             sibling = bool(idx.by_key.get(c.key))
             sib_cases += sibling

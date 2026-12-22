@@ -21,7 +21,7 @@ export function auditFilters(params) {
   if (get('actor')) f.actor = get('actor').slice(0, 120);
   for (const k of ['from', 'to']) {
     if (get(k)) {
-      if (!DAY.test(get(k))) throw new RangeError(`${k} must be a date, YYYY-MM-DD`);
+      if (!DAY.test(get(k)) || new Date(`${get(k)}T00:00:00Z`).toJSON()?.slice(0, 10) !== get(k)) throw new RangeError(`${k} must be a date, YYYY-MM-DD`);
       f[k] = get(k);
     }
   }

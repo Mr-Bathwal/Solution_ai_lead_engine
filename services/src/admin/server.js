@@ -17,6 +17,7 @@ import { campaignResults, channels, costs, lift, shortlistMonths } from '../attr
 import { receiveEvents } from '../attribution/events.js';
 import { handleMcp } from '../mcp/server.js';
 import { openAlerts } from '../monitor/alerts.js';
+import { databaseReady } from '../util/ready.js';
 
 /**
  * The Admin pages and their JSON API (design 7.9): pipeline, companies, the match review queue and
@@ -31,7 +32,7 @@ import { openAlerts } from '../monitor/alerts.js';
  *   POST /mcp         the engine's MCP tools (mcp/server.js) for Mr. AI and the team, with an access
  *                     token as a bearer token
  *
- * Security: sign-in required everywhere except /healthz; roles decide who may review matches and
+ * Security: sign-in required everywhere except /healthz and /readyz; roles decide who may review matches and
  * who may reveal personal data; every reveal, every review decision, every sign-in and sign-out and
  * every refused token is written to audit_log; forms carry a CSRF token and must come from the same
  * origin; no JavaScript is served, and the Content-Security-Policy forbids it.
@@ -50,9 +51,11 @@ import { openAlerts } from '../monitor/alerts.js';
  * portal's origin when the proxy rewrites the Host header.
  */
 
-const CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+/** `formTargets`: other origins a form may end up on (the platform's sign-out page, reached by a redirect). */
+const cspFor = (formTargets) => `default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action ${["'self'", ...formTargets].join(' ')}; frame-ancestors 'none'; base-uri 'none'`;
 const HSTS = 'max-age=31536000; includeSubDomains';
 const MAX_BODY = 64 * 1024;
+const MAX_EVENTS_BODY = 256 * 1024;   // a full batch of 100 platform events fits
 const MAX_DRAIN = 4 * 1024 * 1024;   // an oversized body is read to its end (so the 413 arrives), up to this much
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c6cf0"/><stop offset="1" stop-color="#e58fb6"/></linearGradient></defs><circle cx="16" cy="16" r="13" fill="url(#g)"/></svg>';
 const CIN_OR_LLPIN = /^([UL][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}|[A-Z]{3}-[0-9]{4})$/;
@@ -61,6 +64,9 @@ const FAILURE_WINDOW_MS = 60_000;
 export function istMonth(at = new Date()) {
   return new Date(at.getTime() + 5.5 * 3_600_000).toISOString().slice(0, 7);
 }
+
+/** A tick box in a form ("yes") or a boolean from an API client, in any spelling of it. */
+const yes = (v) => v === true || ['yes', 'true', '1', 'on'].includes(String(v ?? '').trim().toLowerCase());
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 
@@ -138,18 +144,24 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
   const css = readFileSync(new URL('./style.css', import.meta.url));
   const failures = failureCounter({ limit: loginLimit });
   const eventFailures = failureCounter({ limit: loginLimit });
-  const origins = new Set(allowedOrigins.map((o) => { try { return new URL(o).origin; } catch { return null; } }).filter(Boolean));
+  const originOf = (u) => { try { return new URL(u).origin; } catch { return null; } };
+  const origins = new Set(allowedOrigins.map(originOf).filter(Boolean));
+  const csp = cspFor([originOf(signoutUrl)].filter((o) => o && o !== 'null'));
   const signedIn = new Map();   // "via|service|email|role" -> when it was last logged as a sign-in (platform and service only)
 
   const send = (res, status, body, type = 'text/html; charset=utf-8', extra = {}) => {
     res.writeHead(status, {
-      'Content-Type': type, 'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'Cache-Control': 'no-store',
+      'Content-Type': type, 'Content-Security-Policy': csp, 'X-Content-Type-Options': 'nosniff',
+      // not 'no-referrer': under that a browser posts our own forms with "Origin: null", which sameOrigin refuses.
+      // 'same-origin' still tells other sites nothing.
+      'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'DENY', 'Cache-Control': 'no-store',
       ...(auth.secureCookies ? { 'Strict-Transport-Security': HSTS } : {}), ...extra,
     });
     res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : String(body));
   };
-  const json = (res, status, obj) => send(res, status, JSON.stringify(obj, null, 1), 'application/json; charset=utf-8');
+  const json = (res, status, obj, extra) => send(res, status, JSON.stringify(obj, null, 1), 'application/json; charset=utf-8', extra);
+  /** A refusal with no page of its own: {"error"} to an API client, a line of text to a browser. */
+  const refuse = (req, res, status, message, extra) => (/^\/(?:api\/|mcp\b)/.test(req.url ?? '') ? json(res, status, { error: message }, extra) : send(res, status, message, 'text/plain', extra));
   const redirect = (res, to, extra = {}) => send(res, 303, '', 'text/plain', { Location: to, ...extra });
   const audit = (row) => db.collection('audit_log').insertOne({ at: clock(), target: null, fields: null, detail: null, ...row });
 
@@ -196,7 +208,9 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
     await audit({ actor: user.email, role: user.role, action: 'sign_in', detail: { via: user.via, ...(user.service ? { service: user.service } : {}), address } });
   }
 
+  /** Whether a request comes from our own pages (or an allowed portal). Browsers set both headers; a page cannot. */
   function sameOrigin(req) {
+    if (req.headers['sec-fetch-site'] === 'same-origin') return true;   // the browser's own word, whatever a proxy does to Host or Referrer-Policy
     const origin = req.headers.origin;
     if (!origin) return true;          // forms from older browsers and server-to-server calls; SameSite=Strict and the CSRF token still apply
     try {
@@ -218,6 +232,7 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
     const address = clientAddress(req);
 
     if (path === '/healthz') return send(res, 200, 'ok', 'text/plain');
+    if (path === '/readyz') return (await databaseReady(db)) ? send(res, 200, 'ready', 'text/plain') : send(res, 503, 'database unreachable', 'text/plain');
     if (path === '/admin/static/style.css') return send(res, 200, css, 'text/css; charset=utf-8', { 'Cache-Control': 'max-age=3600' });
     if (path === '/favicon.ico' || path === '/admin/static/icon.svg') return send(res, 200, ICON, 'image/svg+xml', { 'Cache-Control': 'max-age=86400' });
     if (path === '/' ) return redirect(res, '/admin');
@@ -241,7 +256,7 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
       if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
       // its own counter: people mistyping tokens behind the same address must not stop the platform's events
       if (eventFailures.locked(address, clock().getTime())) return json(res, 429, { error: 'too many failed attempts; wait a minute' });
-      const r = await receiveEvents(db, { rawBody: await readBody(req), signature: req.headers['x-signature'], secret: eventsSecret, address, ledger: outreach?.ledger ?? null, clock });
+      const r = await receiveEvents(db, { rawBody: (await readBytes(req, MAX_EVENTS_BODY)).toString('utf8'), signature: req.headers['x-signature'], secret: eventsSecret, address, ledger: outreach?.ledger ?? null, clock });
       if (r.status === 401) eventFailures.add(address, clock().getTime());
       return json(res, r.status, r.body);
     }
@@ -334,7 +349,7 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
     }
 
     if (req.method === 'POST') {
-      if (!sameOrigin(req)) return send(res, 403, 'cross-origin request refused', 'text/plain');
+      if (!sameOrigin(req)) return refuse(req, res, 403, 'cross-origin request refused');
       const form = await readForm(req);
       // a browser's form, whether from our session or through the platform's proxy, carries the CSRF token
       const browserForm = user.via === 'session' || (user.via === 'platform' && !isApi);
@@ -403,14 +418,14 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
             await recordOutcome(db, { id: ap[2], outcome: String(form.outcome ?? ''), note: form.note, user, suppression: outreach.suppression, clock });
             return isApi ? json(res, 200, { saved: true }) : redirect(res, `/admin/approvals/${ap[2]}?recorded=1`);
           }
-          const edit = typeof form.subject === 'string' && typeof form.body === 'string';
+          for (const k of ['subject', 'body']) if (form[k] !== undefined && form[k] !== null && typeof form[k] !== 'string') return fail(400, `${k} must be text`);
           const r = await decideApproval(db, { id: ap[2], decision: String(form.decision ?? ''), user, note: form.note,
-            subject: edit ? form.subject : undefined, body: edit ? form.body : undefined, cfg: outreach.cfg, org: outreach.org, queue: outreach.queue, clock });
+            subject: form.subject ?? undefined, body: form.body ?? undefined, cfg: outreach.cfg, org: outreach.org, queue: outreach.queue, clock });
           if (!r.ok) {
             const failed = r.qc.checks.filter((c) => !c.ok).map((c) => c.detail).join('; ');
             if (isApi) return json(res, 422, { error: 'the edited text fails the quality check', checks: r.qc.checks });
             const m = await approvalDetail(db, ap[2], { user, clock });
-            m.draft = { ...m.draft, subject: form.subject, body: form.body };
+            m.draft = { ...m.draft, subject: form.subject ?? m.draft.subject, body: form.body ?? m.draft.body };
             m.qc = r.qc;
             return send(res, 422, String(approvalPage(m, await ctxFor(user, `Not approved: the edited text fails the quality check (${failed}).`))));
           }
@@ -431,7 +446,7 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
             return isApi ? json(res, 200, { saved: true }) : redirect(res, `/admin/calls/${ib[3]}?saved=1`);
           }
           if (!outreach) return fail(503, 'Outreach is not configured on this server.');
-          const handled = form.handled === 'yes' || form.handled === true;
+          const handled = yes(form.handled);
           const r = await decideInboundRequest(db, { id: ib[3], label: typeof form.label === 'string' ? form.label : null, handled, note: form.note,
             user, suppression: outreach.suppression, queue: outreach.queue, clock });
           return isApi ? json(res, 200, { saved: true, ...r }) : redirect(res, handled ? '/admin/inbox?saved=1' : `/admin/inbox/${ib[3]}?saved=1`);
@@ -448,7 +463,7 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
         try {
           if (!ex[2]) {
             if (!can(user, 'reviewer')) return fail(403, 'only reviewers and admins can ask for an export');
-            const r = await requestExport(db, { user, reason: form.reason, includeContacts: form.include_contacts === 'yes' || form.include_contacts === true,
+            const r = await requestExport(db, { user, reason: form.reason, includeContacts: yes(form.include_contacts),
               maxRows: form.max_rows || 5000, filters: { stage: form.stage, cohort: form.cohort, shortlist_month: form.shortlist_month, district: form.district }, clock });
             return isApi ? json(res, 201, r) : redirect(res, '/admin/exports?asked=1');
           }
@@ -460,9 +475,9 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
           throw err;
         }
       }
-      return send(res, 404, 'not found', 'text/plain');
+      return refuse(req, res, 404, 'not found');
     }
-    if (req.method !== 'GET') return send(res, 405, 'method not allowed', 'text/plain');
+    if (req.method !== 'GET') return refuse(req, res, 405, 'method not allowed');
 
     const month = /^\d{4}-\d{2}$/.test(url.searchParams.get('month') ?? '') ? url.searchParams.get('month') : istMonth(clock());
     if (path === '/admin' || path === '/api/pipeline') {
@@ -502,7 +517,7 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
       const months = await shortlistMonths(db);
       const wanted = url.searchParams.get('month');
       const m = wanted && /^\d{4}-\d{2}$/.test(wanted) ? wanted : months[0] ?? month;
-      const r = { months, lift: await lift(db, { month: m }), costs: await costs(db, { month: istMonth(clock()), fixed: monitorCfg?.fixed_costs_inr_per_month ?? [] }),
+      const r = { months, lift: await lift(db, { month: m }), costs: await costs(db, { month: wanted && m === wanted ? m : istMonth(clock()), fixed: monitorCfg?.fixed_costs_inr_per_month ?? [] }),
         channels: caps ? await channels(db, { caps, clock }) : null,
         campaigns: await campaignResults(db, { campaigns: (outreach?.cfg?.campaigns ?? []).filter((c) => c.code) }) };
       if (isApi) return json(res, 200, r);
@@ -580,8 +595,7 @@ export function createAdminServer({ db, auth, log = console, clock = () => new D
     handle(req, res).catch((err) => {
       log.error?.(`[admin] ${req.method} ${req.url}: ${err.stack ?? err}`);
       if (!res.headersSent && !res.destroyed) {
-        send(res, err.status ?? 500, err.status ? err.message : 'Something went wrong; it has been logged.', 'text/plain',
-          err.status === 413 ? { Connection: 'close' } : {});
+        refuse(req, res, err.status ?? 500, err.status ? err.message : 'Something went wrong; it has been logged.', err.status === 413 ? { Connection: 'close' } : {});
       }
     });
   });

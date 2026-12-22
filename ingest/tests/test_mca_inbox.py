@@ -100,7 +100,7 @@ def test_the_nightly_loads_the_inbox_first_and_alerts_on_a_bad_file(db, tmp_path
 
     def need_run(db_, **kw):
         seen["mca_runs_before_need"] = db_.ingest_runs.count_documents({"source": "mca_monthly", "status": "ok"})
-        return {}
+        return {"rules_engine_fallback": 7}
 
     monkeypatch.setattr(kb_build, "build", lambda *a, **kw: {"match": {}})
     monkeypatch.setattr(waterfall, "Waterfall", Vendorless)
@@ -111,6 +111,8 @@ def test_the_nightly_loads_the_inbox_first_and_alerts_on_a_bad_file(db, tmp_path
     run = db.ingest_runs.find_one({"source": "nightly"})
     assert run["stats"]["steps"]["mca_inbox"] == "failed" and run["status"] == "partial" and code == 1
     assert any("wrong.xlsx" in n for n in run["notes"])
+    # a night when the platform's rules engine did not answer is never a quiet "ok"
+    assert run["stats"]["steps"]["rules_engine"] == "failed" and any("did not answer for 7 companies" in n for n in run["notes"])
 
 
 def test_loading_by_hand_checks_the_file_as_the_inbox_does(db, mongo_uri, tmp_path, monkeypatch, capsys):

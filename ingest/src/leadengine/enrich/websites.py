@@ -91,7 +91,9 @@ def distinctive(name: str) -> list[str]:
     return [w for w in words if w not in GENERIC and len(w) >= 3]
 
 
-HONORIFICS = {"shri", "shree", "sri", "sree", "ms", "m"}
+# an honorific a domain often leaves out ("SHRI GOMTI AGRO" at gomtiagro.in); "M/s" never reaches here, as
+# distinctive() keeps words of three letters or more
+HONORIFICS = {"shri", "shree", "sri", "sree"}
 
 
 def initials(name: str) -> str:

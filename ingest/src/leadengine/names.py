@@ -93,10 +93,18 @@ _MATRAS = {"ा": "aa", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo", "ृ":
 _CONSONANTS = {"क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "n", "च": "ch", "छ": "chh", "ज": "j", "झ": "jh",
                "ञ": "n", "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n", "त": "t", "थ": "th", "द": "d",
                "ध": "dh", "न": "n", "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m", "य": "y", "र": "r",
-               "ल": "l", "व": "v", "श": "sh", "ष": "sh", "स": "s", "ह": "h", "ळ": "l", "क़": "q", "ख़": "kh",
-               "ग़": "g", "ज़": "z", "ड़": "r", "ढ़": "rh", "फ़": "f", "य़": "y"}
+               "ल": "l", "व": "v", "श": "sh", "ष": "sh", "स": "s", "ह": "h", "ळ": "l",
+               "ऩ": "n", "ऱ": "r", "ऴ": "zh"}       # three letters NFC keeps whole (क़ and the rest split into letter + nukta)
 _NUKTA = {"क": "q", "ख": "kh", "ग": "g", "ज": "z", "ड": "r", "ढ": "rh", "फ": "f", "य": "y"}
 _SIGNS = {"ं": "n", "ँ": "n", "ः": "h"}
+_WHOLE = {"ॐ": "om"}
+_GY = ("ज", "्", "ञ")                    # ज्ञ is written "gy" in names: ज्ञान -> "gyaan", as "Gyan"
+
+
+def drop_format_chars(text: str) -> str:
+    """Without the invisible characters (Unicode Cf: zero-width joiner and non-joiner, soft hyphen,
+    zero-width space) that split a word in two when folded: "क्‍षितिज" is "क्षितिज"."""
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
 _VIRAMA, _NUKTA_SIGN = "्", "़"
 
 
@@ -107,13 +115,24 @@ def has_devanagari(text: str) -> bool:
 def romanize(text: str) -> str:
     """Devanagari in Roman letters, word by word; anything else is left as it is.
     "श्री वैध्रा एग्रो" -> "shree vaidhraa egro"; "राम" -> "ram" (a word's last inherent "a" is dropped)."""
-    text = unicodedata.normalize("NFC", text or "")
+    text = drop_format_chars(unicodedata.normalize("NFC", text or ""))
     words = []
     for word in text.split():
         out, i, n = [], 0, len(word)
         while i < n:
             ch = word[i]
-            if ch in _CONSONANTS:
+            if tuple(word[i:i + 3]) == _GY:
+                nxt = word[i + 3] if i + 3 < n else ""
+                if nxt in _MATRAS:
+                    out.append("gy" + _MATRAS[nxt])
+                    i += 4
+                else:
+                    out.append("gya")
+                    i += 3
+                continue
+            if ch in _WHOLE:
+                out.append(_WHOLE[ch])
+            elif ch in _CONSONANTS:
                 sound = _CONSONANTS[ch]
                 if i + 1 < n and word[i + 1] == _NUKTA_SIGN:
                     sound, i = _NUKTA.get(ch, sound), i + 1
@@ -126,12 +145,14 @@ def romanize(text: str) -> str:
                     out.append(sound + _MATRAS[nxt])
                     i += 2
                     continue
-                last = i + 1 >= n or not _DEVA.match(word[i + 1]) or word[i + 1] in _SIGNS and i + 2 >= n
+                # the word's last letter: nothing after it, a non-Devanagari character, or only a final sign (ं ँ ः)
+                last = i + 1 >= n or not _DEVA.match(word[i + 1]) or (word[i + 1] in _SIGNS and i + 2 >= n)
                 out.append(sound + ("" if last and out else "a"))
             elif ch in _VOWELS:
                 out.append(_VOWELS[ch])
             elif ch in _SIGNS:
-                out.append(_SIGNS[ch])
+                # an anusvara before ह is the "ng" of Singh: सिंह -> "singh"
+                out.append("ng" if ch == "ं" and i + 1 < n and word[i + 1] == "ह" else _SIGNS[ch])
             elif "०" <= ch <= "९":
                 out.append(str(ord(ch) - ord("०")))
             elif ch not in (_VIRAMA, _NUKTA_SIGN):
@@ -285,8 +306,12 @@ def canonical(token: str) -> str:
 # ---- legal forms -----------------------------------------------------------------------------------
 # Forms are read from the end of the folded token list, so punctuation and spacing never matter:
 # "Pvt-Ltd", "(Pvt) Ltd", "P. Ltd.", "Pvt.Ltd.,", "PRIVATELIMITED" and "X(OPC) PRIVATE LIMITED" all fold.
-_PVT_WORDS = {"private", "pvt", "prvt", "privet", "प्राइवेट"}
-_LTD_WORDS = {"limited", "ltd", "लिमिटेड"}
+_PVT_WORDS = {"private", "pvt", "prvt", "privet", "प्राइवेट", "प्राईवेट", "प्रायवेट"}
+_LTD_WORDS = {"limited", "ltd", "लिमिटेड", "लिमिटिड"}
+# the short Hindi forms, read only at the end of a name: प्रा. लि. / प्रा० लि० (the ० is a Devanagari
+# abbreviation mark), एल.एल.पी., ओपीसी
+_DEVA_FORM_WORDS = {"प्रा": "pvt", "प्रा०": "pvt", "लि": "ltd", "लि०": "ltd", "एल": "l", "एल०": "l", "पी": "p", "पी०": "p",
+                    "एलएलपी": "llp", "ओपीसी": "opc", "ओ०पी०सी०": "opc"}
 _LTD_SHORT = {"lt", "td", "tld", "ltd"}          # only after a "private" word: "Pvt. Lt.", "PVT.TD", "pvt tld"
 
 
@@ -301,7 +326,7 @@ def _is_ltd(t: str) -> bool:
 def _form_at_end(t: list) -> tuple[int, str | None]:
     """(number of tokens the legal form takes at the end of t, canonical form)."""
     n = len(t)
-    if n >= 1 and t[-1] in ("llp", "एलएलपी"):
+    if n >= 1 and t[-1] == "llp":
         return 1, "llp"
     if t[-3:] == ["l", "l", "p"]:
         return 3, "llp"
@@ -347,11 +372,13 @@ def _fold(s: str) -> list:
 
 
 def _split_form(tokens: list) -> tuple[list, str | None]:
-    k, form = _form_at_end(tokens)
+    # the form is read from the last words in their Latin spelling ("प्रा० लि०" is "pvt ltd"); the name keeps its own words
+    latin = tokens[:-5] + [_DEVA_FORM_WORDS.get(t, t) for t in tokens[-5:]]
+    k, form = _form_at_end(latin)
     if form:
         return tokens[:len(tokens) - k], form
-    if len(tokens) >= 2 and _junk(tokens[-1]):
-        k, form = _form_at_end(tokens[:-1])
+    if len(tokens) >= 2 and _junk(latin[-1]):
+        k, form = _form_at_end(latin[:-1])
         if form:
             return tokens[:len(tokens) - 1 - k], form
     return tokens, None
@@ -382,8 +409,13 @@ class NameKey:
         return "".join(self.words)
 
 
+def _plain_latin(text: str) -> str:
+    """Accented Latin letters as plain ones ("Café" -> "Cafe"); Devanagari and the rest untouched."""
+    return re.sub(r"[\u00c0-\u024f]", lambda m: "".join(c for c in unicodedata.normalize("NFKD", m[0]) if not unicodedata.combining(c)), text)
+
+
 def normalize_name(name: str) -> NameKey:
-    s = unicodedata.normalize("NFKC", str(name or "")).lower().strip()
+    s = _plain_latin(drop_format_chars(unicodedata.normalize("NFKC", str(name or "")))).lower().strip()
     s = re.sub(r"^\s*(?:m\s*/\s*s|messrs|messers)\b\.?\s*", "", s)    # M/s, M/s., Messrs
     s = re.sub(r"^\s*\d+\s*\.\s*(?=[a-z])", "", s)                    # "1.RHINO DIGITAL HUB" as printed in MCA files
     s = s.replace("&", " and ").replace("+", " and ")
@@ -394,7 +426,7 @@ def normalize_name(name: str) -> NameKey:
     if m:
         inner, outer = _fold(m[1]), _fold(s[: m.start()])
         if inner and inner != ["opc"] and inner != ["p"]:
-            if _split_form(inner)[1] and not _split_form(outer)[1] and not inner[0] in ("formerly", "earlier", "old"):
+            if _split_form(inner)[1] and not _split_form(outer)[1] and inner[0] not in ("formerly", "earlier", "old"):
                 s = m[1]
             elif outer:
                 s = s[: m.start()]

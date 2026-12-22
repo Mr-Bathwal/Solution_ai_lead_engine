@@ -59,7 +59,7 @@ def parse_date(value) -> date | None:
     s = str(value).strip()
     for fmt in ("%d-%m-%Y", "%Y-%m-%d", "%d/%m/%Y", "%d.%m.%Y", "%d %b %Y", "%d %B %Y", "%d-%b-%Y"):
         try:
-            return datetime.strptime(s, fmt).date()
+            return datetime.strptime(s, fmt).date()  # noqa: DTZ007 (only the date is kept)
         except ValueError:
             continue
     try:

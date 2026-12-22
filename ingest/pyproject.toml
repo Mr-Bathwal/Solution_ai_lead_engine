@@ -2,7 +2,7 @@
 name = "leadengine-ingest"
 version = "0.2.0"
 description = "SolutionAI lead engine, data side: polite ingestion, the company knowledge base, enrichment and the need engine."
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"   # soupsieve 4 (a security floor below) needs 3.11.5
 dependencies = [
   "requests>=2.32",
   "beautifulsoup4>=4.12",
@@ -20,7 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 s3 = ["boto3>=1.35"]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "ruff>=0.8"]
 
 [project.scripts]
 leadengine = "leadengine.cli:main"
@@ -35,3 +35,19 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 160
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, bugbear, timezone-aware datetimes; long lines are allowed (the code favours
+# one readable line per rule), and single-letter names are used for short-lived loop values
+select = ["E", "F", "W", "B", "DTZ"]
+ignore = ["E501", "E741", "E731"]
+
+[tool.ruff.lint.per-file-ignores]
+# tests build naive datetimes on purpose (Excel cells and MongoDB hand them back naive), and pytest
+# fixtures are imported by name and then taken as arguments of the same name
+"tests/**" = ["DTZ001", "DTZ005", "F811"]

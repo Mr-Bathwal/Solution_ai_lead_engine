@@ -31,6 +31,28 @@ def test_generic_hindi_words_count_as_generic():
     assert skeleton_keys(hindi.clean) & skeleton_keys(english.clean)
 
 
+def test_hindi_legal_forms_and_invisible_characters():
+    # the short and the variant spellings of the forms, which once left a public "ltd" with the word in the name
+    for written, form in (("प्रा. लि.", "pvt ltd"), ("प्रा० लि०", "pvt ltd"), ("प्राईवेट लिमिटेड", "pvt ltd"), ("प्रायवेट लिमिटेड", "pvt ltd"),
+                          ("एल.एल.पी.", "llp"), ("ओपीसी प्राइवेट लिमिटेड", "opc pvt ltd")):
+        k = normalize_name(f"श्री राम {written}")
+        assert (k.clean, k.legal_form) == ("श्री राम", form), written
+    # a zero-width joiner, a soft hyphen or a zero-width space does not split a word
+    assert normalize_name("क्\u200dषितिज टेक प्राइवेट लिमिटेड").clean == "क्षितिज टेक"
+    assert normalize_name("Soft\u00adware Hub Pvt Ltd").clean == "software hub"
+    assert romanize("क्\u200dषितिज") == "kshitij"
+    # an accented letter is its plain letter, not dropped ("caf coffee" once equalled a "CAF COFFEE")
+    assert normalize_name("Café Coffee Pvt Ltd").clean == "cafe coffee"
+    assert normalize_name("Ram Tech (P) Ltd").legal_form == "pvt ltd", "Latin forms unchanged"
+
+
+def test_romanize_spellings_names_use():
+    assert romanize("सिंह") == "singh"                 # anusvara before ह
+    assert romanize("ज्ञान") == "gyaan"                # ज्ञ is "gy", as in Gyan
+    assert romanize("ॐ") == "om"
+    assert skeleton(romanize("सिंह")) == skeleton("singh")
+
+
 def test_short_skeletons_are_not_keys():
     assert skeleton_keys("ab") == set()          # "ab" has a one-letter skeleton: too common to mean anything
 

@@ -123,7 +123,8 @@ def assess(c: dict, as_of: date, cfg: dict, deadline_rules: dict, scheme_rules: 
     cal = deadlines.calendar_for(c.get("kind", "company"), None if tc == "LLP" else tc, inc, as_of, deadline_rules) if inc else []
     near, passed = deadlines.timing(cal, cfg["deadline_window_days"], cfg.get("passed_deadline_window_days", 0))
     facts = schemes.Facts(kind=c.get("kind", "company"), type_code=tc, incorporated=inc, as_of=as_of,
-                          district=_attr(c, "district"), sector=cl.theme, stage=_attr(c, "stage"),
+                          # the portal's district, else the registered office's (from the MCA data vendor)
+                          district=_attr(c, "district") or _attr(c, "registered_district"), sector=cl.theme, stage=_attr(c, "stage"),
                           startinup_listed=_known(_attr(c, "startinup_listed")),
                           incubated=_known(_attr(c, "incubators")), women_led=_known(_attr(c, "women_led")))
     verdicts, verdict_source = schemes.verdicts_for(facts, client=client, rules=scheme_rules)
@@ -193,6 +194,8 @@ def run(db, *, month: str, cohorts: list[str] | None = None, as_of: date | None 
                            "cohort": c.get("cohort") or (a["inc"].strftime("%Y-%m") if a["inc"] else None)}
         stats["holdout" if holdout else "not_holdout"] += 1
         stats["eligible" if not a["reasons"] else "not_eligible"] += 1
+        if client and a["needs"]["verdicts_by"] != "platform_rules_engine":
+            stats["rules_engine_fallback"] += 1
 
     # ---- the month's shortlist ---------------------------------------------------------------
     pool = [cid for cid, p in plans.items() if not p["a"]["reasons"] and p["cohort"] in cohorts]

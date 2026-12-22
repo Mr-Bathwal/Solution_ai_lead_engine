@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { PURPOSES as CONSENT_PURPOSES } from '../consent/ledger.js';
+import { normalizeEmail, normalizePhone } from '../util/normalize.js';
 
 /**
  * Events from the platform (design 7.9 and 8, "Service requests and payments: Platform -> engine"):
@@ -33,6 +34,8 @@ import { PURPOSES as CONSENT_PURPOSES } from '../consent/ledger.js';
 export const EVENT_TYPES = ['signed_up', 'service_request', 'paid', 'consent_withdrawn'];
 const WITHDRAW_CHANNELS = ['email', 'whatsapp', 'voice'];
 const ID_RX = /^[A-Za-z0-9_.:-]{1,100}$/;
+/** A date and time that says its own zone: without one it would be read in the server's. */
+const ISO_WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})$/;
 const CIN_OR_LLPIN = /^([UL][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}|[A-Z]{3}-[0-9]{4})$/;
 const TOUCH = ['sent', 'opened', 'replied', 'claimed', 'call_completed', 'call_requested'];
 const MAX_EVENTS = 100;
@@ -53,16 +56,20 @@ export function validateEvent(e, { now = new Date() } = {}) {
   if (!e || typeof e !== 'object') return { error: 'an event must be an object' };
   if (!ID_RX.test(String(e.id ?? ''))) return { error: 'id must be 1 to 100 letters, digits or _.:-' };
   if (!EVENT_TYPES.includes(e.type)) return { error: `type must be one of ${EVENT_TYPES.join(', ')}` };
-  const at = new Date(e.at);
-  if (!e.at || Number.isNaN(at.getTime())) return { error: 'at must be an ISO date and time' };
+  const at = new Date(typeof e.at === 'string' && ISO_WITH_ZONE.test(e.at) ? e.at : NaN);
+  if (Number.isNaN(at.getTime())) return { error: 'at must be an ISO date and time with its time zone, like 2026-11-24T10:00:00+05:30' };
   if (at.getTime() > now.getTime() + 10 * 60_000) return { error: 'at is in the future' };
+  if (at.getTime() < now.getTime() - 366 * 86_400_000) return { error: 'at is more than a year ago' };
   const companyId = String(e.company_id ?? '').toUpperCase();
   if (!CIN_OR_LLPIN.test(companyId)) return { error: 'company_id must be a CIN or LLPIN' };
   if (e.type === 'consent_withdrawn') {
     if (!WITHDRAW_CHANNELS.includes(e.channel)) return { error: `channel must be one of ${WITHDRAW_CHANNELS.join(', ')}` };
     if (typeof e.address !== 'string' || !e.address.trim() || e.address.length > 320) return { error: 'address must be the email address or phone number that withdrew' };
+    // refused, not recorded as "nothing withdrawn": the person would keep getting what they turned off
+    const address = e.channel === 'email' ? normalizeEmail(e.address) : normalizePhone(e.address);
+    if (!address) return { error: `address is not ${e.channel === 'email' ? 'an email address' : 'a phone number'} we can read` };
     if (e.purpose !== undefined && e.purpose !== null && !CONSENT_PURPOSES.includes(e.purpose)) return { error: `purpose must be one of ${CONSENT_PURPOSES.join(', ')}, or left out for all` };
-    return { event: { id: String(e.id), type: e.type, at, company_id: companyId, channel: e.channel, address: e.address.trim(), purpose: e.purpose ?? null } };
+    return { event: { id: String(e.id), type: e.type, at, company_id: companyId, channel: e.channel, address, purpose: e.purpose ?? null } };
   }
   let amount = null;
   if (e.type === 'paid') {

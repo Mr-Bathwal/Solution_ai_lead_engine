@@ -24,7 +24,13 @@ export class LlmUnavailable extends Error {
   }
 }
 
-const estimateTokens = (messages) => Math.ceil(messages.reduce((n, m) => n + String(m.content ?? '').length, 0) / 3) + 50;
+// about three characters a token in English; a Devanagari character can be a token or more on its own
+const estimateText = (s) => {
+  const text = String(s ?? '');
+  const wide = (text.match(/[^\u0000-\u024F]/gu) ?? []).length;
+  return Math.ceil((text.length - wide) / 3) + wide;
+};
+const estimateTokens = (messages) => messages.reduce((n, m) => n + estimateText(m.content), 0) + 50;
 
 export class LlmGateway {
   constructor(db, { url = '', key = '', cfg, caps, models = {}, fetch = globalThis.fetch, clock = () => new Date() }) {
@@ -65,11 +71,14 @@ export class LlmGateway {
   /**
    * One chat call. Returns { content, model, inputTokens, outputTokens, costInr }. Throws
    * LlmUnavailable when the gateway is not configured, the cap or the company's budget would be
-   * passed, or the gateway fails; the caller then falls back to the templates.
+   * passed, the gateway fails, or the answer was cut off at the token limit (a second try would be
+   * cut off the same way); the caller then falls back to the templates. `language` picks the task's
+   * max_output_tokens_by_language, if it has one (Hindi needs several times the tokens of English).
    */
-  async chat({ task, messages, companyId = null, leadId = null, json = true }) {
+  async chat({ task, messages, companyId = null, leadId = null, json = true, language = null }) {
     if (!this.configured) throw new LlmUnavailable('the LLM gateway is not configured');
-    const { task: t, price, name } = this.modelFor(task);
+    const { task: base, price, name } = this.modelFor(task);
+    const t = { ...base, max_output_tokens: base.max_output_tokens_by_language?.[language] ?? base.max_output_tokens };
     const now = this.clock();
     const month = istMonth(now);
     const inEst = estimateTokens(messages);
@@ -84,6 +93,7 @@ export class LlmGateway {
     let inputTokens = 0;
     let outputTokens = 0;
     let ok = false;
+    let billed = false;
     try {
       const res = await this.fetch(`${this.url}/chat/completions`, {
         method: 'POST',
@@ -99,7 +109,9 @@ export class LlmGateway {
       const content = body?.choices?.[0]?.message?.content;
       if (typeof content !== 'string') throw new LlmUnavailable('the LLM gateway answered without a message');
       inputTokens = Number.isInteger(body?.usage?.prompt_tokens) ? body.usage.prompt_tokens : inEst;
-      outputTokens = Number.isInteger(body?.usage?.completion_tokens) ? body.usage.completion_tokens : Math.ceil(content.length / 3);
+      outputTokens = Number.isInteger(body?.usage?.completion_tokens) ? body.usage.completion_tokens : estimateText(content);
+      billed = true;
+      if (body?.choices?.[0]?.finish_reason === 'length') throw new LlmUnavailable(`the answer was cut off at ${t.max_output_tokens} tokens`);
       ok = true;
       const costInr = (inputTokens * price.inr_per_mtok_in + outputTokens * price.inr_per_mtok_out) / 1e6;
       return { content, model: body.model ?? name, inputTokens, outputTokens, costInr };
@@ -107,7 +119,8 @@ export class LlmGateway {
       if (err instanceof LlmUnavailable) throw err;
       throw new LlmUnavailable(`the LLM gateway call failed: ${err?.message ?? err}`);
     } finally {
-      const costInr = ok ? (inputTokens * price.inr_per_mtok_in + outputTokens * price.inr_per_mtok_out) / 1e6 : 0;
+      // a cut-off answer is paid for all the same
+      const costInr = billed ? (inputTokens * price.inr_per_mtok_in + outputTokens * price.inr_per_mtok_out) / 1e6 : 0;
       await this.meter.settle({ meter: 'llm_paise', period: month, reserved, actual: Math.ceil(costInr * 100) });
       await this.db.collection('llm_calls').insertOne({
         at: now, task, model: name, prompt_version: t.prompt_version, input_tokens: inputTokens, output_tokens: outputTokens,

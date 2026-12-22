@@ -1,0 +1,35 @@
+# Weekly pull requests for dependency updates, grouped so each ecosystem gives one PR a week, not one
+# per package. Security updates arrive as soon as an advisory is published, whatever this schedule.
+# Each PR runs the full CI (lint, audit, both test suites) before anyone merges it.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /services
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 5
+    groups:
+      services:
+        patterns: ["*"]
+
+  - package-ecosystem: pip
+    directory: /ingest
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 5
+    groups:
+      ingest:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+      timezone: Asia/Kolkata
+    groups:
+      actions:
+        patterns: ["*"]

@@ -199,7 +199,7 @@ class PoliteFetcher:
             try:
                 r = self.session.request(method, url, timeout=self.timeout, verify=verify,
                                          allow_redirects=False, stream=True, **kw)
-            except (requests.ConnectionError, requests.Timeout) as exc:
+            except (requests.ConnectionError, requests.Timeout):
                 self.stats.errors += 1
                 if attempt >= self.retries:
                     raise

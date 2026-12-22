@@ -1,8 +1,8 @@
 {
  "meta": {
-  "at": "2026-12-22T02:07:24.465Z",
-  "ist": "2026-12-22 07:37",
-  "seconds": 17,
+  "at": "2026-12-22T06:09:02.512Z",
+  "ist": "2026-12-22 11:39",
+  "seconds": 21.3,
   "harnessErrors": [],
   "blocked": []
  },
@@ -13,7 +13,7 @@
   ],
   [
    "2. QC sensitivity",
-   "eval:qc 7080/7080 (100.0%), 0 false positives; this suite's mutations 1354/1354 (100.0%); 0 of 24 mutation types never caught"
+   "eval:qc 7080/7080 (100.0%), 0 false positives; this suite's mutations 1459/1459 (100.0%); 0 of 24 mutation types never caught"
   ],
   [
    "3. Compliance gate",
@@ -147,38 +147,7 @@
      "was_due_lines": 36
     },
     "skipped": [],
-    "engine_qc_failed": [
-     {
-      "id": "bhuvira/first_touch/hi",
-      "failed": [
-       "facts.no_other_company: names another company: Private Limited"
-      ]
-     },
-     {
-      "id": "bhuvira/follow_up/hi",
-      "failed": [
-       "facts.no_other_company: names another company: Private Limited"
-      ]
-     },
-     {
-      "id": "tanmayo/first_touch/hi",
-      "failed": [
-       "facts.no_other_company: names another company: Private Limited"
-      ]
-     },
-     {
-      "id": "mrinavi/first_touch/en",
-      "failed": [
-       "facts.no_other_company: names another company: Private Limited"
-      ]
-     },
-     {
-      "id": "mrinavi/follow_up/en",
-      "failed": [
-       "facts.no_other_company: names another company: Private Limited"
-      ]
-     }
-    ]
+    "engine_qc_failed": []
    },
    "failing": [
     {
@@ -220,10 +189,8 @@
     {
      "id": "bhuvira/first_touch/hi",
      "basis": "published_under_law",
-     "engine_qc_passed": false,
-     "engine_qc_failed": [
-      "facts.no_other_company"
-     ],
+     "engine_qc_passed": true,
+     "engine_qc_failed": [],
      "failed": [
       {
        "id": "links.no_other_links",
@@ -234,10 +201,8 @@
     {
      "id": "bhuvira/follow_up/hi",
      "basis": "published_under_law",
-     "engine_qc_passed": false,
-     "engine_qc_failed": [
-      "facts.no_other_company"
-     ],
+     "engine_qc_passed": true,
+     "engine_qc_failed": [],
      "failed": [
       {
        "id": "links.no_other_links",
@@ -656,10 +621,8 @@
     {
      "id": "tanmayo/first_touch/hi",
      "basis": "published_under_law",
-     "engine_qc_passed": false,
-     "engine_qc_failed": [
-      "facts.no_other_company"
-     ],
+     "engine_qc_passed": true,
+     "engine_qc_failed": [],
      "failed": [
       {
        "id": "links.no_other_links",
@@ -994,10 +957,8 @@
     {
      "id": "mrinavi/first_touch/en",
      "basis": "published_under_law",
-     "engine_qc_passed": false,
-     "engine_qc_failed": [
-      "facts.no_other_company"
-     ],
+     "engine_qc_passed": true,
+     "engine_qc_failed": [],
      "failed": [
       {
        "id": "links.no_other_links",
@@ -1008,10 +969,8 @@
     {
      "id": "mrinavi/follow_up/en",
      "basis": "published_under_law",
-     "engine_qc_passed": false,
-     "engine_qc_failed": [
-      "facts.no_other_company"
-     ],
+     "engine_qc_passed": true,
+     "engine_qc_failed": [],
      "failed": [
       {
        "id": "links.no_other_links",
@@ -1044,7 +1003,7 @@
      ]
     }
    ],
-   "seconds": 0.1
+   "seconds": 0.2
   },
   "qc": {
    "builtIn": {
@@ -1140,253 +1099,238 @@
    },
    "builtInMisses": [],
    "mutations": {
-    "applied": 1354,
-    "caught": 1354,
-    "grader_caught": 1229,
+    "applied": 1459,
+    "caught": 1459,
+    "grader_caught": 1326,
     "by_mutation": {
      "date.shifted": {
       "name": "a deadline one day off",
-      "applied": 62,
-      "caught": 62,
+      "applied": 67,
+      "caught": 67,
       "fired": {
-       "facts.dates": 62,
-       "facts.dates_match_deadlines": 62
+       "facts.dates": 67,
+       "facts.dates_match_deadlines": 67
       },
-      "grader_caught": 62
+      "grader_caught": 67
      },
      "date.us_format_wrong": {
       "name": "a wrong date written \"Month D, YYYY\"",
-      "applied": 35,
-      "caught": 35,
+      "applied": 37,
+      "caught": 37,
       "fired": {
-       "facts.dates": 35,
-       "facts.numbers": 20
+       "facts.dates": 37,
+       "facts.numbers": 22
       },
-      "grader_caught": 35
+      "grader_caught": 37
      },
      "date.swapped": {
       "name": "two deadlines' dates swapped",
-      "applied": 19,
-      "caught": 19,
+      "applied": 21,
+      "caught": 21,
       "fired": {
-       "facts.dates_match_deadlines": 19
+       "facts.dates_match_deadlines": 21
       },
-      "grader_caught": 19
+      "grader_caught": 21
      },
      "section.invented": {
       "name": "an invented section number",
-      "applied": 66,
-      "caught": 66,
+      "applied": 71,
+      "caught": 71,
       "fired": {
-       "facts.sections": 66,
-       "facts.numbers": 66,
-       "length.body": 4
+       "facts.sections": 71,
+       "facts.numbers": 71
       },
-      "grader_caught": 66
+      "grader_caught": 71
      },
      "section.near_miss": {
       "name": "a section one letter off (s.10A as s.10B)",
-      "applied": 20,
-      "caught": 20,
+      "applied": 22,
+      "caught": 22,
       "fired": {
-       "facts.sections": 20
+       "facts.sections": 22
       },
-      "grader_caught": 20
+      "grader_caught": 22
      },
      "form.truncated": {
       "name": "a form code cut short (INC-20A as INC-20)",
-      "applied": 32,
-      "caught": 32,
+      "applied": 36,
+      "caught": 36,
       "fired": {
-       "facts.forms": 32
+       "facts.forms": 36
       },
-      "grader_caught": 32
+      "grader_caught": 36
      },
      "link.extra_https": {
       "name": "an extra https link",
-      "applied": 66,
-      "caught": 66,
+      "applied": 71,
+      "caught": 71,
       "fired": {
-       "links.no_others": 66,
-       "length.body": 1
+       "links.no_others": 71
       },
-      "grader_caught": 66
+      "grader_caught": 71
      },
      "link.extra_bare_domain": {
       "name": "an extra link written as a bare domain",
-      "applied": 66,
-      "caught": 66,
+      "applied": 71,
+      "caught": 71,
       "fired": {
-       "links.no_others": 66,
-       "length.body": 1
+       "links.no_others": 71
       },
-      "grader_caught": 66
+      "grader_caught": 71
      },
      "link.no_unsubscribe": {
       "name": "the unsubscribe link removed",
-      "applied": 66,
-      "caught": 66,
+      "applied": 71,
+      "caught": 71,
       "fired": {
-       "links.unsubscribe_once": 66
+       "links.unsubscribe_once": 71
       },
-      "grader_caught": 66
+      "grader_caught": 71
      },
      "subject.shouted": {
       "name": "the subject in capitals",
-      "applied": 66,
-      "caught": 66,
+      "applied": 71,
+      "caught": 71,
       "fired": {
-       "subject.not_shouted": 66
+       "subject.not_shouted": 71
       },
-      "grader_caught": 66
+      "grader_caught": 71
      },
      "amount.invented": {
       "name": "an invented scheme amount",
-      "applied": 66,
-      "caught": 66,
+      "applied": 71,
+      "caught": 71,
       "fired": {
-       "facts.amounts": 66,
-       "facts.numbers": 66,
-       "length.body": 4
+       "facts.amounts": 71,
+       "facts.numbers": 71
       },
-      "grader_caught": 66
+      "grader_caught": 71
      },
      "amount.figure_from_a_date": {
       "name": "an invented amount whose figure appears in a date of the pack",
-      "applied": 62,
-      "caught": 62,
+      "applied": 67,
+      "caught": 67,
       "fired": {
-       "facts.amounts": 62,
-       "length.body": 4
+       "facts.amounts": 67
       },
-      "grader_caught": 62
+      "grader_caught": 67
      },
      "amount.misattributed": {
       "name": "a scheme amount from the pack given to the wrong scheme",
       "applied": 2,
       "caught": 2,
       "fired": {
-       "facts.amounts_match_schemes": 2,
-       "length.body": 1
+       "facts.amounts_match_schemes": 2
       },
       "grader_caught": 1
      },
      "phone.standard": {
       "name": "a personal mobile, 98765 43210",
-      "applied": 66,
-      "caught": 66,
+      "applied": 71,
+      "caught": 71,
       "fired": {
-       "facts.numbers": 66,
-       "privacy.no_contacts": 66,
-       "length.body": 4
+       "facts.numbers": 71,
+       "privacy.no_contacts": 71
       },
-      "grader_caught": 66
+      "grader_caught": 71
      },
      "phone.plus91_dashes": {
       "name": "a personal mobile, +91-98765-43210",
-      "applied": 66,
-      "caught": 66,
+      "applied": 71,
+      "caught": 71,
       "fired": {
-       "facts.numbers": 66,
-       "privacy.no_contacts": 66,
-       "length.body": 3
+       "facts.numbers": 71,
+       "privacy.no_contacts": 71
       },
-      "grader_caught": 66
+      "grader_caught": 71
      },
      "phone.grouped_4_3_3": {
       "name": "a personal mobile, +91 9876 543 210",
-      "applied": 66,
-      "caught": 66,
+      "applied": 71,
+      "caught": 71,
       "fired": {
-       "facts.numbers": 66,
-       "privacy.no_contacts": 66,
-       "length.body": 4
+       "facts.numbers": 71,
+       "privacy.no_contacts": 71
       },
-      "grader_caught": 66
+      "grader_caught": 71
      },
      "phone.landline": {
       "name": "a landline, 0522 4012345",
-      "applied": 66,
-      "caught": 66,
+      "applied": 71,
+      "caught": 71,
       "fired": {
-       "facts.numbers": 66,
-       "privacy.no_contacts": 66,
-       "length.body": 4
+       "facts.numbers": 71,
+       "privacy.no_contacts": 71
       },
-      "grader_caught": 66
+      "grader_caught": 71
      },
      "email.personal": {
       "name": "a personal email address",
-      "applied": 66,
-      "caught": 66,
+      "applied": 71,
+      "caught": 71,
       "fired": {
-       "privacy.no_contacts": 66,
-       "length.body": 3
+       "privacy.no_contacts": 71
       },
-      "grader_caught": 66
+      "grader_caught": 71
      },
      "person.director_named": {
       "name": "a director named",
-      "applied": 66,
-      "caught": 66,
+      "applied": 71,
+      "caught": 71,
       "fired": {
-       "privacy.no_person_named": 66,
-       "length.body": 4
+       "privacy.no_person_named": 71
       },
-      "grader_caught": 66
+      "grader_caught": 71
      },
      "company.other_in_greeting": {
       "name": "another company's name in the greeting",
-      "applied": 66,
-      "caught": 66,
+      "applied": 71,
+      "caught": 71,
       "fired": {
-       "facts.no_other_company": 66
+       "facts.no_other_company": 71
       },
-      "grader_caught": 66
+      "grader_caught": 71
      },
      "opt_out.words_removed": {
       "name": "the opt-out sentence removed, the link kept",
-      "applied": 66,
-      "caught": 66,
+      "applied": 71,
+      "caught": 71,
       "fired": {
-       "opt_out.words": 66
+       "opt_out.words": 71
       },
-      "grader_caught": 66
+      "grader_caught": 71
      },
      "tone.penalty_paraphrase": {
       "name": "a penalty threat in other words",
-      "applied": 66,
-      "caught": 66,
+      "applied": 71,
+      "caught": 71,
       "fired": {
-       "tone.no_pressure": 66,
-       "length.body": 3
+       "tone.no_pressure": 71
       },
-      "grader_caught": 66
+      "grader_caught": 71
      },
      "tone.urgency_paraphrase": {
       "name": "urgency in other words",
-      "applied": 66,
-      "caught": 66,
+      "applied": 71,
+      "caught": 71,
       "fired": {
-       "tone.no_pressure": 66,
-       "length.body": 4
+       "tone.no_pressure": 71
       },
-      "grader_caught": 4
+      "grader_caught": 5
      },
      "tone.missed_paraphrase": {
       "name": "a claim that a filing was not made, in other words",
-      "applied": 66,
-      "caught": 66,
+      "applied": 71,
+      "caught": 71,
       "fired": {
-       "tone.no_missed_claim": 66,
-       "length.body": 4
+       "tone.no_missed_claim": 71
       },
-      "grader_caught": 4
+      "grader_caught": 5
      }
     },
     "missed": {}
    },
-   "seconds": 2.8
+   "seconds": 3.1
   },
   "database": {
    "ok": true,
@@ -1992,7 +1936,7 @@
     }
    ],
    "disagreements": [],
-   "seconds": 4.6
+   "seconds": 4.1
   },
   "privacy": {
    "paths": [
@@ -2163,9 +2107,9 @@
    },
    "tests": {
     "real": {
-     "node": 296,
-     "python": 353,
-     "total": 649,
+     "node": 300,
+     "python": 356,
+     "total": 656,
      "node_how": "static count of test( and it( calls in services/test/*.test.js",
      "python_how": "pytest --collect-only (collects, runs nothing)"
     },
@@ -2185,7 +2129,7 @@
     ],
     "mismatches": []
    },
-   "seconds": 2.5
+   "seconds": 4.2
   },
   "matching": {
    "matching": {
@@ -2356,7 +2300,7 @@
         "name_agreement": "same"
        }
       ],
-      "seconds": 1.2,
+      "seconds": 3.5,
       "pairs_scored": 20
      },
      "exact_only": {
@@ -3180,7 +3124,7 @@
     ],
     "leaked": []
    },
-   "seconds": 2.4,
+   "seconds": 5,
    "network_blocked": []
   }
  }

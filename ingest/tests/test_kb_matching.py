@@ -6,7 +6,7 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from leadengine.kb import apply, build, labels, llp, match
+from leadengine.kb import apply, build, labels, match
 from leadengine.kb.entities import Startup, load_startups
 from leadengine.names import near_generic, normalize_name, typo_of
 from leadengine.pipeline import run_source
@@ -376,6 +376,18 @@ def test_the_self_tests_score_with_the_nightly_model_and_report_honestly(db, raw
                                     sample=4, folds=4)
     assert loo["cases"] == 4 and loo["cases_with_sibling"] == 2
     assert loo["wrong_links"] == 0, "PRAVARON TECHNOLOGIES is never taken for PRAVARON GLOBAL, nor the other way"
+
+
+def test_a_section_8_company_without_limited_goes_to_a_person_never_linked():
+    # Section 8 companies may leave "Limited" out of the name; the portal's dropdown has no Section 8 entry
+    found = C("U85300UP2026NPL000201", "AASHA SEVA FOUNDATION")
+    shop = C("U47190UP2026PTC000202", "AASHA SEVA TRADERS PRIVATE LIMITED")
+    index = _index(found, shop)
+    cands = match.exact_candidates(S("Aasha Seva Foundation"), index)
+    assert [(c.company_id, c.method) for c in cands] == [(found.id, "same_name")]
+    d = match.decide(S("Aasha Seva Foundation"), index, cands, [], {})
+    assert (d.status, d.company_id) == ("review", None)
+    assert match.exact_candidates(S("Aasha Seva Foundation", entity_type="Partnership"), index) == [], "no stated form, no candidate"
 
 
 def test_the_same_name_in_another_spelling_goes_to_a_person_never_linked():

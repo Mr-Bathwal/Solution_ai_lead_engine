@@ -13,7 +13,8 @@
   "scripts": {
     "migrate": "node src/cli.js migrate",
     "worker": "node src/cli.js worker",
-    "test": "node --test --test-concurrency=1 test/*.test.js"
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "lint": "npx --yes eslint@10.17.0 --max-warnings 0 ."
   },
   "dependencies": {
     "mongodb": "^7.9.1"

@@ -78,8 +78,18 @@ def test_retention_deletes_old_bought_data_only_for_companies_never_contacted(db
     assert kept["registered_email"]["value"] == "rahul.verma@gmail.com", "a contacted company keeps its outreach record"
     assert len(list(raw.keys_under("vendor_infyner/"))) == 1
     assert db.audit_log.count_documents({"action": "erasure", "actor": "retention"}) == 2
-    assert erase_vendor_raw(raw, "U62099UP2026PTC300002") == 1, "erase-raw after an erasure request"
+    # a name search that listed the company is stored under the name searched for, not the CIN
+    from leadengine.enrich import cache
+    from leadengine.enrich.waterfall import _keep_raw
+    from leadengine.enrich.infyner import VendorAnswer
+    found = VendorAnswer(status="found", raw=b'{"data": [{"cin": "U62099UP2026PTC300002", "email": "rahul.verma@gmail.com"}]}',
+                         items=[{"cin": "U62099UP2026PTC300002", "email": "rahul.verma@gmail.com"}])
+    key = _keep_raw(raw, found, "search", "company 2|pvt")
+    cache.put(db, "infyner", "search", "company 2|pvt", status="found", result={"fields": {}, "items": found.items, "error": None},
+              raw_ref={"key": key}, now=now)
+    assert erase_vendor_raw(raw, "U62099UP2026PTC300002", db) == 2, "erase-raw after an erasure request: the profile and the search"
     assert list(raw.keys_under("vendor_infyner/")) == []
+    assert db.enrichment_cache.find_one({"op": "search"})["raw_ref"] is None
 
 
 def test_the_exports_hold_no_personal_data(db, tmp_path):

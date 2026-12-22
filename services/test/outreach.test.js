@@ -17,6 +17,7 @@ import { decideApproval, recordOutcome, resolveUnknown } from '../src/admin/appr
 import { nextWindowOpen } from '../src/outreach/gate.js';
 import { DeferError, Worker } from '../src/jobs/worker.js';
 import { runMonitor } from '../src/monitor/alerts.js';
+import { LlmGateway, LlmUnavailable } from '../src/outreach/llm.js';
 import { createPublicServer } from '../src/public/server.js';
 import { JOB_REMINDER, JOB_WA_CONFIRM, nextWhatsAppWindow, planReminders, validateWhatsAppWindow } from '../src/outreach/reminders.js';
 import { SmtpTransport } from '../src/outreach/transport.js';
@@ -123,6 +124,9 @@ describe('evidence pack', () => {
   test('names, dates and the recipient', () => {
     assert.equal(displayName({ name: 'VEZRAS IT SOLUTIONS (OPC) PRIVATE LIMITED' }), 'Vezras IT Solutions (OPC) Private Limited');
     assert.equal(displayName({ name: 'VEZRAS LLP', attrs: { legal_name: { value: 'Vezras LLP' } } }), 'Vezras LLP');
+    assert.equal(displayName({ name: 'M.K.P. SERVICES (INDIA) PRIVATE LIMITED' }), 'M.K.P. Services (India) Private Limited');
+    assert.equal(displayName({ name: 'VEZKART.COM PRIVATE LIMITED' }), 'Vezkart.com Private Limited');
+    assert.equal(displayName({ name: 'B.R.VEZRAS&SONS FOUNDATION' }), 'B.R.Vezras&Sons Foundation');
     assert.equal(formatDate('2026-11-13', 'hi'), '13 नवंबर 2026');
     assert.deepEqual(recipientFor(company()), { address: 'info@vezras.in', source: 'infyner', legal_basis: 'published_under_law', personal: false });
     assert.equal(recipientFor(company({ attrs: { registered_email: attr('rahul.k@gmail.com', 'infyner') } })).personal, true);
@@ -146,6 +150,45 @@ describe('templates and the quality check', () => {
       const r2 = qualityCheck(follow, threaded, ctx(o, 'follow_up', language, { closing: closingBlocks(threaded, { kind: 'follow_up', language, sender: { name: 'Gourav B' }, org: o.org }) }));
       assert.equal(r2.passed, true, `${language} follow-up: ${JSON.stringify(r2.checks.filter((c) => !c.ok))}`);
       assert.match(follow.subject, /^Re: /);
+    }
+  });
+
+  /** The shapes of name MCA registers that once failed the check for every company that had one. */
+  const NAMES = ['VEZRAS TECHNOLOGIES (OPC) PRIVATE LIMITED', 'M.K.V. SERVICES (INDIA) PRIVATE LIMITED', 'K.V. (I) PRIVATE LIMITED', '360VEZ PAYMENT SOLUTIONS PRIVATE LIMITED',
+    '100 VEZ REALCON PRIVATE LIMITED', 'GROUP OF VEZRAS 24*7 PRIVATE LIMITED', 'VEZKART.COM PRIVATE LIMITED', 'VEZAUS.AI PRIVATE LIMITED', 'V.R.NAVVEZ FOUNDATION',
+    'VEZ& CO.RESEARCH PRIVATE LIMITED', 'VEZHYAN-GANGA BASIN FOUNDATION FOR RESEARCH AND SUSTAINABLE RURAL POLICY', 'VEZRAS ESTATES LLP',
+    'SHRI VEZ NATH ASHRAM V SHRI NAU GRAH VEZ MANDIR AND ALLIED PRODUCER COMPANY LIMITED'];
+
+  test('a company with any kind of registered name can be written to: every kind of email, both languages', () => {
+    const { o } = setup();
+    const sender = { name: 'Gourav B', title: 'Founder office' };
+    for (const name of NAMES) {
+      const { pack } = buildEvidencePack(company({ name }), leadDoc(), o.cfg, { asOf: '2026-11-20' });
+      for (const language of ['en', 'hi']) {
+        const first = templateDraft(pack, { kind: 'first_touch', language, sender, org: o.org });
+        const threaded = { ...pack, thread: { first_sent_on: '2026-11-10', first_subject: first.subject } };
+        const drafts = [['first_touch', pack, first], ['follow_up', threaded, templateDraft(threaded, { kind: 'follow_up', language, sender, org: o.org, firstSubject: first.subject, firstSentOn: '2026-11-10' })]];
+        for (const [kind, p, d] of drafts) {
+          const r = qualityCheck(d, p, ctx(o, kind, language, { closing: closingBlocks(p, { kind, language, sender, org: o.org }) }));
+          assert.deepEqual(r.checks.filter((c) => !c.ok), [], `${name}, ${kind}, ${language}: ${d.subject}`);
+        }
+      }
+    }
+  });
+
+  test('and the check still catches a real other company, a near namesake and a link to its site', () => {
+    const { o } = setup();
+    const failing = (name, extra) => {
+      const { pack } = buildEvidencePack(company({ name }), leadDoc(), o.cfg, { asOf: '2026-11-20' });
+      const d = templateDraft(pack, { kind: 'first_touch', language: 'en', sender: { name: 'Gourav B' }, org: o.org });
+      return qualityCheck({ ...d, body: `${d.body}\n${extra}` }, pack, ctx(o)).checks.filter((c) => !c.ok).map((c) => c.id);
+    };
+    const OPC = 'VEZRAS TECHNOLOGIES (OPC) PRIVATE LIMITED';
+    for (const other of ['Acme Foods Private Limited', 'Acme (India) Private Limited', 'Vezras Technologies LLP', 'Vezras Technologies Private Limited', 'SolutionAI Rivals Limited']) {
+      assert.ok(failing(OPC, `We also helped ${other}.`).includes('facts.no_other_company'), other);
+    }
+    for (const link of ['vezkart.com/offers', 'https://vezkart.com', 'www.vezkart.com', 'shop.vezkart.com', 'rival.com']) {
+      assert.ok(failing('VEZKART.COM PRIVATE LIMITED', `See ${link} for more.`).includes('links.no_others'), link);
     }
   });
 
@@ -719,6 +762,25 @@ describe('the AI drafter', () => {
     assert.equal((await db.collection('usage').findOne({ meter: 'llm_paise' })).count, logged.reduce((n, c) => n + Math.ceil(c.cost_inr * 100), 0));
   });
 
+  test('a Hindi draft gets room to finish; an answer cut off at the limit is paid for, logged and not tried again', async () => {
+    const cfg = loadConfig({ CONTACT_KEY_SECRET: TEST_SECRET });
+    const sent = [];
+    let finish = 'stop';
+    const fetchFn = async (url, init) => {
+      sent.push(JSON.parse(init.body));
+      return { ok: true, json: async () => ({ model: 'strong-1', choices: [{ message: { content: '{"subject": "x", "bo' }, finish_reason: finish }], usage: { prompt_tokens: 500, completion_tokens: 2400 } }) };
+    };
+    const llm = new LlmGateway(db, { url: 'https://llm.example.in/v1', key: 'k', cfg: cfg.llm, caps: { monthly: { llm_spend_inr: 500 } }, fetch: fetchFn, clock });
+    const messages = [{ role: 'user', content: 'नमस्ते' }];
+    await llm.chat({ task: 'draft', messages, language: 'hi' });
+    await llm.chat({ task: 'draft', messages, language: 'en' });
+    assert.deepEqual(sent.map((b) => b.max_tokens), [cfg.llm.tasks.draft.max_output_tokens_by_language.hi, cfg.llm.tasks.draft.max_output_tokens]);
+    finish = 'length';
+    await assert.rejects(llm.chat({ task: 'draft', messages, language: 'hi' }), (err) => err instanceof LlmUnavailable && /cut off at 2400 tokens/.test(err.message));
+    const last = await db.collection('llm_calls').find({}).sort({ _id: -1 }).limit(1).next();
+    assert.deepEqual([last.ok, last.output_tokens, last.cost_inr > 0], [false, 2400, true], 'a cut-off answer still cost money');
+  });
+
   test('an AI draft that keeps failing the check gives way to the template; a spent cap calls nothing', async () => {
     const invented = JSON.stringify({ subject: 'Vezras Technologies Private Limited: dates', body: 'Hello Vezras Technologies Private Limited team, pay ₹9,999 by 1 December 2026. {{page_url}} unsubscribe {{unsubscribe_url}}' });
     const { calls, fetchFn } = gateway([invented, invented, 'not json']);
@@ -831,8 +893,14 @@ describe('the approval queue over HTTP', () => {
       assert.equal((await call('viewer', `/api/approvals/${msg._id}`, { decision: 'approve' })).status, 403);
       const refused = await call('reviewer', `/api/approvals/${msg._id}`, { decision: 'approve', subject: msg.draft.subject, body: `${msg.draft.body}\nPay ₹9,999 now.` });
       assert.equal(refused.status, 422);
-      const ok = await call('reviewer', `/api/approvals/${msg._id}`, { decision: 'approve' });
+      assert.equal((await call('reviewer', `/api/approvals/${msg._id}`, { decision: 'approve', body: `${msg.draft.body}\nPay ₹9,999 now.` })).status, 422, 'the body alone is checked too');
+      assert.equal((await call('reviewer', `/api/approvals/${msg._id}`, { decision: 'approve', body: 5 })).status, 400);
+      // a portal sends only what the person changed: it is used, and the rest stays as drafted
+      const body = msg.draft.body.replace('If this is useful, just reply', 'If this helps, reply');
+      const ok = await call('reviewer', `/api/approvals/${msg._id}`, { decision: 'approve', body });
       assert.deepEqual(await ok.json(), { saved: true, queued: true });
+      const saved = await db.collection('messages').findOne({ _id: msg._id });
+      assert.deepEqual([saved.draft.body, saved.draft.subject, saved.approval.edited], [body, msg.draft.subject, true]);
       assert.equal((await call('reviewer', `/api/approvals/${msg._id}`, { decision: 'approve' })).status, 400, 'decided once');
       assert.equal(await db.collection('audit_log').countDocuments({ action: 'approval_decision', actor: 'reviewer@solutionai.in' }), 1);
       const page = await (await call('reviewer', `/admin/approvals/${msg._id}`)).text();

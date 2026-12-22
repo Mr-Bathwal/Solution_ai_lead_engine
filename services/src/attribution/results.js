@@ -50,12 +50,12 @@ const monthBounds = (month) => {
 };
 
 async function companiesWith(db, ids, types) {
-  if (!ids.length) return new Map();
+  const out = new Map(types.map((t) => [t, { companies: 0, revenue_paise: 0 }]));
+  if (!ids.length) return out;          // a month with no shortlist, or no holdout, is a row of zeros
   const rows = await db.collection('activities').aggregate([
     { $match: { company_id: { $in: ids }, type: { $in: types } } },
     { $group: { _id: { t: '$type', c: '$company_id' }, revenue: { $sum: { $ifNull: ['$data.amount_paise', 0] } } } },
   ]).toArray();
-  const out = new Map(types.map((t) => [t, { companies: 0, revenue_paise: 0 }]));
   for (const r of rows) {
     const o = out.get(r._id.t);
     o.companies += 1;
